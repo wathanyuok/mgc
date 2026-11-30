@@ -1379,7 +1379,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 ) : (
                   <Button
                     onClick={() => setForm((f) => ({ ...f, bank_confirmed: true, bank_confirmed_at: today, bank_confirmed_by: userLabel } as any))}>
-                    ยืนยันเอกสารจากธนาคาร
+                    ยืนยันจากธนาคาร
                   </Button>
                 )}
               </div>
