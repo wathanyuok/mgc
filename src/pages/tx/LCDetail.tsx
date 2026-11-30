@@ -1353,9 +1353,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           {parentLcId && (
             <div className="border border-amber-400/60 rounded p-3 bg-amber-50/60">
               <FieldLabel className="text-amber-700">Bank Confirm (ธนาคารยืนยันเอกสาร)</FieldLabel>
-              <p className="text-[11px] text-amber-700 mt-0.5 mb-2 italic">
-                สเต็ปที่ 2 หลังรับฝาก LC — ทำเฉพาะ sub-LC ตัวนี้ · ตราบใดที่ยังไม่ยืนยัน จะขึ้นเตือนที่หน้า Notification
-              </p>
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2">
                   <span className="text-[12px] text-muted">สถานะ:</span>
