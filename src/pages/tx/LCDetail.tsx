@@ -1295,7 +1295,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             <FieldLabel className="text-danger">FX FORWARD (ผูก FX — รองรับหลายรายการ)</FieldLabel>
             <p className="text-[11px] text-danger mt-0.5 mb-2 italic">
               เลือกว่า L/C ใบนี้ผูกกับ FX สัญญาไหนบ้าง (ผูกได้หลายตัว) — อัตราดึงจากสัญญา FX เอง ไม่ต้องกรอก ·
-              การจัดสรรยอดต่อ FX ทำตอนปิด L/C (Pay &amp; Close)
+              กรอก “จำนวนที่จะใช้” ต่อ FX ได้เลย (ระบบดึงไปเป็นค่าตั้งต้นตอนปิด L/C) · ปรับได้อีกตอน Pay &amp; Close
             </p>
             {parentLcId && (
               <p className="text-[11px] text-danger mb-2 font-semibold">
@@ -1489,7 +1489,23 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               ? `⚠ ยัง Recognize Fee ไม่ครบ — เหลือ ${lcPrepaidRemaining.toLocaleString()} บาท · กดต่อจะ write-off ทั้งหมดในใบเดียว (ผิดงวด accounting)`
               : 'จ่ายตรงจาก Bank → ปิด L/C'
           }
-          onClick={() => { setSettleDate(today); setSettleFxRate(form.conversion_rate ?? 0); setShowSettle(true); }}
+          onClick={() => {
+            setSettleDate(today); setSettleFxRate(form.conversion_rate ?? 0);
+            // ตั้งต้นยอดจัดสรรต่อ FX จาก "จำนวนที่จะใช้" (allocated_amount) ที่กรอกตอนผูก · ไม่ได้กรอก → notional เต็มตามยอดที่เหลือ (MoM 30Sep ไฟล์ 13_44 บรรทัด 1367/1455)
+            const initAlloc: Record<string, number> = {};
+            let remain = form.amount_foreign ?? 0;
+            for (const l of fxLinks) {
+              if (!l.fxf_id) continue;
+              const fxf = (fxfOptions as any[]).find((f) => f.id === l.fxf_id);
+              const notional = Number(fxf?.notional_amount_foreign ?? 0);
+              const want = l.allocated_amount != null ? l.allocated_amount : remain;
+              const amt = Math.max(0, Math.min(notional, want, remain));
+              initAlloc[l.fxf_id] = amt;
+              remain = Math.round((remain - amt) * 100) / 100;
+            }
+            setAllocAmts(initAlloc);
+            setShowSettle(true);
+          }}
         >
           <CheckCircle2 className="w-4 h-4" /> {hasUnrecognisedFee && canSettle && '⚠ '}Pay &amp; Close
         </Button>
