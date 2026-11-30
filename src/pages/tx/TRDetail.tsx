@@ -204,15 +204,24 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
-  // Auto-compute maturity from transaction_date + term_days
+  // Maturity = transaction + term (estimate) — เรียกตอนเปลี่ยน transaction/term
+  // แก้ maturity เองได้โดยไม่กระทบ Transaction/Term (MoM ไฟล์ 53 · 705/5733)
+  const withTrDates = <T extends typeof form>(f: T): T => {
+    if (!f.transaction_date || !f.term_days) return f;
+    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
+    const iso = fmtDateISO(d);
+    return { ...f, maturity_date: iso, due_date: iso } as T;
+  };
+  const didInitTrDates = useRef(false);
   useEffect(() => {
-    if (form.transaction_date && form.term_days) {
-      const d = new Date(form.transaction_date);
-      d.setDate(d.getDate() + form.term_days);
-      const iso = fmtDateISO(d);
-      if (iso !== form.maturity_date) setForm((f) => ({ ...f, maturity_date: iso, due_date: iso }));
+    if (didInitTrDates.current) return;
+    if (mode === 'new' && form.transaction_date && form.term_days && !form.maturity_date) {
+      didInitTrDates.current = true; setForm((f) => withTrDates(f));
     }
-  }, [form.transaction_date, form.term_days]);
+  }, [mode, form.transaction_date, form.term_days, form.maturity_date]);
+  const trExpTermMaturity = (form.transaction_date && form.term_days)
+    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
+    : null;
 
   // อัตราดอกเบี้ยที่ใช้แสดงหน้าสรุปยอด — เลือกใบที่มีผล ณ วันทำรายการ
   //
@@ -1384,31 +1393,30 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.transaction_date ?? ''}
-                onChange={(e) => edit((f) => ({ ...f, transaction_date: e.target.value || null }))}
+                onChange={(e) => edit((f) => withTrDates({ ...f, transaction_date: e.target.value || null }))}
               />
             </div>
             <div>
               <FieldLabel required tipKey="TERM (DAYS)">TERM (DAYS)</FieldLabel>
               <NumInput
                 value={form.term_days ?? 0}
-                onChange={(v) => edit((f) => ({ ...f, term_days: v || null }))}
+                onChange={(v) => edit((f) => withTrDates({ ...f, term_days: v || null }))}
                 className="text-right tabular-nums"
               />
             </div>
             <div>
-              {/* ช่องนี้ระบบคำนวณให้จากวันทำรายการ + จำนวนวัน แล้วเขียนทับทุกครั้งที่โหลดข้อมูล
-                  เดิมเปิดให้แก้เอง แต่ค่าที่แก้จะหายทันทีที่เปิดหน้าใหม่ — ทำให้อ่านอย่างเดียวไปเลย
-                  (วันครบกำหนดชำระที่รายงานกับแจ้งเตือนใช้ ถูกเขียนตามช่องนี้เสมอ) */}
               <FieldLabel tipKey="MATURITY DATE">MATURITY DATE</FieldLabel>
               <Input
                 type="date"
-                readOnly
                 value={form.maturity_date ?? ''}
-                className="bg-gray-50 text-muted"
+                onChange={(e) => edit((f) => ({ ...f, maturity_date: e.target.value || null, due_date: e.target.value || f.due_date }))}
               />
               <p className="text-[10px] text-muted mt-0.5 italic">
-                ระบบคำนวณให้ = วันทำรายการ + จำนวนวัน — แก้เองไม่ได้ ถ้าต้องการเปลี่ยนให้แก้ที่ 2 ช่องนั้น
+                default = วันทำรายการ + จำนวนวัน · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)
               </p>
+              {form.maturity_date && trExpTermMaturity && form.maturity_date !== trExpTermMaturity && (
+                <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(trExpTermMaturity)}</p>
+              )}
             </div>
             {/* หน้ารายการมีคอลัมน์เลขที่ใบกำกับและวันที่ แต่เดิมไม่มีช่องให้กรอกในหน้านี้เลย */}
             <div>

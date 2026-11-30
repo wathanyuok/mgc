@@ -163,15 +163,6 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     }
   }, [existing]);
 
-  // Auto-compute maturity from transaction_date + term_days
-  useEffect(() => {
-    if (form.transaction_date && form.term_days) {
-      const d = new Date(form.transaction_date);
-      d.setDate(d.getDate() + form.term_days);
-      const iso = fmtDateISO(d);
-      if (iso !== form.maturity_date) setForm((f) => ({ ...f, maturity_date: iso }));
-    }
-  }, [form.transaction_date, form.term_days]);
 
   // Effective rate from first rate card
   const effRate = useMemo(() => {
@@ -1113,6 +1104,17 @@ function PrimaryInfoSection({
   // ย้ายไปวงเงินของธนาคารอื่นไม่ได้อีกเลย เพราะช่องธนาคารก็ถูกล็อกไปพร้อมกัน
   const caList = caOptions ?? [];
 
+  // Maturity = transaction + term (estimate) — เรียกตอนเปลี่ยน transaction/term
+  // แก้ maturity เองได้โดยไม่กระทบ Transaction/Term (MoM ไฟล์ 53 · 705/5733)
+  const withMat = (f: Form): Form => {
+    if (!f.transaction_date || !f.term_days) return f;
+    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
+    return { ...f, maturity_date: fmtDateISO(d) };
+  };
+  const expTermMaturity = (form.transaction_date && form.term_days)
+    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
+    : null;
+
 
   return (
     <Section title="Primary Information">
@@ -1180,14 +1182,14 @@ function PrimaryInfoSection({
             <Input
               type="date"
               value={form.transaction_date}
-              onChange={(e) => setForm((f) => ({ ...f, transaction_date: e.target.value }))}
+              onChange={(e) => setForm((f) => withMat({ ...f, transaction_date: e.target.value }))}
             />
           </div>
           <div>
             <FieldLabel required>TERM (DAYS)</FieldLabel>
             <NumInput
               value={form.term_days ?? 0}
-              onChange={(v) => setForm((f) => ({ ...f, term_days: v || null }))}
+              onChange={(v) => setForm((f) => withMat({ ...f, term_days: v || null }))}
               className="text-right tabular-nums"
             />
           </div>
@@ -1196,27 +1198,18 @@ function PrimaryInfoSection({
         {/* ─── COLUMN 2 ─── */}
         <div className="space-y-4">
           <div>
-            <FieldLabel>MATURITY DATE (auto)</FieldLabel>
+            <FieldLabel>MATURITY DATE</FieldLabel>
             <Input
               type="date"
               value={form.maturity_date ?? ''}
-              onChange={(e) => {
-                // แก้วันครบกำหนดเองแล้วต้องคำนวณ "จำนวนวัน" ใหม่ให้ตรงกันทันที
-                // ไม่งั้นช่องจำนวนวันกับยอดสรุป (ซึ่งนับจากวันจริง) จะบอกคนละเลข
-                const v = e.target.value || null;
-                setForm((f) => {
-                  if (!v || !f.transaction_date) return { ...f, maturity_date: v };
-                  const days = Math.round(
-                    (new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000,
-                  );
-                  return { ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days };
-                });
-              }}
-              className="bg-gray-50"
+              onChange={(e) => setForm((f) => ({ ...f, maturity_date: e.target.value || null }))}
             />
             <p className="text-[10px] text-muted italic mt-0.5">
-              คำนวณจาก TRANSACTION DATE + TERM (DAYS) · แก้วันที่เองได้ ระบบจะปรับจำนวนวันตามให้
+              default = TRANSACTION DATE + TERM · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)
             </p>
+            {form.maturity_date && expTermMaturity && form.maturity_date !== expTermMaturity && (
+              <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(expTermMaturity)}</p>
+            )}
           </div>
           <div>
             <FieldLabel required>AMOUNT (เพดาน — ต้องไม่น้อยกว่าผลรวมราคารถ)</FieldLabel>

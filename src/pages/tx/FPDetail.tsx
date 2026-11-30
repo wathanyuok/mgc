@@ -240,15 +240,23 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
-  // Auto-compute maturity_date = transaction_date + term_days
+  // Maturity = transaction + term (estimate) — เรียกตอนเปลี่ยน transaction/term
+  // แก้ maturity เองได้โดยไม่กระทบ Transaction/Term (MoM ไฟล์ 53 · 705/5733)
+  const withFpDates = <T extends typeof form>(f: T): T => {
+    if (!f.transaction_date || !f.term_days) return f;
+    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
+    return { ...f, maturity_date: fmtDateISO(d) } as T;
+  };
+  const didInitFpDates = useRef(false);
   useEffect(() => {
-    if (form.transaction_date && form.term_days) {
-      const d = new Date(form.transaction_date);
-      d.setDate(d.getDate() + form.term_days);
-      const iso = fmtDateISO(d);
-      if (iso !== form.maturity_date) setForm((f) => ({ ...f, maturity_date: iso }));
+    if (didInitFpDates.current) return;
+    if (mode === 'new' && form.transaction_date && form.term_days && !form.maturity_date) {
+      didInitFpDates.current = true; setForm((f) => withFpDates(f));
     }
-  }, [form.transaction_date, form.term_days]);
+  }, [mode, form.transaction_date, form.term_days, form.maturity_date]);
+  const fpExpTermMaturity = (form.transaction_date && form.term_days)
+    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
+    : null;
 
   // อัตราดอกเบี้ยที่มีผล ณ วันทำรายการ — ใช้วิธีเดียวกับตารางงวดของสัญญา
   // เดิมหยิบการ์ดใบแรกเสมอ ทำให้ดอกเบี้ยรายคันคิดคนละอัตรากับตารางเมื่อมีการ์ดหลายใบ
@@ -1578,7 +1586,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.transaction_date ?? ''}
-                onChange={(e) => setForm((f) => ({ ...f, transaction_date: e.target.value || null }))}
+                onChange={(e) => setForm((f) => withFpDates({ ...f, transaction_date: e.target.value || null }))}
                 disabled={hasPassedMilestone}
                 className={hasPassedMilestone ? 'bg-gray-50 cursor-not-allowed' : ''}
                 title={hasPassedMilestone ? `เลยงวดลดต้น (${passedMilestones.map((m) => `${m.day} วัน`).join(', ')}) แล้ว — แก้วันที่ไม่ได้` : ''}
@@ -1597,22 +1605,23 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel required tipKey="TERM (DAYS)">TERM (DAYS)</FieldLabel>
               <NumInput
                 value={form.term_days ?? 0}
-                onChange={(v) => setForm((f) => ({ ...f, term_days: v || null }))}
+                onChange={(v) => setForm((f) => withFpDates({ ...f, term_days: v || null }))}
                 className="text-right tabular-nums"
               />
             </div>
             <div>
               <FieldLabel tipKey="MATURITY DATE">MATURITY DATE</FieldLabel>
-              {/* ระบบคำนวณให้เอง — เดิมแก้ได้ แต่พอเปิดสัญญาขึ้นมาใหม่จะถูกคำนวณทับเงียบๆ */}
               <Input
                 type="date"
                 value={form.maturity_date ?? ''}
-                readOnly
-                className="bg-gray-50"
+                onChange={(e) => setForm((f) => ({ ...f, maturity_date: e.target.value || null }))}
               />
               <p className="text-[10px] text-muted mt-0.5 italic">
-                ระบบคำนวณให้ = วันทำรายการ + จำนวนวันตามเทอม (แก้เองไม่ได้ · ปรับได้ที่ 2 ช่องนั้น)
+                default = วันทำรายการ + จำนวนวันตามเทอม · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)
               </p>
+              {form.maturity_date && fpExpTermMaturity && form.maturity_date !== fpExpTermMaturity && (
+                <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(fpExpTermMaturity)}</p>
+              )}
             </div>
             <div>
               <FieldLabel required tipKey="AMOUNT">AMOUNT (เพดาน Facility)</FieldLabel>

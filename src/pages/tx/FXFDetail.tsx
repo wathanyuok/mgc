@@ -263,6 +263,10 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
       setForm((f) => withFxDates(f));
     }
   }, [mode, form.transaction_date, form.term_days, form.maturity_date]);
+  // ค่า maturity ที่ควรเป็นตาม Term (ใช้เตือนเมื่อแก้มือแล้วไม่ตรง)
+  const fxExpTermMaturity = (form.transaction_date && form.term_days)
+    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
+    : null;
 
   // Auto-compute amount_thb = notional × forward_rate
   useEffect(() => {
@@ -885,7 +889,10 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
                 onChange={(e) => edit((f) => ({ ...f, maturity_date: e.target.value || null }))}
                 className="bg-gray-50"
               />
-              <p className="text-[10px] text-muted mt-0.5 italic">auto = Transaction Date + Term (Days)</p>
+              <p className="text-[10px] text-muted mt-0.5 italic">default = Transaction Date + Term · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)</p>
+              {form.maturity_date && fxExpTermMaturity && form.maturity_date !== fxExpTermMaturity && (
+                <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(fxExpTermMaturity)}</p>
+              )}
             </div>
             <div>
               <FieldLabel tip="วันส่งมอบเงินตามสัญญา — ตั้งตามวันครบกำหนดให้อัตโนมัติ แก้ได้ถ้าส่งมอบก่อนกำหนด">VALUE DATE</FieldLabel>
