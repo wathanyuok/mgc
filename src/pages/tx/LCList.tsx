@@ -143,6 +143,7 @@ export function LCList() {
         <TableCell>{r.beneficiary}</TableCell>
         <TableCell>{r.issue_date ? fmtDate(r.issue_date) : '—'}</TableCell>
         <TableCell>{r.expiry_date ? fmtDate(r.expiry_date) : '—'}</TableCell>
+        <TableCell>{(r as any).maturity_date ? fmtDate((r as any).maturity_date) : '—'}</TableCell>
         <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(r.amount_foreign)}</TableCell>
         <TableCell>{r.currency}</TableCell>
         <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(r.amount)}</TableCell>
@@ -203,7 +204,7 @@ export function LCList() {
                 <TableRow>
                   <TableCell sx={{ width: 110 }}>Edit | View</TableCell>
                   <TableCell sx={{ pl: '42px' }}>LC No</TableCell><TableCell>Type</TableCell><TableCell>FI</TableCell>
-                  <TableCell>Beneficiary</TableCell><TableCell>Issue</TableCell><TableCell>Expiry</TableCell>
+                  <TableCell>Beneficiary</TableCell><TableCell>Issue</TableCell><TableCell>Expiry</TableCell><TableCell>Maturity</TableCell>
                   <TableCell align="right">Amount (Foreign)</TableCell><TableCell>Ccy</TableCell>
                   <TableCell align="right">THB Equiv.</TableCell><TableCell>Status</TableCell><TableCell />
                 </TableRow>
