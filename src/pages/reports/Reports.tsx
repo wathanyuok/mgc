@@ -32,6 +32,8 @@ export const TABS = [
   { key: 'std_overdue',     label: 'Overdue Payment Report' },
   { key: 'chassis_move',    label: 'Pending Chassis Movement Report' },
   { key: 'chassis_overlap', label: 'Chassis Cross-Facility Report' },
+  { key: 'stock_intransit', label: 'Stock Intransit Report' },
+  { key: 'lease',           label: 'Lease Movement' },  // un-hide (MoM 01: Maturity Profile + Movement)
 ] as const;
 
 // ยังไม่เปิดใช้ — รอลูกค้ายืนยันรายชื่อรายงานมาตรฐาน
@@ -80,6 +82,7 @@ export function Reports() {
       {tab === 'std_overdue' && <StdOverdueReport />}
       {tab === 'chassis_move' && <ChassisMovementReport />}
       {tab === 'chassis_overlap' && <ChassisOverlapReport />}
+      {tab === 'stock_intransit' && <StockIntransitReport />}
       {tab === 'financial' && <FinancialPlaceholder />}
     </div>
   );
@@ -676,6 +679,192 @@ function ChassisMovementReport() {
           </tbody>
         </table>
         <Pagination {...pg} unit="คัน" />
+      </CardContent>
+    </Card>
+  );
+}
+
+// =====================================================================
+// Stock Intransit Report — MoM 30Sep2026 (ไฟล์ screen-capture (52) บรรทัด 313-319)
+//   "ลืมมาทำสับ LC อยากได้หน้าโชว์ว่ามีกี่ตัว ยังไม่ได้ทำตัวรับ/สับ LC"
+//   = LC แม่ที่ยัง Open และคงเหลือรอรับ (amount_foreign) > 0 → ของยังระหว่างทาง ยังไม่แตก sub ครบ
+// =====================================================================
+const LC_INTRANSIT_CLOSED = ['Draft', 'Closed', 'Cancelled', 'Rejected', 'Converted'];
+
+function StockIntransitReport() {
+  const [q, setQ] = useState('');
+  const [bank, setBank] = useState('');
+
+  const { data = [] } = useQuery({
+    queryKey: ['rep-stock-intransit'],
+    queryFn: async () => {
+      const { supabase } = await import('@/lib/supabase');
+      const closedList = `(${LC_INTRANSIT_CLOSED.map((x) => `"${x}"`).join(',')})`;
+      // LC แม่ (parent_lc_id null) ที่ยัง open และยังมีของคงเหลือรอรับ
+      const { data: parents } = await supabase
+        .from('letters_of_credit')
+        .select('id, lc_no, finance_institution, beneficiary, currency, amount_foreign, amount, issue_date, status, conversion_rate')
+        .is('parent_lc_id', null)
+        .not('status', 'in', closedList)
+        .gt('amount_foreign', 0)
+        .order('issue_date');
+      const rows = (parents ?? []) as any[];
+      if (rows.length === 0) return [];
+      // นับ sub-LC ที่ทำไปแล้วต่อแม่ + ยอดที่รับไปแล้ว
+      const ids = rows.map((r) => r.id);
+      const { data: subs } = await supabase
+        .from('letters_of_credit')
+        .select('parent_lc_id, amount_foreign')
+        .in('parent_lc_id', ids);
+      const subMap = new Map<string, { count: number; foreign: number }>();
+      for (const sl of (subs ?? []) as any[]) {
+        const m = subMap.get(sl.parent_lc_id) ?? { count: 0, foreign: 0 };
+        m.count += 1; m.foreign += Number(sl.amount_foreign ?? 0);
+        subMap.set(sl.parent_lc_id, m);
+      }
+      const today = new Date();
+      return rows.map((r) => {
+        const sub = subMap.get(r.id) ?? { count: 0, foreign: 0 };
+        const remainingForeign = Number(r.amount_foreign ?? 0);
+        const days = r.issue_date
+          ? Math.max(0, Math.floor((today.getTime() - new Date(r.issue_date).getTime()) / 86400000))
+          : 0;
+        return {
+          ...r,
+          subCount: sub.count,
+          receivedForeign: sub.foreign,
+          remainingForeign,
+          originalForeign: remainingForeign + sub.foreign,
+          days,
+          neverSplit: sub.count === 0,
+        };
+      }).sort((a, b) => b.days - a.days); // ค้างนานสุดขึ้นก่อน
+    },
+  });
+
+  const banks = [...new Set(data.map((r: any) => r.finance_institution).filter(Boolean))].sort();
+  const kw = q.trim().toLowerCase();
+  const shown = data.filter((r: any) => {
+    if (bank && r.finance_institution !== bank) return false;
+    if (!kw) return true;
+    return [r.lc_no, r.beneficiary, r.finance_institution].some((v) => String(v ?? '').toLowerCase().includes(kw));
+  });
+  const totalRemainThb = shown.reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
+  const pg = usePaged(shown);
+
+  const exportExcel = () => {
+    const rows = shown.map((r: any) => ({
+      'LC No': r.lc_no ?? '',
+      'ธนาคาร': r.finance_institution ?? '',
+      'ผู้รับผลประโยชน์': r.beneficiary ?? '',
+      'วันเปิด LC': r.issue_date ?? '',
+      'ค้างมา (วัน)': r.days,
+      'สกุล': r.currency ?? '',
+      'ยอดตาม LC': Number(r.originalForeign ?? 0),
+      'รับแล้ว': Number(r.receivedForeign ?? 0),
+      'คงเหลือรอรับ': Number(r.remainingForeign ?? 0),
+      'คงเหลือ (THB)': Number(r.amount ?? 0),
+      'จำนวน sub ที่ทำแล้ว': r.subCount,
+      'สถานะ': r.neverSplit ? 'ยังไม่ได้ทำ sub เลย' : 'รับบางส่วน — ยังไม่ครบ',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    styleHeaderRow(ws);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Stock Intransit');
+    XLSX.writeFile(wb, `Stock_Intransit_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  return (
+    <Card>
+      <CardContent className="p-0">
+        <div className="px-4 py-3 border-b border-line space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-muted flex-1">
+              LC ที่ยังรับของไม่ครบ — ของยังระหว่างทาง (in-transit) · ยังไม่ได้ทำ sub-LC เพื่อรับรถ
+            </p>
+            <Badge variant="default">คงเหลือรอรับรวม {fmtMoney(totalRemainThb)}</Badge>
+            <button
+              type="button" onClick={exportExcel} disabled={shown.length === 0}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
+                         text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download size={14} /> ส่งออก Excel
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <input maxLength={200}
+                value={q} onChange={(e) => setQ(e.target.value)}
+                placeholder="ค้นหา LC No · ผู้รับผลประโยชน์ · ธนาคาร"
+                className="h-8 w-64 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
+                           placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
+              />
+              {banks.length > 1 && (
+                <select
+                  value={bank} onChange={(e) => setBank(e.target.value)}
+                  className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand"
+                >
+                  <option value="">ทุกธนาคาร</option>
+                  {banks.map((b: any) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              )}
+              {(q || bank) && (
+                <button type="button" onClick={() => { setQ(''); setBank(''); }}
+                  className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
+                  ล้างตัวกรอง
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <table className="table-base">
+          <thead>
+            <tr>
+              <th>LC No</th><th>ธนาคาร</th><th>ผู้รับผลประโยชน์</th>
+              <th>วันเปิด LC</th><th className="text-right">ค้างมา</th>
+              <th className="text-right">ยอดตาม LC</th>
+              <th className="text-right">รับแล้ว</th>
+              <th className="text-right">คงเหลือรอรับ</th>
+              <th className="text-right">sub ที่ทำ</th>
+              <th>สถานะ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pg.rows.map((r: any) => (
+              <tr key={r.id} className={r.neverSplit ? 'bg-red-50/60 hover:bg-red-50' : 'bg-amber-50/40 hover:bg-amber-50'}>
+                <td><Link to={`/tx/lc/${r.id}`} className="text-brand hover:underline font-medium">{r.lc_no}</Link></td>
+                <td className="text-xs">{r.finance_institution ?? '—'}</td>
+                <td>{r.beneficiary ?? '—'}</td>
+                <td>{fmtDate(r.issue_date)}</td>
+                <td className="text-right tabular-nums">
+                  <span className={r.days >= 30 ? 'font-semibold text-red-600' : r.days >= 15 ? 'font-medium text-amber-600' : 'text-gray-600'}>
+                    {r.days} วัน
+                  </span>
+                </td>
+                <td className="text-right tabular-nums">{fmtMoney(r.originalForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
+                <td className="text-right tabular-nums">{fmtMoney(r.receivedForeign)}</td>
+                <td className="text-right tabular-nums font-medium">{fmtMoney(r.remainingForeign)}</td>
+                <td className="text-right tabular-nums">{r.subCount}</td>
+                <td>
+                  {r.neverSplit
+                    ? <Badge variant="warn">ยังไม่ได้ทำ sub เลย</Badge>
+                    : <Badge variant="default">รับบางส่วน — ยังไม่ครบ</Badge>}
+                </td>
+              </tr>
+            ))}
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={10} className="text-center text-muted py-8">
+                  {data.length === 0
+                    ? '✓ ไม่มี LC ค้างรับ — รับของครบทุกใบแล้ว'
+                    : 'ไม่พบรายการตามเงื่อนไขที่เลือก'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <Pagination {...pg} unit="ใบ" />
       </CardContent>
     </Card>
   );
