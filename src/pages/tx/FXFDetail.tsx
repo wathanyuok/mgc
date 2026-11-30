@@ -247,23 +247,22 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
-  // Auto-compute maturity = transaction + term_days
+  // คำนวณ maturity = transaction + term_days — เรียกตอนเปลี่ยน transaction/term (ไม่ auto effect เพราะจะทับค่าที่แก้มือตอนโหลด)
+  //   MoM 53 (5733): ยอด/วันที่ของจริงจากแบงก์อาจต่างจากที่คำนวณ → ยึดแบงก์เป็นหลัก → ต้องแก้เองได้
+  const withFxDates = <T extends typeof form>(f: T): T => {
+    if (!f.transaction_date || !f.term_days) return f;
+    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
+    const iso = fmtDateISO(d);
+    return { ...f, maturity_date: iso, value_date: (!f.value_date || f.value_date === f.maturity_date) ? iso : f.value_date } as T;
+  };
+  const didInitFxDates = useRef(false);
   useEffect(() => {
-    if (form.transaction_date && form.term_days) {
-      const d = new Date(form.transaction_date);
-      d.setDate(d.getDate() + form.term_days);
-      const iso = fmtDateISO(d);
-      // วันส่งมอบเดินตามวันครบกำหนดให้เอง ยกเว้นผู้ใช้ตั้งวันส่งมอบไว้เองแล้ว
-      // (ถ้าเขียนทับทุกครั้ง วันที่ผู้ใช้กรอกจะหายทันทีที่เปิดหน้าขึ้นมาใหม่)
-      if (iso !== form.maturity_date) {
-        setForm((f) => ({
-          ...f,
-          maturity_date: iso,
-          value_date: (!f.value_date || f.value_date === f.maturity_date) ? iso : f.value_date,
-        }));
-      }
+    if (didInitFxDates.current) return;
+    if (mode === 'new' && form.transaction_date && form.term_days && !form.maturity_date) {
+      didInitFxDates.current = true;
+      setForm((f) => withFxDates(f));
     }
-  }, [form.transaction_date, form.term_days]);
+  }, [mode, form.transaction_date, form.term_days, form.maturity_date]);
 
   // Auto-compute amount_thb = notional × forward_rate
   useEffect(() => {
@@ -861,7 +860,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.transaction_date ?? ''}
-                onChange={(e) => edit((f) => ({ ...f, transaction_date: e.target.value || null }))}
+                onChange={(e) => edit((f) => withFxDates({ ...f, transaction_date: e.target.value || null }))}
               />
             </div>
             {/* วันทำสัญญา — เดิมไม่มีช่องให้กรอก ระบบตั้งเป็นวันที่สร้างรายการเสมอ
@@ -876,7 +875,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
             <div>
               <FieldLabel required tipKey="TERM (DAYS)">TERM (DAYS)</FieldLabel>
-              <NumInput value={form.term_days ?? 0} onChange={(v) => edit((f) => ({ ...f, term_days: v }))} />
+              <NumInput value={form.term_days ?? 0} onChange={(v) => edit((f) => withFxDates({ ...f, term_days: v }))} />
             </div>
             <div>
               <FieldLabel tipKey="MATURITY DATE">MATURITY DATE</FieldLabel>
