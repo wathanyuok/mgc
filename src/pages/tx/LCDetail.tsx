@@ -1320,6 +1320,19 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                       </option>
                     ))}
                   </SearchableSelect>
+                  {/* MoM 30Sep2026 (ไฟล์ 13_44) บรรทัด 1367/1455 — ระบบประเมินเองไม่ได้ว่าใช้ FX เท่าไหร่ ต้องกรอกจำนวนที่จะใช้เอง */}
+                  <div className="flex flex-col">
+                    <NumInput
+                      value={lk.allocated_amount ?? 0}
+                      onChange={(v) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, allocated_amount: v || null } : r)))}
+                      className="w-36 text-right tabular-nums"
+                      placeholder="จำนวนที่จะใช้"
+                    />
+                    {fxf && lk.allocated_amount != null && (lk.allocated_amount > Number(fxf.notional_amount_foreign ?? 0)) && (
+                      <span className="text-[10px] text-danger">เกินวงเงิน FX ({fmtMoney(fxf.notional_amount_foreign ?? 0)} {fxf.currency})</span>
+                    )}
+                  </div>
+                  {fxf?.currency && <span className="text-[11px] text-muted font-medium">{fxf.currency}</span>}
                   {fxf?.maturity_date && <span className="text-[10px] text-muted">วันหมด {fxf.maturity_date}</span>}
                   <button type="button" className="text-danger text-xs hover:underline"
                     onClick={() => setFxLinks((rows) => rows.filter((_, j) => j !== i))}>ลบ</button>
