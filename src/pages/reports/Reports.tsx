@@ -7,6 +7,7 @@ import { styleHeaderRow, boldLastRow } from '@/lib/xlsx-style';
 import { Card, CardContent, Badge, usePaged, Pagination } from '@/components/ui';
 import { fmtMoney, fmtDate } from '@/lib/format';
 import { getChassisOverlaps } from '@/lib/chassis-overlap';
+import { useBankCodes } from '@/lib/banks';
 import { StandardReport, type ReportCol, type ReportFilter } from '@/components/reports/StandardReport';
 import {
   getMaReport, getCaReport, getTxReport, getCarStockReport, getMaturityReport, getRepaymentReport,
@@ -694,6 +695,7 @@ const LC_INTRANSIT_CLOSED = ['Draft', 'Closed', 'Cancelled', 'Rejected', 'Conver
 function StockIntransitReport() {
   const [q, setQ] = useState('');
   const [bank, setBank] = useState('');
+  const { codes: bankCodes } = useBankCodes(); // ธนาคารทั้งหมดในระบบ (Bank Master)
 
   const { data = [] } = useQuery({
     queryKey: ['rep-stock-intransit'],
@@ -742,14 +744,12 @@ function StockIntransitReport() {
     },
   });
 
-  const banks = [...new Set(data.map((r: any) => r.finance_institution).filter(Boolean))].sort();
   const kw = q.trim().toLowerCase();
   const shown = data.filter((r: any) => {
     if (bank && r.finance_institution !== bank) return false;
     if (!kw) return true;
-    return [r.lc_no, r.beneficiary, r.finance_institution].some((v) => String(v ?? '').toLowerCase().includes(kw));
+    return [r.lc_no, r.beneficiary].some((v) => String(v ?? '').toLowerCase().includes(kw));
   });
-  const totalRemainThb = shown.reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0);
   const pg = usePaged(shown);
 
   const exportExcel = () => {
@@ -782,7 +782,6 @@ function StockIntransitReport() {
             <p className="text-sm text-muted flex-1">
               LC ที่ยังรับของไม่ครบ — ของยังระหว่างทาง (in-transit) · ยังไม่ได้ทำ sub-LC เพื่อรับรถ
             </p>
-            <Badge variant="default">คงเหลือรอรับรวม {fmtMoney(totalRemainThb)}</Badge>
             <button
               type="button" onClick={exportExcel} disabled={shown.length === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
@@ -795,19 +794,17 @@ function StockIntransitReport() {
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <input maxLength={200}
                 value={q} onChange={(e) => setQ(e.target.value)}
-                placeholder="ค้นหา LC No · ผู้รับผลประโยชน์ · ธนาคาร"
+                placeholder="ค้นหา LC No · ผู้รับผลประโยชน์"
                 className="h-8 w-64 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
                            placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
               />
-              {banks.length > 1 && (
-                <select
-                  value={bank} onChange={(e) => setBank(e.target.value)}
-                  className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand"
-                >
-                  <option value="">ทุกธนาคาร</option>
-                  {banks.map((b: any) => <option key={b} value={b}>{b}</option>)}
-                </select>
-              )}
+              <select
+                value={bank} onChange={(e) => setBank(e.target.value)}
+                className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand"
+              >
+                <option value="">ทุกธนาคาร</option>
+                {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
               {(q || bank) && (
                 <button type="button" onClick={() => { setQ(''); setBank(''); }}
                   className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
