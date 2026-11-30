@@ -89,7 +89,6 @@ export function InterestRateList() {
           interest_type: typeStr,
           base_rate: baseNum,
           margin: 0,
-          effective_rate: baseNum,
           date_effective: dateEff,
           end_effective_date: toISO(pick(r, 'END EFFECTIVE DATE')),
           status: statusRaw === 'Inactive' ? 'Inactive' : 'Active',
