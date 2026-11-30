@@ -2033,14 +2033,14 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                       <tr key={r.fxf_id}>
                         <td>{r.label}</td>
                         <td className="text-right tabular-nums">{parseFloat(r.rate.toFixed(4))}</td>
-                        <td className="text-right"><NumInput value={allocAmts[r.fxf_id] ?? 0} onChange={(v) => setAllocAmts((a) => ({ ...a, [r.fxf_id]: v }))} className="w-28" /></td>
+                        <td className="text-right"><NumInput value={allocAmts[r.fxf_id] ?? 0} onChange={(v) => setAllocAmts((a) => ({ ...a, [r.fxf_id]: v }))} className="w-28 text-right tabular-nums" /></td>
                         <td className="text-right tabular-nums">{fmtMoney(r.thb)}</td>
                       </tr>
                     ))}
                     {settleAlloc.spotAmount > 0.005 && (
                       <tr>
                         <td>Spot (ส่วนที่เหลือ)</td>
-                        <td className="text-right"><NumInput value={settleSpotRate} onChange={(v) => setSettleSpotRate(v)} className="w-24" /></td>
+                        <td className="text-right"><NumInput value={settleSpotRate} onChange={(v) => setSettleSpotRate(v)} className="w-24 text-right tabular-nums" /></td>
                         <td className="text-right tabular-nums">{fmtMoney(settleAlloc.spotAmount)}</td>
                         <td className="text-right tabular-nums">{fmtMoney(settleAlloc.spotThb)}</td>
                       </tr>
