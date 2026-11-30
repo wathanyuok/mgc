@@ -1290,7 +1290,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       key: 'references',
       label: 'References',
       render: () => (
-        <div className="space-y-3 text-sm max-w-xl">
+        <div className="space-y-3 text-sm max-w-3xl">
           <div className="border border-danger/40 rounded p-3 bg-danger/5">
             <FieldLabel className="text-danger">FX FORWARD (ผูก FX — รองรับหลายรายการ)</FieldLabel>
             <p className="text-[11px] text-danger mt-0.5 mb-2 italic">
@@ -1333,7 +1333,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                     )}
                   </div>
                   {fxf?.currency && <span className="text-[11px] text-muted font-medium">{fxf.currency}</span>}
-                  {fxf?.maturity_date && <span className="text-[10px] text-muted">วันหมด {fxf.maturity_date}</span>}
+                  {fxf?.maturity_date && <span className="text-[10px] text-muted whitespace-nowrap">วันหมด {fxf.maturity_date}</span>}
                   <button type="button" className="text-danger text-xs hover:underline"
                     onClick={() => setFxLinks((rows) => rows.filter((_, j) => j !== i))}>ลบ</button>
                 </div>
