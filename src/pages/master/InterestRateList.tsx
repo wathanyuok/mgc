@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { confirmDelete } from '@/lib/confirm';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, Trash2, RefreshCw } from 'lucide-react';
+import { Plus, Search, Trash2, RefreshCw, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { syncBotRatesToMaster } from '@/lib/bot-rate-feed';
@@ -13,6 +13,7 @@ import {
   INTEREST_TYPES,
 } from '@/types/database';
 import { useBankCodes } from '@/lib/banks';
+import * as XLSX from 'xlsx-js-style';
 import { effectiveIRStatus, isIRExpired } from '@/lib/interest-rate-status';
 
 import { logDelete } from '@/lib/audit-trail';
@@ -39,6 +40,74 @@ export function InterestRateList() {
   const { can } = useAuth();
   const viewOnly = useReadOnly();
   const canEdit = !viewOnly && can('master_interest', 'edit');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // นำเข้าจากไฟล์ Template (.xlsx) — อ่านชีต "Interest Rate" แล้ว bulk insert
+  const importXlsx = useMutation({
+    mutationFn: async (file: File) => {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { cellDates: true });
+      const ws = wb.Sheets['Interest Rate'] ?? wb.Sheets[wb.SheetNames[0]];
+      if (!ws) throw new Error('ไม่พบชีต "Interest Rate" ในไฟล์');
+      const raw = XLSX.utils.sheet_to_json<any>(ws, { defval: null });
+      const pick = (r: any, ...keys: string[]) => {
+        for (const k of Object.keys(r)) {
+          const nk = k.replace(/\s*\*/g, '').trim().toUpperCase();
+          if (keys.some((x) => nk === x)) return r[k];
+        }
+        return null;
+      };
+      const toISO = (v: any): string | null => {
+        if (v == null || v === '') return null;
+        if (v instanceof Date) {
+          return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+        }
+        const str = String(v).trim();
+        return str || null;
+      };
+      const rows: any[] = [];
+      const errors: string[] = [];
+      raw.forEach((r, i) => {
+        const line = i + 2; // แถวที่ 1 = header
+        const fi = pick(r, 'FINANCE INSTITUTION');
+        const type = pick(r, 'INTEREST TYPE');
+        const base = pick(r, 'BASE RATE (%)', 'BASE RATE');
+        const remark = pick(r, 'REMARK');
+        // ข้ามแถวตัวอย่าง (REMARK ขึ้นต้นด้วย "ตัวอย่าง") และแถวว่าง
+        if (!fi && !type && base == null) return;
+        if (typeof remark === 'string' && remark.trim().startsWith('ตัวอย่าง')) return;
+        const typeStr = String(type ?? '').trim();
+        const baseNum = Number(base);
+        const dateEff = toISO(pick(r, 'DATE EFFECTIVE'));
+        if (!fi) { errors.push(`แถว ${line}: ไม่มี FINANCE INSTITUTION`); return; }
+        if (!INTEREST_TYPES.includes(typeStr as any)) { errors.push(`แถว ${line}: INTEREST TYPE ไม่ถูกต้อง (${typeStr})`); return; }
+        if (!(baseNum > 0)) { errors.push(`แถว ${line}: BASE RATE ต้องมากกว่า 0`); return; }
+        if (!dateEff) { errors.push(`แถว ${line}: ไม่มี DATE EFFECTIVE`); return; }
+        const statusRaw = String(pick(r, 'STATUS') ?? '').trim();
+        rows.push({
+          finance_institution: String(fi).trim(),
+          interest_type: typeStr,
+          base_rate: baseNum,
+          margin: 0,
+          effective_rate: baseNum,
+          date_effective: dateEff,
+          end_effective_date: toISO(pick(r, 'END EFFECTIVE DATE')),
+          status: statusRaw === 'Inactive' ? 'Inactive' : 'Active',
+          remark: (typeof remark === 'string' && remark.trim()) ? remark.trim() : null,
+        });
+      });
+      if (rows.length === 0) throw new Error(errors.length ? `ไม่มีแถวที่นำเข้าได้\n${errors.slice(0, 5).join('\n')}` : 'ไม่พบข้อมูลในไฟล์');
+      const { error } = await supabase.from('interest_rates').insert(rows);
+      if (error) throw error;
+      return { inserted: rows.length, skipped: errors };
+    },
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['ir-list'] });
+      toast.success(`นำเข้าสำเร็จ ${r.inserted} รายการ${r.skipped.length ? ` · ข้าม ${r.skipped.length} แถวที่ไม่ผ่าน` : ''}`);
+      if (r.skipped.length) toast.warning(r.skipped.slice(0, 5).join(' · '), { duration: 8000 });
+    },
+    onError: (e: any) => toast.error(`นำเข้าไม่สำเร็จ: ${e.message}`),
+  });
 
   const { data, isLoading } = useQuery({
     queryKey: ['ir-list', search, fi, type, status],
@@ -170,6 +239,18 @@ export function InterestRateList() {
           title="ดึงอัตราดอกเบี้ยอ้างอิงธนาคารพาณิชย์ (MLR/MOR/MRR) จาก BOT มา update master · ปัจจุบันเป็น stub รอ API key จาก BOT"
         >
           <RefreshCw className={`w-4 h-4 ${syncBot.isPending ? 'animate-spin' : ''}`} /> {syncBot.isPending ? 'Syncing...' : 'Sync from BOT'}
+        </Button>
+        <input
+          ref={fileRef} type="file" accept=".xlsx" className="hidden"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) importXlsx.mutate(f); e.target.value = ''; }}
+        />
+        <Button
+          variant="outline"
+          onClick={() => fileRef.current?.click()}
+          disabled={importXlsx.isPending || !canEdit}
+          title="นำเข้าอัตราดอกเบี้ยจากไฟล์ Template (.xlsx) — ชีต Interest Rate"
+        >
+          <Upload className={`w-4 h-4 ${importXlsx.isPending ? 'animate-pulse' : ''}`} /> {importXlsx.isPending ? 'กำลังนำเข้า...' : 'นำเข้า Excel'}
         </Button>
       </div>
 
