@@ -1380,7 +1380,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   </Button>
                 )}
               </div>
-              <p className="text-[11px] text-muted mt-2 italic">กดปุ่มเพื่อยืนยัน · ระบบบันทึกวันที่และผู้ยืนยันให้อัตโนมัติ · อย่าลืมกด Save</p>
             </div>
           )}
           <div>
