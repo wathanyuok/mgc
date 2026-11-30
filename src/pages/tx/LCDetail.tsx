@@ -1356,28 +1356,34 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <p className="text-[11px] text-amber-700 mt-0.5 mb-2 italic">
                 สเต็ปที่ 2 หลังรับฝาก LC — ทำเฉพาะ sub-LC ตัวนี้ · ตราบใดที่ยังไม่ยืนยัน จะขึ้นเตือนที่หน้า Notification
               </p>
-              {(form as any).bank_confirmed ? (
-                <div className="flex items-center gap-3 flex-wrap">
-                  <Badge className="bg-green-100 text-green-700 border border-green-300">✓ ยืนยันแล้ว</Badge>
-                  <span className="text-[12px] text-muted">
-                    {(form as any).bank_confirmed_at ? `วันที่ ${fmtDate((form as any).bank_confirmed_at)}` : ''}
-                    {(form as any).bank_confirmed_by ? ` · โดย ${(form as any).bank_confirmed_by}` : ''}
-                  </span>
-                  <button type="button" className="text-danger text-xs hover:underline"
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] text-muted">สถานะ:</span>
+                  {(form as any).bank_confirmed ? (
+                    <Badge className="bg-green-100 text-green-700 border border-green-300">✓ ยืนยันแล้ว</Badge>
+                  ) : (
+                    <Badge className="bg-amber-100 text-amber-700 border border-amber-300">ยังไม่ยืนยัน</Badge>
+                  )}
+                  {(form as any).bank_confirmed && (
+                    <span className="text-[12px] text-muted">
+                      {(form as any).bank_confirmed_at ? `· ${fmtDate((form as any).bank_confirmed_at)}` : ''}
+                      {(form as any).bank_confirmed_by ? ` · โดย ${(form as any).bank_confirmed_by}` : ''}
+                    </span>
+                  )}
+                </div>
+                {(form as any).bank_confirmed ? (
+                  <Button variant="outline" className="text-danger border-danger/40"
                     onClick={() => setForm((f) => ({ ...f, bank_confirmed: false, bank_confirmed_at: null, bank_confirmed_by: null } as any))}>
                     ยกเลิกการยืนยัน
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 flex-wrap">
-                  <Badge className="bg-amber-100 text-amber-700 border border-amber-300">ยังไม่ยืนยัน</Badge>
-                  <Button variant="outline" className="text-amber-700 border-amber-400"
-                    onClick={() => setForm((f) => ({ ...f, bank_confirmed: true, bank_confirmed_at: today, bank_confirmed_by: userLabel } as any))}>
-                    ✓ ยืนยันจากธนาคาร (Bank Confirm)
                   </Button>
-                  <span className="text-[11px] text-muted">บันทึกวันที่ + ผู้ยืนยันอัตโนมัติ · อย่าลืมกด Save</span>
-                </div>
-              )}
+                ) : (
+                  <Button
+                    onClick={() => setForm((f) => ({ ...f, bank_confirmed: true, bank_confirmed_at: today, bank_confirmed_by: userLabel } as any))}>
+                    ยืนยันเอกสารจากธนาคาร
+                  </Button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted mt-2 italic">กดปุ่มเพื่อยืนยัน · ระบบบันทึกวันที่และผู้ยืนยันให้อัตโนมัติ · อย่าลืมกด Save</p>
             </div>
           )}
           <div>
