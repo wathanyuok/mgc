@@ -81,7 +81,7 @@ const blank: Form = {
   // MoM 30Sep2026 #8 — ทบทวน Logic วันที่ L/C (ฟิลด์ใหม่ รอ Reconfirm)
   departure_date: null,
   maturity_date: null,
-  day_count_base: 'issue',
+  day_count_base: 'departure',
   fee_mode: 'full_term',
   fee_rate: 1.48,
   engagement_fee: 0,
@@ -190,10 +190,28 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('letters_of_credit')
-        .select('id, lc_no, name, amount_foreign, amount, actual_arrival_date, expiry_date, status')
+        .select('id, lc_no, name, amount_foreign, amount, actual_arrival_date, departure_date, maturity_date, expiry_date, status')
         .eq('parent_lc_id', id!)
         .order('created_at');
       return (data ?? []) as any[];
+    },
+  });
+
+  // Chassis ของแต่ละ sub-LC (Model / Sub model / จำนวนคัน ต่อ lot)
+  const subIds = (subLCs as any[]).map((s) => s.id);
+  const { data: subChassisMap = {} } = useQuery<Record<string, { count: number; models: string[]; subModels: string[] }>>({
+    queryKey: ['lc-sub-chassis', subIds.join(',')],
+    enabled: subIds.length > 0,
+    queryFn: async () => {
+      const { data } = await supabase.from('lc_chassis').select('lc_id, model, sub_model').in('lc_id', subIds);
+      const m: Record<string, { count: number; models: string[]; subModels: string[] }> = {};
+      (data ?? []).forEach((c: any) => {
+        const e = (m[c.lc_id] ??= { count: 0, models: [], subModels: [] });
+        e.count += 1;
+        if (c.model && !e.models.includes(c.model)) e.models.push(c.model);
+        if (c.sub_model && !e.subModels.includes(c.sub_model)) e.subModels.push(c.sub_model);
+      });
+      return m;
     },
   });
 
@@ -423,26 +441,24 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   //   • MATURITY DATE = ฐาน + Term    (วันครบกำหนดจ่ายจริง · ฐานเลือกด้วย DAY COUNT BASE)
   //       day_count_base: 'departure' → วันเรือออก · อื่น → วันเปิด (Issue)
   //   DOL ใช้คิด Expiry ของ sub-LC (ตอน split) เท่านั้น — ไม่กระทบ Expiry ของ L/C ตัวแม่
+  //   คำนวณ Expiry/Maturity ใหม่จากค่าในฟอร์ม — เรียกตอนเปลี่ยน Issue/Term/Departure/Day Count Base
+  //   (ไม่ auto effect เพราะจะทับค่าที่แก้มือตอนโหลดใบเก่า — MoM 52 §365: estimate → actual แก้เองได้)
+  const withDates = <T extends typeof form>(f: T): T => {
+    const nf: any = { ...f };
+    if (f.issue_date && f.term_days) { const d = new Date(f.issue_date); d.setDate(d.getDate() + f.term_days); nf.expiry_date = fmtDateISO(d); }
+    const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
+    if (base && f.term_days) { const d = new Date(base); d.setDate(d.getDate() + f.term_days); nf.maturity_date = fmtDateISO(d); }
+    return nf;
+  };
+  const didInitDates = useRef(false);
   useEffect(() => {
-    if (form.issue_date && form.term_days) {
-      const d = new Date(form.issue_date);
-      d.setDate(d.getDate() + form.term_days);
-      const exp = fmtDateISO(d);
-      setForm((f) => (f.expiry_date !== exp ? { ...f, expiry_date: exp } : f));
+    if (didInitDates.current) return;
+    if (mode === 'new' && form.issue_date && form.term_days && !form.expiry_date) {
+      didInitDates.current = true;
+      setForm((f) => withDates(f));
     }
-  }, [form.issue_date, form.term_days]);
-
-  useEffect(() => {
-    const base = (form.day_count_base === 'departure' && form.departure_date)
-      ? form.departure_date
-      : form.issue_date;
-    if (base && form.term_days) {
-      const d = new Date(base);
-      d.setDate(d.getDate() + form.term_days);
-      const mat = fmtDateISO(d);
-      setForm((f) => (f.maturity_date !== mat ? { ...f, maturity_date: mat } : f));
-    }
-  }, [form.issue_date, form.departure_date, form.day_count_base, form.term_days]);
+  }, [mode, form.issue_date, form.term_days, form.expiry_date]);
+  const recalcDates = () => setForm((f) => withDates(f));
 
 
   // สถานะที่บันทึกไว้จริงในฐานข้อมูล — ใช้ตัดสินว่า "ปิดไปแล้วหรือยัง"
@@ -578,7 +594,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           .filter((c) => (c.chassis_no ?? '').trim() !== '')
           .map((c, i) => ({
             lc_id: lid, chassis_no: c.chassis_no, invoice: c.invoice ?? null, po_ref: c.po_ref ?? null,
-            engine_no: c.engine_no ?? null, model: c.model ?? null, receive_date: c.receive_date ?? null,
+            engine_no: c.engine_no ?? null, model: c.model ?? null, sub_model: c.sub_model ?? null, receive_date: c.receive_date ?? null,
             amount: c.amount ?? 0, chassis_price: c.chassis_price ?? c.amount ?? null,
             price_ex_vat: c.price_ex_vat ?? null, vat_amount: c.vat_amount ?? null,
             curtail_id: c.curtail_id ?? null, status: c.status ?? 'In Stock', sort_order: i,
@@ -624,19 +640,27 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   // LC Split — สร้าง sub-LC ต่อ lot ที่รับจริง (BRD §2.9: LC แม่ยัง Open จนกว่ารับครบ
   // · Fee ของแต่ละ sub คำนวณตาม maturity ของตัวเอง)
   const [splitOpen, setSplitOpen] = useState(false);
-  const [splitAmt, setSplitAmt] = useState(0);
   const [splitArrival, setSplitArrival] = useState<string>(fmtDateISO(new Date()));
+  const [splitChassisIds, setSplitChassisIds] = useState<string[]>([]);
   const receivedForeign = subLCs.reduce((s: number, c: any) => s + (c.amount_foreign ?? 0), 0);
   // ยอดของสัญญาแม่ถูกตัดลงทุกครั้งที่แตกสัญญาย่อย — ยอดคงเหลือรอรับจึงคือยอดที่ยังอยู่บนสัญญาแม่
   // (เดิมสัญญาแม่ยังถือยอดเต็ม พอบวกกับสัญญาย่อยแล้ววงเงินถูกนับซ้ำสองเท่า)
   const remainingForeign = Math.max(0, form.amount_foreign ?? 0);
   const originalForeign = receivedForeign + remainingForeign;
 
+  // รถที่ยังอยู่บนสัญญาแม่ — เลือกเข้า lot ที่กำลังรับมอบ
+  const selChassis = chassis.filter((c) => splitChassisIds.includes(c.id));
+  // MoM (ไฟล์ 52): ยอด lot คิดแบบ "เฉลี่ย" — ราคา/คัน (สกุล LC) = มูลค่าคงเหลือ ÷ จำนวนคันคงเหลือ
+  const avgPerCarForeign = chassis.length > 0 ? remainingForeign / chassis.length : 0;
+  const selForeign = selChassis.length * avgPerCarForeign;
+  const selThb = selForeign * (form.conversion_rate ?? 0);
+
   const splitLot = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('Save L/C ก่อน Split');
       if (form.status !== 'Active') throw new Error(`Split ได้เฉพาะ Status = Active — ตอนนี้: "${form.status}"`);
-      if (splitAmt <= 0) throw new Error('ยอดรับมอบต้อง > 0');
+      if (selChassis.length === 0) throw new Error('เลือกรถ (Chassis) ที่รับมอบใน lot นี้อย่างน้อย 1 คัน');
+      const splitAmt = selForeign;
       if (splitAmt > remainingForeign + 0.005) {
         throw new Error(`ยอดรับมอบ ${splitAmt.toLocaleString()} เกินคงเหลือ ${remainingForeign.toLocaleString()} ${form.currency}`);
       }
@@ -644,6 +668,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const dol = form.deal_of_lending_days ?? 60;
       const exp = new Date(splitArrival);
       exp.setDate(exp.getDate() + dol);
+      // MoM ไฟล์ 53: Maturity ของ sub = Departure + DOL · ดึง Departure จาก LC แม่
+      const subDeparture = (form as any).departure_date ?? null;
+      const matBase = subDeparture ? new Date(subDeparture) : new Date(splitArrival);
+      matBase.setDate(matBase.getDate() + dol);
+      const subMaturity = fmtDateISO(matBase);
       const seq = subLCs.length + 1;
       const subNo = `${form.lc_no}-S${seq}`;
       // ค่าธรรมเนียมของ lot นี้ — ใช้สูตรกลางตัวเดียวกับสัญญาแม่ แต่คิดจากยอดของ lot
@@ -668,8 +697,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         issue_date: form.issue_date,
         transaction_date: splitArrival,
         actual_arrival_date: splitArrival,
+        departure_date: subDeparture,
         deal_of_lending_days: dol,
         expiry_date: fmtDateISO(exp),
+        maturity_date: subMaturity,
         term_days: dol,
         fee_mode: form.fee_mode,
         fee_rate: form.fee_rate,
@@ -688,6 +719,19 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         created_by: userLabel,
       }).select('id').single();
       if (error) throw error;
+      // ย้ายรถที่รับมอบใน lot นี้ไปอยู่ใต้ sub-LC — insert จาก state โดยตรง + ลบออกจากแม่
+      const selNos = selChassis.map((c) => c.chassis_no).filter((n) => (n ?? '').trim() !== '');
+      if (sub?.id && selChassis.length > 0) {
+        const selRows = selChassis.map((c, i) => ({
+          lc_id: sub.id as string, chassis_no: c.chassis_no, invoice: c.invoice ?? null, engine_no: c.engine_no ?? null,
+          model: c.model ?? null, sub_model: c.sub_model ?? null, receive_date: c.receive_date ?? splitArrival,
+          amount: c.amount ?? 0, chassis_price: c.chassis_price ?? c.amount ?? null,
+          status: c.status ?? 'In Stock', sort_order: i,
+        }));
+        const { error: insErr } = await supabase.from('lc_chassis').insert(selRows);
+        if (insErr) throw insErr;
+        if (selNos.length > 0) await supabase.from('lc_chassis').delete().eq('lc_id', id).in('chassis_no', selNos);
+      }
       // ตัดยอดที่แบ่งออกไปจากสัญญาแม่ ไม่งั้นวงเงินจะถูกนับซ้ำทั้งของแม่และของลูก
       const parentForeign = Math.max(0, (form.amount_foreign ?? 0) - splitAmt);
       const parentThb = Math.round(parentForeign * (form.conversion_rate ?? 0) * 100) / 100;
@@ -706,7 +750,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       qc.invalidateQueries({ queryKey: ['lc', id] });
       qc.invalidateQueries({ queryKey: ['lc-list'] });
       qc.invalidateQueries({ queryKey: ['installment-schedules'] });
-      setSplitOpen(false); setSplitAmt(0);
+      qc.invalidateQueries({ queryKey: ['lc-sub-chassis'] });
+      setChassis((prev) => prev.filter((c) => !splitChassisIds.includes(c.id)));
+      setSplitOpen(false); setSplitChassisIds([]);
       toast.success('สร้างสัญญาย่อยสำหรับ lot ที่รับมอบแล้ว (ฉบับร่าง — รอการอนุมัติ)');
     },
     onError: (e: any) => toast.error(e.message),
@@ -1580,10 +1626,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <div><FieldLabel>AMOUNT (THB EQUIV.)</FieldLabel><NumInput value={form.amount ?? 0} onChange={() => {}} readOnly /><p className="text-[10px] text-muted mt-0.5 italic">ระบบคำนวณให้ = จำนวนเงินสกุลต่างประเทศ × อัตราแลกเปลี่ยน (แก้เองไม่ได้)</p></div>
             )}
 
-            <div><FieldLabel required>ISSUE DATE</FieldLabel><Input type="date" value={form.issue_date ?? ''} onChange={(e) => set('issue_date', e.target.value || null)} /></div>
-            <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => set('term_days', Math.round(v))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน</p></div>
+            <div><FieldLabel required tip="วันที่เปิด L/C ใบนี้">ISSUE DATE</FieldLabel><Input type="date" value={form.issue_date ?? ''} onChange={(e) => setForm((f) => withDates({ ...f, issue_date: e.target.value || null }))} /></div>
+
             {/* ระบบคำนวณให้เอง — เดิมแก้ได้ แต่พอเปิดรายการขึ้นมาใหม่จะถูกคำนวณทับเงียบๆ */}
-            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} readOnly className="bg-gray-50" /><p className="text-[10px] text-muted mt-0.5 italic">ระบบคำนวณให้ = <strong>วันเปิด (Issue) + TERM (DAYS)</strong> — วันหมดอายุ L/C ตัวแม่ · แก้เองไม่ได้</p></div>
+            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => ({ ...f, expiry_date: e.target.value || null }))} /><p className="text-[10px] text-muted mt-0.5 italic">default = <strong>วันเปิด (Issue) + TERM</strong> · <button type="button" className="text-brand underline" onClick={recalcDates}>คำนวณใหม่จาก Term</button> · แก้เองได้</p></div>
+            <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => setForm((f) => withDates({ ...f, term_days: Math.round(v) }))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน · เปลี่ยนแล้ว Expiry/Maturity คำนวณใหม่ให้</p></div>
 
             {/* B10 — Arrival dates + Deal of Lending */}
             <div>
@@ -1611,7 +1658,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.departure_date ?? ''}
-                onChange={(e) => set('departure_date', e.target.value || null)}
+                onChange={(e) => setForm((f) => withDates({ ...f, departure_date: e.target.value || null }))}
                 disabled={form.day_count_base !== 'departure'}
                 className={form.day_count_base !== 'departure' ? 'bg-gray-50 opacity-60' : ''}
               />
@@ -1626,18 +1673,27 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.maturity_date ?? ''}
-                readOnly
-                className="bg-gray-50"
+                onChange={(e) => setForm((f) => ({ ...f, maturity_date: e.target.value || null }))}
               />
               <p className="text-[10px] text-danger mt-0.5 italic">
-                ระบบคำนวณให้ = <strong>{form.day_count_base === 'departure' && form.departure_date ? 'วันเรือออก (Departure)' : 'วันเปิด (Issue)'}</strong> + TERM — วันครบกำหนดจ่ายจริง · แก้เองไม่ได้ · รอ Reconfirm
+                default = <strong>{form.day_count_base === 'departure' && form.departure_date ? 'วันเรือออก (Departure)' : 'วันเปิด (Issue)'}</strong> + TERM · estimate — <strong>แก้เองได้</strong> ตอนแบงก์แจ้ง actual (MoM) · กดปุ่มที่ Expiry เพื่อคำนวณใหม่
               </p>
+              {form.maturity_date && form.expiry_date && (() => {
+                const over = form.maturity_date > form.expiry_date;
+                const payDate = over ? form.expiry_date : form.maturity_date;
+                return (
+                  <p className={`text-[10px] mt-0.5 ${over ? 'text-red-600 font-medium' : 'text-emerald-700'}`}>
+                    💰 วันจ่ายจริง = {fmtDate(payDate)} (เอาวันที่มาถึงก่อน · min)
+                    {over && <> · ⚠ Maturity เกิน Expiry → จ่ายตาม <strong>Expiry</strong></>}
+                  </p>
+                );
+              })()}
             </div>
             <div>
               <FieldLabel className="text-danger" tip="ฐานการนับวันของ L/C (คิดอายุ/ดอกเบี้ย): Issue Date = นับจากวันเปิด L/C · Departure Date = นับจากวันเรือออกจากต้นทาง · เพิ่มตาม MoM 30Sep2026 รอ Reconfirm">DAY COUNT BASE</FieldLabel>
               <SearchableSelect
                 value={form.day_count_base ?? 'issue'}
-                onChange={(e) => set('day_count_base', e.target.value || 'issue')}
+                onChange={(e) => setForm((f) => withDates({ ...f, day_count_base: e.target.value || 'issue' }))}
               >
                 <option value="issue">Issue Date (วันเปิด L/C)</option>
                 <option value="departure">Departure Date (วันเรือออก)</option>
@@ -1682,7 +1738,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 LC 1 ฉบับส่งของเป็น lot ได้ — สร้าง sub-LC ต่อ lot ที่รับจริง · LC แม่ยัง Open จนกว่ารับครบ · Fee แต่ละ sub คิดตาม maturity ของตัวเอง
               </p>
               {remainingForeign > 0.005 ? (
-                <Button size="sm" onClick={() => { setSplitAmt(remainingForeign); setSplitOpen(true); }} disabled={form.status !== 'Active'}>
+                <Button size="sm" onClick={() => { setSplitChassisIds([]); setSplitOpen(true); }} disabled={form.status !== 'Active'}>
                   + รับมอบ Lot
                 </Button>
               ) : originalForeign > 0 && subLCs.length > 0 ? (
@@ -1709,17 +1765,24 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <table className="table-base text-sm">
                 <thead>
                   <tr>
-                    <th>Sub-LC</th><th>วันรับของ</th><th>Expiry (Arrival + DOL)</th>
+                    <th>Sub-LC</th><th>Model</th><th>Sub model</th><th>Departure</th><th>Actual Arrival</th><th>Maturity</th>
+                    <th className="text-right">จำนวนคัน</th>
                     <th className="text-right">ยอด ({form.currency})</th><th className="text-right">ยอด (THB)</th><th>สถานะ</th><th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {subLCs.map((c: any) => (
                     <tr key={c.id} className="hover:bg-gray-50">
+                      {(() => { const ch = (subChassisMap as any)[c.id] ?? { count: 0, models: [], subModels: [] }; return (<>
                       <td className="text-brand font-medium cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{c.lc_no}</td>
+                      <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{ch.models.length ? ch.models.join(', ') : '—'}</td>
+                      <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{ch.subModels.length ? ch.subModels.join(', ') : '—'}</td>
+                      <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{c.departure_date ? fmtDate(c.departure_date) : '—'}</td>
                       <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{c.actual_arrival_date ? fmtDate(c.actual_arrival_date) : '—'}</td>
-                      <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{c.expiry_date ? fmtDate(c.expiry_date) : '—'}</td>
+                      <td className="cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{c.maturity_date ? fmtDate(c.maturity_date) : (c.expiry_date ? fmtDate(c.expiry_date) : '—')}</td>
+                      <td className="text-right tabular-nums cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{ch.count || '—'}</td>
                       <td className="text-right tabular-nums cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{fmtMoney(c.amount_foreign)}</td>
+                      </>); })()}
                       <td className="text-right tabular-nums cursor-pointer" onClick={() => navigate(`/tx/lc/${c.id}`)}>{fmtMoney(c.amount)}</td>
                       <td><Badge variant={c.status === 'Active' ? 'success' : 'default'}>{c.status}</Badge></td>
                       <td className="text-right">
@@ -1748,23 +1811,41 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             )}
 
             {splitOpen && (
-              <div className="mt-3 rounded border border-brand/40 bg-brand/5 p-3 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-                {/* ช่องในแผงรับมอบไม่ใช่ช่องบังคับของตัวสัญญา — ถ้าตั้ง required ตัวตรวจตอนบันทึกสัญญา
-                    จะนับรวมไปด้วย ทำให้บันทึกสัญญาไม่ได้ทั้งที่แค่เปิดแผงนี้ค้างไว้
-                    (แผงนี้มีการตรวจของตัวเองอยู่แล้วตอนกดสร้างสัญญาย่อย) */}
+              <div className="mt-3 rounded border border-brand/40 bg-brand/5 p-3 space-y-3">
                 <div>
-                  <FieldLabel>ยอดรับมอบ Lot นี้ ({form.currency}) *</FieldLabel>
-                  <NumInput value={splitAmt} onChange={setSplitAmt} />
-                  <p className="text-[10px] text-muted mt-0.5 italic">คงเหลือรอรับ {fmtMoney(remainingForeign)} {form.currency}</p>
+                  <FieldLabel>เลือกรถที่รับมอบใน Lot นี้ *</FieldLabel>
+                  {chassis.length === 0 ? (
+                    <p className="text-[11px] text-danger italic mt-1">ยังไม่มีรถในแท็บ Chassis ของสัญญาแม่ — เพิ่มรถก่อน</p>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto rounded border border-line bg-white mt-1">
+                      <table className="table-base text-xs m-0">
+                        <thead><tr><th className="w-8"></th><th>Chassis</th><th>Model</th><th>Sub model</th><th className="text-right">ราคา (THB)</th></tr></thead>
+                        <tbody>
+                          {chassis.map((c) => (
+                            <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSplitChassisIds((pp) => pp.includes(c.id) ? pp.filter((x) => x !== c.id) : [...pp, c.id])}>
+                              <td className="text-center"><input type="checkbox" checked={splitChassisIds.includes(c.id)} readOnly /></td>
+                              <td>{c.chassis_no || '—'}</td>
+                              <td>{c.model || '—'}</td>
+                              <td>{c.sub_model || '—'}</td>
+                              <td className="text-right tabular-nums">{fmtMoney(c.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <p className="text-[10px] text-muted mt-1 italic">เลือกแล้ว {selChassis.length} คัน · ราคาเฉลี่ย {fmtMoney(avgPerCarForeign)} {form.currency}/คัน (= คงเหลือ ÷ จำนวนคันคงเหลือ) · ยอด lot = {fmtMoney(selForeign)} {form.currency} ({fmtMoney(selThb)} THB) · คงเหลือรอรับ {fmtMoney(remainingForeign)} {form.currency}</p>
                 </div>
-                <div>
-                  <FieldLabel>วันรับของจริง (Arrival) *</FieldLabel>
-                  <Input type="date" value={splitArrival} onChange={(e) => setSplitArrival(e.target.value)} />
-                  <p className="text-[10px] text-muted mt-0.5 italic">Expiry ของ sub = Arrival + DOL ({form.deal_of_lending_days ?? 60} วัน)</p>
-                </div>
-                <div className="flex gap-2">
-                  <Button onClick={() => splitLot.mutate()} disabled={splitLot.isPending}>สร้าง Sub-LC</Button>
-                  <Button variant="ghost" onClick={() => setSplitOpen(false)}>ยกเลิก</Button>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <FieldLabel>วันรับของจริง (Arrival) *</FieldLabel>
+                    <Input type="date" value={splitArrival} onChange={(e) => setSplitArrival(e.target.value)} />
+                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry ของ lot = Arrival + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure/Maturity ดึงจาก LC แม่</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button onClick={() => splitLot.mutate()} disabled={splitLot.isPending}>สร้าง Sub-LC</Button>
+                    <Button variant="ghost" onClick={() => setSplitOpen(false)}>ยกเลิก</Button>
+                  </div>
                 </div>
               </div>
             )}

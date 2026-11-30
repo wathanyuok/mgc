@@ -378,6 +378,7 @@ export interface ChassisRow {
   invoice?: string | null; // เลข Invoice จาก NetSuite (ตอนรับรถ) — ติดมากับรถตอนเลือกจาก Lookup Inventory
   engine_no: string | null; // เลขเครื่อง
   model: string | null;
+  sub_model?: string | null; // รุ่นย่อย/trim (NetSuite Inventory) — ใช้แสดงในตาราง sub-LC
   receive_date: string | null;
   amount: number;                                 // ยอดเบิก (default = cap% × ราคารถ)
   chassis_price?: number | null;                  // Snapshot ราคารถ ณ Lookup — ฐานคิด cap_pct

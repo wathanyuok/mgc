@@ -289,6 +289,7 @@ export function ChassisSubTab<T extends ChassisRow>({
             invoice: c.invoice ?? null,   // เลข Invoice ติดมากับรถจาก NetSuite Inventory
             engine_no: c.engine_no,
             model: c.car_model,
+            sub_model: c.sub_model ?? null,   // รุ่นย่อยติดมากับรถจาก NetSuite Inventory
             receive_date: today,
             // default draw = cap% × ราคารถ · ผู้ใช้ปรับได้ (Loan/PN cap=100 → เบิกเต็มราคา)
             amount: parseFloat((c.cost * (capPct / 100)).toFixed(2)),
