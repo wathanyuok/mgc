@@ -67,7 +67,6 @@ export function InterestRateList() {
       };
       const rows: any[] = [];
       const errors: string[] = [];
-      let exampleSkipped = 0;
       raw.forEach((r, i) => {
         const line = i + 2; // แถวที่ 1 = header
         const fi = pick(r, 'FINANCE INSTITUTION');
@@ -76,7 +75,6 @@ export function InterestRateList() {
         const remark = pick(r, 'REMARK');
         // ข้ามแถวตัวอย่าง (REMARK ขึ้นต้นด้วย "ตัวอย่าง") และแถวว่าง
         if (!fi && !type && base == null) return;
-        if (typeof remark === 'string' && remark.trim().startsWith('ตัวอย่าง')) { exampleSkipped++; return; }
         const typeStr = String(type ?? '').trim();
         const baseNum = Number(base);
         const dateEff = toISO(pick(r, 'DATE EFFECTIVE'));
@@ -98,7 +96,6 @@ export function InterestRateList() {
       });
       if (rows.length === 0) {
         if (errors.length) throw new Error(`ไม่มีแถวที่นำเข้าได้\n${errors.slice(0, 5).join('\n')}`);
-        if (exampleSkipped > 0) throw new Error('ไฟล์มีแต่แถวตัวอย่าง — ยังไม่ได้กรอกข้อมูลจริง (พิมพ์อัตราของคุณลงในแถวว่างก่อนนำเข้า)');
         throw new Error('ไม่พบข้อมูลในไฟล์ — กรุณากรอกข้อมูลในชีต Interest Rate ก่อน');
       }
       const { error } = await supabase.from('interest_rates').insert(rows);
