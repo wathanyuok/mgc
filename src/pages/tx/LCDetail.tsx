@@ -88,6 +88,9 @@ const blank: Form = {
   fee_amount: 0,
   reference_fxf_id: null,
   reference_contract: null,
+  bank_confirmed: false,
+  bank_confirmed_at: null,
+  bank_confirmed_by: null,
   shared_limit_with_tr: true,
   converted_tr_id: null,
   conversion_date: null,
@@ -1345,6 +1348,38 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               + เพิ่ม FX
             </button>
           </div>
+
+          {/* Bank Confirm — MoM 30Sep2026 (ไฟล์ 53 บรรทัด 5697) · เฉพาะ sub-LC (ตัวลูก) */}
+          {parentLcId && (
+            <div className="border border-amber-400/60 rounded p-3 bg-amber-50/60">
+              <FieldLabel className="text-amber-700">Bank Confirm (ธนาคารยืนยันเอกสาร)</FieldLabel>
+              <p className="text-[11px] text-amber-700 mt-0.5 mb-2 italic">
+                สเต็ปที่ 2 หลังรับฝาก LC — ทำเฉพาะ sub-LC ตัวนี้ · ตราบใดที่ยังไม่ยืนยัน จะขึ้นเตือนที่หน้า Notification
+              </p>
+              {(form as any).bank_confirmed ? (
+                <div className="flex items-center gap-3 flex-wrap">
+                  <Badge className="bg-green-100 text-green-700 border border-green-300">✓ ยืนยันแล้ว</Badge>
+                  <span className="text-[12px] text-muted">
+                    {(form as any).bank_confirmed_at ? `วันที่ ${fmtDate((form as any).bank_confirmed_at)}` : ''}
+                    {(form as any).bank_confirmed_by ? ` · โดย ${(form as any).bank_confirmed_by}` : ''}
+                  </span>
+                  <button type="button" className="text-danger text-xs hover:underline"
+                    onClick={() => setForm((f) => ({ ...f, bank_confirmed: false, bank_confirmed_at: null, bank_confirmed_by: null } as any))}>
+                    ยกเลิกการยืนยัน
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 flex-wrap">
+                  <Badge className="bg-amber-100 text-amber-700 border border-amber-300">ยังไม่ยืนยัน</Badge>
+                  <Button variant="outline" className="text-amber-700 border-amber-400"
+                    onClick={() => setForm((f) => ({ ...f, bank_confirmed: true, bank_confirmed_at: today, bank_confirmed_by: userLabel } as any))}>
+                    ✓ ยืนยันจากธนาคาร (Bank Confirm)
+                  </Button>
+                  <span className="text-[11px] text-muted">บันทึกวันที่ + ผู้ยืนยันอัตโนมัติ · อย่าลืมกด Save</span>
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <label className="flex items-center gap-2">
               {/* TR-73: หลัง convert (Converted/Pending Conversion) ล็อก — ให้ค่าถูก sync จากฝั่ง T/R เท่านั้น */}

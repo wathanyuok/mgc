@@ -20,7 +20,8 @@ export type NotiCategory =
   | 'release'
   | 'maturity'
   | 'collateral'
-  | 'covenant';
+  | 'covenant'
+  | 'bank_confirm';
 
 export interface NotiItem {
   key: string;
@@ -893,6 +894,50 @@ export interface GetAllOptions {
   allowedMenus?: readonly string[] | null;
 }
 
+// =====================================================================
+// 9) LC Bank Confirm — sub-LC (ตัวลูก) ที่ยังไม่ได้รับการยืนยันเอกสารจากธนาคาร
+//    MoM 30Sep2026 (ไฟล์ screen-capture (53) บรรทัด 5697): noti ดึงเฉพาะ sub-LC
+//    ที่แบงก์ยังไม่ confirm · เฉพาะสถานะ Active ขึ้นไป (ไม่เอา Draft/Cancelled/Rejected)
+// =====================================================================
+const BANK_CONFIRM_SKIP = ['Draft', 'Cancelled', 'Rejected'];
+
+async function getBankConfirmNotifications(): Promise<NotiPart> {
+  const items: NotiItem[] = [];
+  const errors: string[] = [];
+  const today = startOfToday();
+  const skipList = `(${BANK_CONFIRM_SKIP.map((x) => `"${x}"`).join(',')})`;
+
+  const { data, error } = await supabase
+    .from('letters_of_credit')
+    .select('id, lc_no, parent_lc_id, status, issue_date, bank_confirmed')
+    .not('parent_lc_id', 'is', null)
+    .not('status', 'in', skipList)
+    .or('bank_confirmed.is.null,bank_confirmed.eq.false');
+  if (error) {
+    errors.push(`ดึง sub-LC ที่รอธนาคารยืนยันไม่สำเร็จ (${error.message})`);
+    return { items, errors };
+  }
+  for (const r of (data ?? []) as any[]) {
+    const ref = r.lc_no ?? String(r.id ?? '').slice(0, 8);
+    const since = r.issue_date ?? null;
+    const days = since ? daysUntil(since, today) : 0;
+    items.push({
+      key: `bankconfirm-lc-${r.id}`,
+      kind: 'Sub-LC',
+      ref,
+      dueDate: since ?? localISO(today),
+      days,
+      severity: days < 0 ? 'overdue' : 'soon',
+      route: `/tx/lc/${r.id}`,
+      category: 'bank_confirm',
+      menuKey: 'lc',
+      note: 'ธนาคารยังไม่ยืนยันเอกสาร (Bank Confirm) — รอยืนยันที่ sub-LC ตัวนี้',
+    });
+  }
+  items.sort((a, b) => a.days - b.days);
+  return { items, errors };
+}
+
 export async function getAllNotifications(opts: GetAllOptions = {}): Promise<NotiResult> {
   const windowDays = opts.windowDays ?? 30;
   const parts = await Promise.all([
@@ -905,6 +950,7 @@ export async function getAllNotifications(opts: GetAllOptions = {}): Promise<Not
     getMaturityNotifications(windowDays),
     getCollateralNotifications(windowDays),
     getCovenantBreachNotifications(),
+    getBankConfirmNotifications(),
   ]);
 
   const allow = opts.allowedMenus ? new Set(opts.allowedMenus) : null;

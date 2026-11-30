@@ -546,6 +546,10 @@ export interface LetterOfCredit {
   fee_amount: number;
   reference_fxf_id: string | null;
   parent_lc_id?: string | null;   // LC Split — FK ไป LC ตัวแม่ (null = LC ปกติ/ตัวแม่) · Migration 0082
+  // Bank Confirm (Migration 0154) — ธนาคารยืนยันเอกสารครบ · ใช้เฉพาะ sub-LC
+  bank_confirmed?: boolean;
+  bank_confirmed_at?: string | null;
+  bank_confirmed_by?: string | null;
   reference_contract: string | null;
   shared_limit_with_tr: boolean;
   converted_tr_id: string | null;
