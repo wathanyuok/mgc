@@ -641,6 +641,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       void syncScheduleFor('LC', lid);
       qc.invalidateQueries({ queryKey: ['lc-list'] });
       qc.invalidateQueries({ queryKey: ['lc', lid] });
+      qc.invalidateQueries({ queryKey: ['lc-fx-links', lid] });
+      qc.invalidateQueries({ queryKey: ['lc-chassis', lid] });
+      // ถ้าเป็น sub-LC → invalidate ตารางลูกของสัญญาแม่ด้วย เพื่อให้ตาราง LC Split อัปเดต
+      if (parentLcId) { qc.invalidateQueries({ queryKey: ['lc-subs', parentLcId] }); qc.invalidateQueries({ queryKey: ['lc', parentLcId] }); }
       // Save happened in this session → unlock the "ส่งขออนุมัติ" button.
       setHasSavedInSession(true);
       toast.success('บันทึก L/C แล้ว');
@@ -1797,7 +1801,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             {form.actual_arrival_date && (
               <div className="md:col-span-3 -mt-2">
                 <span className="text-[11px] text-amber-700 italic">
-                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · Maturity คำนวณจาก {form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + Term = {form.maturity_date ?? '—'}
+                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · Maturity = {form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + DOL = {form.maturity_date ?? '—'}
                 </span>
               </div>
             )}
