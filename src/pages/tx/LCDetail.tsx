@@ -1926,7 +1926,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <div>
                     <FieldLabel>วันรับของจริง (Arrival) *</FieldLabel>
                     <Input type="date" value={splitArrival} onChange={(e) => setSplitArrival(e.target.value)} />
-                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry = Issue + Term ({form.term_days ?? 0} วัน) · Maturity = ฐาน + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure ดึงจาก LC แม่</p>
                   </div>
                   <div className="flex gap-2">
                     <Button onClick={() => splitLot.mutate()} disabled={splitLot.isPending}>สร้าง Sub-LC</Button>
