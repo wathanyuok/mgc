@@ -1751,9 +1751,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   return withDates({ ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days });
                 })}
               />
-              <p className="text-[10px] text-danger mt-0.5 italic">
-                แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ แล้วปรับ Expiry ตาม (ไม่กระทบ Transaction)
-              </p>
               {form.maturity_date && form.expiry_date && (() => {
                 const over = form.maturity_date > form.expiry_date;
                 const payDate = over ? form.expiry_date : form.maturity_date;
