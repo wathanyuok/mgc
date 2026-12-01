@@ -959,7 +959,7 @@ function GuarantorReport() {
         <div className="px-4 py-3 border-b border-line space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm text-muted flex-1">
-              ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA) ตัวไหนบ้าง — จัดกลุ่มตามเลขบัตร/เลขภาษี
+              ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA)
             </p>
             <Badge variant="default">ผู้ค้ำ {distinctGuarantors} ราย</Badge>
             <button
