@@ -64,7 +64,7 @@ const blank: Form = {
   fx_rate_date: null,
   credit_type: 'Revolving',
   rollover_max_days: null,
-  rollover_max_times: null,
+  rollover_max_times: 0,
   conversion_date: null,
   conversion_rate: null,
   loan_purpose: null,
@@ -583,11 +583,11 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
 
       let caId = id;
       if (mode === 'new') {
-        const { data, error } = await supabase.from('credit_agreements').insert({ ...form, guarantee_remark: guarRemark || null, created_by: userLabel, updated_by: userLabel }).select().single();
+        const { data, error } = await supabase.from('credit_agreements').insert({ ...form, rollover_max_times: form.rollover_max_times ?? 0, guarantee_remark: guarRemark || null, created_by: userLabel, updated_by: userLabel }).select().single();
         if (error) throw error;
         caId = data.id;
       } else {
-        const { error } = await supabase.from('credit_agreements').update({ ...form, status: resolveTerminationStatus('CA', savedStatus, form.status), guarantee_remark: guarRemark || null, updated_by: userLabel, updated_at: new Date().toISOString(), ...terminationPayload(savedStatus, form.status, userLabel) }).eq('id', caId!);
+        const { error } = await supabase.from('credit_agreements').update({ ...form, rollover_max_times: form.rollover_max_times ?? 0, status: resolveTerminationStatus('CA', savedStatus, form.status), guarantee_remark: guarRemark || null, updated_by: userLabel, updated_at: new Date().toISOString(), ...terminationPayload(savedStatus, form.status, userLabel) }).eq('id', caId!);
         if (error) throw error;
       }
 
