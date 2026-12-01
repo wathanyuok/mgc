@@ -1262,7 +1262,7 @@ function FieldNum({ label, value, onChange, integer }: { label: string; value: n
       <FieldLabel required={required}>{clean}</FieldLabel>
       <NumInput
         value={value ?? 0}
-        onChange={(v) => onChange(v || null)}
+        onChange={(v) => onChange(v ?? null)}
         integer={integer}
         className="text-right tabular-nums"
       />
