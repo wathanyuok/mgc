@@ -63,7 +63,7 @@ const REASON_LABEL: Record<LoanAdjustReason, string> = {
   rate_change: 'อัตราดอกเบี้ยเปลี่ยนกลางงวด',
   day_diff: 'วันตัดต่างจาก schedule',
   bank_overcut: 'ธนาคารตัดเกิน',
-  bank_shortcut: 'ธนาคารตัดขาด',
+  bank_shortcut: 'ธนาคารตัดไม่ครบ',
   other: 'อื่นๆ',
 };
 
@@ -189,7 +189,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
       return markShortfallCleared(id, date);
     },
     onSuccess: () => {
-      toast.success('ปิดสถานะตัดขาดแล้ว');
+      toast.success('ปิดสถานะตัดไม่ครบแล้ว');
       refresh();
     },
     onError: (e: any) => toast.error(e?.message ?? 'save failed'),
@@ -234,7 +234,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                   <Th
                     align="right"
                     label="Diff"
-                    tip="ยอดที่ธนาคารตัด ลบ ยอดที่ต้องชำระ · เป็นบวกแปลว่าตัดเกิน เป็นลบแปลว่าตัดขาด"
+                    tip="ยอดที่ธนาคารตัด ลบ ยอดที่ต้องชำระ · เป็นบวกแปลว่าตัดเกิน เป็นลบแปลว่าตัดไม่ครบ"
                   />
                   <Th
                     label="Status"
@@ -266,9 +266,9 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                   const hasRepayment = paidPeriods?.has(r.period) ?? false;
                   const adjustBlocked = !adjusted && !hasRepayment;
 
-                  // รายการตัดขาด (shortfall) เป็น adjustment ชนิดหนึ่ง — แยกจาก reallocation/overcut
+                  // รายการตัดไม่ครบ (shortfall) เป็น adjustment ชนิดหนึ่ง — แยกจาก reallocation/overcut
                   const isShortfallRec = !!adjusted && (adjusted.reason === 'bank_shortcut' || Number(adjusted.shortfall_amount) > 0.005);
-                  // แสดงเลขขีดฆ่า (schedule เดิม) เฉพาะตอนที่แบ่งต้น/ดอกใหม่จริง — ตัดขาดไม่ได้แบ่งใหม่
+                  // แสดงเลขขีดฆ่า (schedule เดิม) เฉพาะตอนที่แบ่งต้น/ดอกใหม่จริง — ตัดไม่ครบไม่ได้แบ่งใหม่
                   const isRealloc = !!adjusted && !isShortfallRec
                     && (Math.abs(Number(adjusted.adjusted_principal) - r.principal) > 0.005
                       || Math.abs(Number(adjusted.adjusted_interest) - r.interest) > 0.005);
@@ -336,9 +336,9 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                       </TableCell>
                       <TableCell>
                         {state === 'overcut' && <Chip size="small" label="แบงก์ตัดเกิน" color="warning" />}
-                        {state === 'shortcut_pending' && <Chip size="small" label="ตัดขาด · ค้าง" color="error" />}
+                        {state === 'shortcut_pending' && <Chip size="small" label="ตัดไม่ครบ · ค้าง" color="error" />}
                         {state === 'shortcut_cleared' && (
-                          <Chip size="small" label="ตัดขาด · เคลียร์แล้ว" color="success" icon={<CheckIcon size={12} />} />
+                          <Chip size="small" label="ตัดไม่ครบ · เคลียร์แล้ว" color="success" icon={<CheckIcon size={12} />} />
                         )}
                         {state === 'adjusted' && (
                           <Chip size="small" label="Adjusted" color="success" icon={<CheckIcon size={12} />} />
@@ -347,14 +347,14 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                           Math.abs(diff) < 0.01
                             ? <Chip size="small" label="Bank Confirmed" color="primary" />
                             : <Chip size="small" variant="outlined" color="warning"
-                                label={diff > 0 ? 'ตัดเกิน · รอปรับ' : 'ตัดขาด · รอบันทึก'} />
+                                label={diff > 0 ? 'ตัดเกิน · รอปรับ' : 'ตัดไม่ครบ · รอบันทึก'} />
                         )}
                         {state === 'unpaid' && <Chip size="small" label="Unpaid" />}
                       </TableCell>
                       <TableCell align="right">
                         {bank && (
                           isShortfallRec ? (
-                            // ตัดขาดบันทึกแล้ว — แก้ได้โดยบันทึกใหม่ (พิมพ์ทับ record เดิมด้วย record ล่าสุด)
+                            // ตัดไม่ครบบันทึกแล้ว — แก้ได้โดยบันทึกใหม่ (พิมพ์ทับ record เดิมด้วย record ล่าสุด)
                             <Button
                               size="small"
                               variant="outlined"
@@ -363,10 +363,10 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                               title={locked ? 'ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว' : undefined}
                               onClick={() => setShortfallRow(r)}
                             >
-                              แก้ตัดขาด
+                              แก้ตัดไม่ครบ
                             </Button>
                           ) : (diff < -0.01 && !adjusted) ? (
-                            // ตัดขาด (Bank < ตาราง) ยังไม่บันทึก → ปุ่มบันทึกตัดขาด (Record only, ไม่ลง JE)
+                            // ตัดไม่ครบ (Bank < ตาราง) ยังไม่บันทึก → ปุ่มบันทึกตัดไม่ครบ (Record only, ไม่ลง JE)
                             <Button
                               size="small"
                               variant="contained"
@@ -375,7 +375,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                               title={locked ? 'ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว' : undefined}
                               onClick={() => setShortfallRow(r)}
                             >
-                              บันทึกตัดขาด
+                              บันทึกตัดไม่ครบ
                             </Button>
                           ) : (
                             <Button
@@ -454,7 +454,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
         <Card sx={{ mb: 2 }}>
           <CardContent>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              <Typography sx={{ fontWeight: 700 }}>⚠️ ตัดขาด · รอดำเนินการ (แบงก์ตัดไม่ครบ — ต้องทำจ่ายเพิ่ม)</Typography>
+              <Typography sx={{ fontWeight: 700 }}>⚠️ ตัดไม่ครบ · รอดำเนินการ (แบงก์ตัดไม่ครบ — ต้องทำจ่ายเพิ่ม)</Typography>
               <Chip size="small" color="error" variant="outlined" label="เพิ่มใหม่ · รอ Reconfirm" />
             </Box>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
@@ -503,13 +503,13 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
       )}
 
       <Dialog open={clearRow != null} onClose={() => setClearRow(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>✓ ปิดสถานะตัดขาด (ทำจ่ายเพิ่ม/เคลียร์แล้ว)</DialogTitle>
+        <DialogTitle>✓ ปิดสถานะตัดไม่ครบ (ทำจ่ายเพิ่ม/เคลียร์แล้ว)</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5} sx={{ mt: 1 }}>
             {clearRow && (
               <Card variant="outlined">
                 <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-                  <Typography variant="caption" color="text.secondary">งวดที่แบงก์ตัดขาด</Typography>
+                  <Typography variant="caption" color="text.secondary">งวดที่แบงก์ตัดไม่ครบ</Typography>
                   <Typography>งวด {clearRow.period} · ยอดขาด {fmtMoney(clearRow.shortfall_amount, { decimals: 2 })} บาท</Typography>
                   {clearRow.notes ? (
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{clearRow.notes}</Typography>
@@ -627,7 +627,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
 }
 
 // ────────────────────────────────────────────────────────────────
-// Shortfall dialog — ตัดขาด (Bank < ตาราง). Record only, no JE (MoM 30Sep2026)
+// Shortfall dialog — ตัดไม่ครบ (Bank < ตาราง). Record only, no JE (MoM 30Sep2026)
 // ────────────────────────────────────────────────────────────────
 function ShortfallDialog({
   row, bankAmount, bankLineId, facilityType, facilityId, facilityNo, locked, onClose, onDone,
@@ -655,7 +655,7 @@ function ShortfallDialog({
 
   async function save() {
     if (locked) { toast.error('ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว'); return; }
-    if (shortfall <= 0.01) { toast.error('ยอดแบงก์ไม่ได้น้อยกว่ายอดตาราง — ไม่ใช่กรณีตัดขาด'); return; }
+    if (shortfall <= 0.01) { toast.error('ยอดแบงก์ไม่ได้น้อยกว่ายอดตาราง — ไม่ใช่กรณีตัดไม่ครบ'); return; }
     setSaving(true);
     try {
       await postFacilityShortfall({
@@ -669,7 +669,7 @@ function ShortfallDialog({
         bank_amount: bankTotal,
         notes: notes || undefined,
       });
-      toast.success(`✓ บันทึกตัดขาดงวด ${r.period} แล้ว · ค้างรอทำจ่าย`);
+      toast.success(`✓ บันทึกตัดไม่ครบงวด ${r.period} แล้ว · ค้างรอทำจ่าย`);
       onDone();
       onClose();
     } catch (e: any) {
@@ -682,7 +682,7 @@ function ShortfallDialog({
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pb: 0.5 }}>
-        บันทึกตัดขาด — {facilityType} Period {r.period}
+        บันทึกตัดไม่ครบ — {facilityType} Period {r.period}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Due {fmtDate(r.due_date)}</Typography>
       </DialogTitle>
       <DialogContent>
@@ -715,7 +715,7 @@ function ShortfallDialog({
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" color="error" disabled={locked || saving || shortfall <= 0.01} onClick={save}>
-          {saving ? 'Saving…' : 'บันทึกตัดขาด'}
+          {saving ? 'Saving…' : 'บันทึกตัดไม่ครบ'}
         </Button>
       </DialogActions>
     </Dialog>

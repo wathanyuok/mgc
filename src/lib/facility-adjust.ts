@@ -28,7 +28,7 @@ export const FACILITY_ADJUST_GL = {
 };
 
 // HP/Lease เพิ่มเข้ามาใช้ engine เดียวกับ 5 โมดูลเดิม — ใบ JE ปรับปรุงใช้บัญชีชุดเดียวกัน
-// (FACILITY_ADJUST_GL) · ตัดขาด/จ่ายเกิน (shortfall/refund) เป็น record-only ไม่ผูกผังเฉพาะโมดูล
+// (FACILITY_ADJUST_GL) · ตัดไม่ครบ/จ่ายเกิน (shortfall/refund) เป็น record-only ไม่ผูกผังเฉพาะโมดูล
 export type AdjustFacilityType = 'Loan' | 'PN' | 'FP' | 'OD' | 'TR' | 'HP' | 'Lease';
 export type LoanAdjustReason = 'rate_change' | 'day_diff' | 'bank_overcut' | 'bank_shortcut' | 'other';
 
@@ -66,7 +66,7 @@ export interface FacilityAdjustment {
   refund_pending: boolean;
   refund_amount: number;
   refund_received_date: string | null;
-  // ตัดขาด (Bank < ตาราง) — Record only, ยังไม่ลง JE · ค้างจนกดปิดสถานะ
+  // ตัดไม่ครบ (Bank < ตาราง) — Record only, ยังไม่ลง JE · ค้างจนกดปิดสถานะ
   shortfall_pending: boolean;
   shortfall_amount: number;
   shortfall_cleared_date: string | null;
@@ -210,7 +210,7 @@ export async function listFacilityAdjustments(
   })) as FacilityAdjustment[];
 }
 
-// ── ตัดขาด (Bank ตัดน้อยกว่าตาราง / ลืมตัด) ────────────────────────────
+// ── ตัดไม่ครบ (Bank ตัดน้อยกว่าตาราง / ลืมตัด) ────────────────────────────
 // MoM 30 ก.ย. 2026: บันทึกยอดส่วนต่าง + Note แล้วโชว์ค้าง (pending) จนกดปิดสถานะ
 //   Record only — ยังไม่ลง JE และยังไม่ส่ง NetSuite (เป็น "อีก Step หนึ่ง")
 
@@ -227,7 +227,7 @@ export interface FacilityShortfallInput {
 }
 
 /**
- * บันทึกรายการ "ตัดขาด" — ไม่แบ่งต้น/ดอกใหม่ ไม่ลง JE
+ * บันทึกรายการ "ตัดไม่ครบ" — ไม่แบ่งต้น/ดอกใหม่ ไม่ลง JE
  * เก็บยอดตาราง (original_*) ไว้เป็นหลักฐาน + ยอดที่ขาด (shortfall_amount)
  * adjusted_* = original_* (ไม่เปลี่ยนยอดรวม) เพื่อผ่าน NOT NULL เดิมของตาราง
  */
@@ -239,7 +239,7 @@ export async function postFacilityShortfall(input: FacilityShortfallInput): Prom
   const shortfall = round2(origTotal - bankAmt);
 
   if (shortfall <= 0.01) {
-    throw new Error(`ยอดแบงก์ (${bankAmt}) ไม่ได้น้อยกว่ายอดตาราง (${origTotal}) — ไม่ใช่กรณีตัดขาด`);
+    throw new Error(`ยอดแบงก์ (${bankAmt}) ไม่ได้น้อยกว่ายอดตาราง (${origTotal}) — ไม่ใช่กรณีตัดไม่ครบ`);
   }
 
   const facility_type_id = await facilityTypeIdByCode(input.facility_type);
@@ -275,7 +275,7 @@ export async function postFacilityShortfall(input: FacilityShortfallInput): Prom
   return { ...(row as any), je_id: null };
 }
 
-/** ปิดสถานะตัดขาด — กดเมื่อทำจ่ายเพิ่ม/เคลียร์แล้ว (ยังไม่ลง JE) */
+/** ปิดสถานะตัดไม่ครบ — กดเมื่อทำจ่ายเพิ่ม/เคลียร์แล้ว (ยังไม่ลง JE) */
 export async function markShortfallCleared(adjustment_id: string, cleared_date: string) {
   const { error } = await supabase
     .from('facility_adjustments')
