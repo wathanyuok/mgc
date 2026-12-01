@@ -1785,7 +1785,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 value={form.deal_of_lending_days ?? 60}
                 onChange={(v) => set('deal_of_lending_days', Math.round(v))}
               />
-              <p className="text-[10px] text-danger mt-0.5 italic">DOL = จำนวนวัน (Term) ของ sub-LC · Expiry/Maturity = Issue + DOL · default 60 วัน — รอ Reconfirm</p>
             </div>
             <div>
               <FieldLabel tipKey="REFERENCE CONTRACT">REFERENCE CONTRACT</FieldLabel>
