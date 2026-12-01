@@ -1117,6 +1117,15 @@ function PrimaryInfoSection({
     if (!f.transaction_date || !f.term_days) return f;
     return { ...f, maturity_date: addDaysISO(f.transaction_date, f.term_days) };
   };
+  // เติม Maturity ครั้งแรกที่โหลด/สร้างใหม่ เมื่อมี Transaction + Term แต่ยังไม่มี Maturity
+  const didInitMat = useRef(false);
+  useEffect(() => {
+    if (didInitMat.current) return;
+    if (form.transaction_date && form.term_days && !form.maturity_date) {
+      didInitMat.current = true;
+      setForm((f) => withMat(f));
+    }
+  }, [form.transaction_date, form.term_days, form.maturity_date]);
 
 
   return (
