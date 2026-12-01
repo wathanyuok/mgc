@@ -1052,7 +1052,7 @@ function GuarantorReport() {
                       : <span className="text-gray-300">〃</span>}
                   </td>
                   <td className="text-xs">{firstOfGroup ? r.type : ''}</td>
-                  <td className="text-xs">{firstOfGroup ? (r.company && r.guarName && r.guarName !== '—' ? r.guarName : '—') : ''}</td>
+                  <td className="text-xs">{(r.company && r.guarName && r.guarName !== '—') ? r.guarName : '—'}</td>
                   <td className="font-mono text-xs">{firstOfGroup ? (r.idno ?? '—') : ''}</td>
                   <td><Badge variant={r.level === 'MA' ? 'default' : 'success'}>{r.level}</Badge></td>
                   <td><Link to={r.route} className="text-brand hover:underline font-medium">{r.contractName}</Link></td>
