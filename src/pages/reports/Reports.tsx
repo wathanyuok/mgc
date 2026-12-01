@@ -34,6 +34,7 @@ export const TABS = [
   { key: 'chassis_move',    label: 'Pending Chassis Movement Report' },
   { key: 'chassis_overlap', label: 'Chassis Cross-Facility Report' },
   { key: 'stock_intransit', label: 'Stock Intransit Report' },
+  { key: 'guarantor', label: 'Guarantor Report' },
   { key: 'lease',           label: 'Lease Movement' },  // un-hide (MoM 01: Maturity Profile + Movement)
 ] as const;
 
@@ -84,6 +85,7 @@ export function Reports() {
       {tab === 'chassis_move' && <ChassisMovementReport />}
       {tab === 'chassis_overlap' && <ChassisOverlapReport />}
       {tab === 'stock_intransit' && <StockIntransitReport />}
+      {tab === 'guarantor' && <GuarantorReport />}
       {tab === 'financial' && <FinancialPlaceholder />}
     </div>
   );
@@ -862,6 +864,157 @@ function StockIntransitReport() {
           </tbody>
         </table>
         <Pagination {...pg} unit="ใบ" />
+      </CardContent>
+    </Card>
+  );
+}
+
+// =====================================================================
+// Guarantor Report — ผู้ค้ำประกันรายนี้ค้ำประกันสัญญาตัวไหนบ้าง
+//   MoM (ไฟล์ screen-capture (50) บรรทัด 1483/1867) — แท็บ Guarantee ของ MA/CA
+//   ดึงจาก ma_guarantors + ca_guarantors · จัดกลุ่มตามผู้ค้ำ (เลขบัตร/เลขภาษี · fallback ชื่อ)
+// =====================================================================
+function GuarantorReport() {
+  const [q, setQ] = useState('');
+  const { data = [] } = useQuery({
+    queryKey: ['rep-guarantor'],
+    queryFn: async () => {
+      const { supabase } = await import('@/lib/supabase');
+      const [caG, maG] = await Promise.all([
+        supabase.from('ca_guarantors')
+          .select('ca_id, type, name, company_name, id_card_or_tax_id, amount, expiry_date, credit_agreements(ca_name, contract_number, finance_institution, status)'),
+        supabase.from('ma_guarantors')
+          .select('ma_id, type, name, company_name, id_card_or_tax_id, amount, expiry_date, master_agreements(ma_name, finance_institution, status)'),
+      ]);
+      const rows: any[] = [];
+      for (const g of (caG.data ?? []) as any[]) {
+        const ca = g.credit_agreements ?? {};
+        rows.push({
+          guarName: g.name ?? '—', company: g.company_name ?? null, type: g.type ?? '—',
+          idno: g.id_card_or_tax_id ?? null, amount: g.amount, expiry: g.expiry_date,
+          level: 'CA', contractId: g.ca_id, contractName: ca.ca_name ?? ca.contract_number ?? '—',
+          bank: ca.finance_institution ?? '—', status: ca.status ?? '—', route: `/ca/${g.ca_id}`,
+        });
+      }
+      for (const g of (maG.data ?? []) as any[]) {
+        const ma = g.master_agreements ?? {};
+        rows.push({
+          guarName: g.name ?? '—', company: g.company_name ?? null, type: g.type ?? '—',
+          idno: g.id_card_or_tax_id ?? null, amount: g.amount, expiry: g.expiry_date,
+          level: 'MA', contractId: g.ma_id, contractName: ma.ma_name ?? '—',
+          bank: ma.finance_institution ?? '—', status: ma.status ?? '—', route: `/ma/${g.ma_id}`,
+        });
+      }
+      // จัดกลุ่มตามผู้ค้ำ: key = เลขบัตร/ภาษี ถ้าไม่มีใช้ชื่อ
+      const key = (r: any) => (r.idno && String(r.idno).trim()) || r.guarName;
+      rows.sort((a, b) => {
+        const ka = key(a), kb = key(b);
+        if (ka !== kb) return ka < kb ? -1 : 1;
+        return a.level < b.level ? -1 : 1;
+      });
+      return rows;
+    },
+  });
+
+  const kw = q.trim().toLowerCase();
+  const shown = data.filter((r: any) =>
+    !kw || [r.guarName, r.company, r.idno, r.contractName, r.bank].some((v: any) => String(v ?? '').toLowerCase().includes(kw)));
+  const distinctGuarantors = new Set(shown.map((r: any) => (r.idno && String(r.idno).trim()) || r.guarName)).size;
+  const pg = usePaged(shown);
+
+  const keyOf = (r: any) => (r.idno && String(r.idno).trim()) || r.guarName;
+
+  const exportExcel = () => {
+    const rows = shown.map((r: any) => ({
+      'ผู้ค้ำประกัน': r.guarName ?? '',
+      'บริษัท (นิติบุคคล)': r.company ?? '',
+      'ประเภท': r.type ?? '',
+      'เลขบัตร/เลขภาษี': r.idno ?? '',
+      'ระดับ': r.level,
+      'สัญญาที่ค้ำ': r.contractName ?? '',
+      'ธนาคาร': r.bank ?? '',
+      'วงเงินค้ำ': r.amount != null ? Number(r.amount) : '',
+      'วันหมดอายุค้ำ': r.expiry ?? '',
+      'สถานะสัญญา': r.status ?? '',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    styleHeaderRow(ws);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Guarantor');
+    XLSX.writeFile(wb, `Guarantor_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  return (
+    <Card>
+      <CardContent className="p-0">
+        <div className="px-4 py-3 border-b border-line space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-muted flex-1">
+              ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA) ตัวไหนบ้าง — จัดกลุ่มตามเลขบัตร/เลขภาษี
+            </p>
+            <Badge variant="default">ผู้ค้ำ {distinctGuarantors} ราย</Badge>
+            <button
+              type="button" onClick={exportExcel} disabled={shown.length === 0}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
+                         text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download size={14} /> ส่งออก Excel
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <input maxLength={200}
+                value={q} onChange={(e) => setQ(e.target.value)}
+                placeholder="ค้นหา ชื่อผู้ค้ำ · เลขบัตร/ภาษี · สัญญา · ธนาคาร"
+                className="h-8 w-72 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
+                           placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
+              />
+              {q && (
+                <button type="button" onClick={() => setQ('')}
+                  className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
+                  ล้างตัวกรอง
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <table className="table-base">
+          <thead>
+            <tr>
+              <th>ผู้ค้ำประกัน</th><th>ประเภท</th><th>เลขบัตร/เลขภาษี</th>
+              <th>ระดับ</th><th>สัญญาที่ค้ำ</th><th>ธนาคาร</th>
+              <th className="text-right">วงเงินค้ำ</th><th>วันหมดอายุค้ำ</th><th>สถานะสัญญา</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pg.rows.map((r: any, i: number) => {
+              const prev = pg.rows[i - 1] as any;
+              const firstOfGroup = !prev || keyOf(prev) !== keyOf(r);
+              return (
+                <tr key={`${r.level}-${r.contractId}-${i}`} className={firstOfGroup ? 'border-t-2 border-t-gray-200' : ''}>
+                  <td className={firstOfGroup ? 'font-medium' : 'text-muted'}>
+                    {firstOfGroup ? (r.company ? `${r.guarName} (${r.company})` : r.guarName) : <span className="text-gray-300">〃</span>}
+                  </td>
+                  <td className="text-xs">{firstOfGroup ? r.type : ''}</td>
+                  <td className="font-mono text-xs">{firstOfGroup ? (r.idno ?? '—') : ''}</td>
+                  <td><Badge variant={r.level === 'MA' ? 'default' : 'success'}>{r.level}</Badge></td>
+                  <td><Link to={r.route} className="text-brand hover:underline font-medium">{r.contractName}</Link></td>
+                  <td className="text-xs">{r.bank}</td>
+                  <td className="text-right tabular-nums">{r.amount != null ? fmtMoney(r.amount) : '—'}</td>
+                  <td>{r.expiry ? fmtDate(r.expiry) : '—'}</td>
+                  <td className="text-xs">{r.status}</td>
+                </tr>
+              );
+            })}
+            {shown.length === 0 && (
+              <tr><td colSpan={9} className="text-center text-muted py-8">
+                {data.length === 0 ? '— ยังไม่มีข้อมูลผู้ค้ำประกัน —' : 'ไม่พบรายการตามเงื่อนไขที่ค้นหา'}
+              </td></tr>
+            )}
+          </tbody>
+        </table>
+        <Pagination {...pg} unit="รายการ" />
       </CardContent>
     </Card>
   );

@@ -32,6 +32,7 @@ const REPORT_ITEMS: LeafItem[] = [
   { to: '/reports/chassis_move',    label: 'Pending Chassis Movement', key: 'reports', icon: ic(CarFront) },
   { to: '/reports/chassis_overlap', label: 'Chassis Cross-Facility', key: 'reports', icon: ic(Layers) },
   { to: '/reports/stock_intransit', label: 'Stock Intransit',       key: 'reports', icon: ic(Package), isNew: true },
+  { to: '/reports/guarantor',       label: 'Guarantor',             key: 'reports', icon: ic(Users), isNew: true },
   { to: '/reports/lease',           label: 'Lease Movement',         key: 'reports', icon: ic(FileBarChart) },
 ];
 
