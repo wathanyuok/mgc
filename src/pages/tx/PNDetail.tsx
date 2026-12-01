@@ -1111,9 +1111,6 @@ function PrimaryInfoSection({
     const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
     return { ...f, maturity_date: fmtDateISO(d) };
   };
-  const expTermMaturity = (form.transaction_date && form.term_days)
-    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
-    : null;
 
 
   return (
@@ -1202,14 +1199,16 @@ function PrimaryInfoSection({
             <Input
               type="date"
               value={form.maturity_date ?? ''}
-              onChange={(e) => setForm((f) => ({ ...f, maturity_date: e.target.value || null }))}
+              onChange={(e) => setForm((f) => {
+                const v = e.target.value || null;
+                if (!v || !f.transaction_date) return { ...f, maturity_date: v };
+                const days = Math.round((new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000);
+                return { ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days };
+              })}
             />
             <p className="text-[10px] text-muted italic mt-0.5">
-              default = TRANSACTION DATE + TERM · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)
+              แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ (ไม่กระทบ Transaction)
             </p>
-            {form.maturity_date && expTermMaturity && form.maturity_date !== expTermMaturity && (
-              <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(expTermMaturity)}</p>
-            )}
           </div>
           <div>
             <FieldLabel required>AMOUNT (เพดาน — ต้องไม่น้อยกว่าผลรวมราคารถ)</FieldLabel>

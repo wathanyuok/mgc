@@ -463,10 +463,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   }, [mode, form.issue_date, form.term_days, form.expiry_date]);
   const recalcDates = () => setForm((f) => withDates(f));
   // ค่าที่ "ควรเป็น" ตาม Term (estimate) — ใช้เตือนเมื่อผู้ใช้แก้มือแล้วไม่ตรง (actual ≠ estimate · MoM)
-  const addDays = (iso: string, n: number) => { const d = new Date(iso); d.setDate(d.getDate() + n); return fmtDateISO(d); };
-  const expTermExpiry = (form.issue_date && form.term_days) ? addDays(form.issue_date, form.term_days) : null;
-  const matBaseDate = (form.day_count_base === 'departure' && form.departure_date) ? form.departure_date : form.issue_date;
-  const expTermMaturity = (matBaseDate && form.term_days) ? addDays(matBaseDate, form.term_days) : null;
 
 
   // สถานะที่บันทึกไว้จริงในฐานข้อมูล — ใช้ตัดสินว่า "ปิดไปแล้วหรือยัง"
@@ -1698,9 +1694,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             )}
 
             <div><FieldLabel required tip="วันที่เปิด L/C ใบนี้">ISSUE DATE</FieldLabel><Input type="date" value={form.issue_date ?? ''} onChange={(e) => setForm((f) => withDates({ ...f, issue_date: e.target.value || null }))} /></div>
-
-            {/* ระบบคำนวณให้เอง — เดิมแก้ได้ แต่พอเปิดรายการขึ้นมาใหม่จะถูกคำนวณทับเงียบๆ */}
-            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => ({ ...f, expiry_date: e.target.value || null }))} /><p className="text-[10px] text-muted mt-0.5 italic">default = <strong>วันเปิด (Issue) + TERM</strong> · <button type="button" className="text-brand underline" onClick={recalcDates}>คำนวณใหม่จาก Term</button> · แก้เองได้</p>{form.expiry_date && expTermExpiry && form.expiry_date !== expTermExpiry && <p className="text-[10px] text-amber-700 mt-0.5">⚠ ไม่ตรงกับ Term (estimate = {fmtDate(expTermExpiry)})</p>}</div>
+            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => {
+              const v = e.target.value || null;
+              if (!v || !f.issue_date) return { ...f, expiry_date: v };
+              const days = Math.round((new Date(v).getTime() - new Date(f.issue_date).getTime()) / 86400000);
+              return withDates({ ...f, expiry_date: v, term_days: days > 0 ? days : f.term_days });
+            })} /><p className="text-[10px] text-muted mt-0.5 italic">แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ แล้วปรับ Maturity ตาม (ไม่กระทบ Transaction)</p></div>
             <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => setForm((f) => withDates({ ...f, term_days: Math.round(v) }))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน · เปลี่ยนแล้ว Expiry/Maturity คำนวณใหม่ให้</p></div>
 
             {/* B10 — Arrival dates + Deal of Lending */}
@@ -1744,14 +1743,17 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.maturity_date ?? ''}
-                onChange={(e) => setForm((f) => ({ ...f, maturity_date: e.target.value || null }))}
+                onChange={(e) => setForm((f) => {
+                  const v = e.target.value || null;
+                  const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
+                  if (!v || !base) return { ...f, maturity_date: v };
+                  const days = Math.round((new Date(v).getTime() - new Date(base).getTime()) / 86400000);
+                  return withDates({ ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days });
+                })}
               />
               <p className="text-[10px] text-danger mt-0.5 italic">
-                default = <strong>{form.day_count_base === 'departure' && form.departure_date ? 'วันเรือออก (Departure)' : 'วันเปิด (Issue)'}</strong> + TERM · estimate — <strong>แก้เองได้</strong> ตอนแบงก์แจ้ง actual (MoM) · กดปุ่มที่ Expiry เพื่อคำนวณใหม่
+                แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ แล้วปรับ Expiry ตาม (ไม่กระทบ Transaction)
               </p>
-              {form.maturity_date && expTermMaturity && form.maturity_date !== expTermMaturity && (
-                <p className="text-[10px] text-amber-700 mt-0.5">⚠ ไม่ตรงกับ Term (estimate = {fmtDate(expTermMaturity)})</p>
-              )}
               {form.maturity_date && form.expiry_date && (() => {
                 const over = form.maturity_date > form.expiry_date;
                 const payDate = over ? form.expiry_date : form.maturity_date;

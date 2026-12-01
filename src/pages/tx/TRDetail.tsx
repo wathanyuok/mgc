@@ -219,9 +219,6 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       didInitTrDates.current = true; setForm((f) => withTrDates(f));
     }
   }, [mode, form.transaction_date, form.term_days, form.maturity_date]);
-  const trExpTermMaturity = (form.transaction_date && form.term_days)
-    ? (() => { const d = new Date(form.transaction_date); d.setDate(d.getDate() + form.term_days); return fmtDateISO(d); })()
-    : null;
 
   // อัตราดอกเบี้ยที่ใช้แสดงหน้าสรุปยอด — เลือกใบที่มีผล ณ วันทำรายการ
   //
@@ -1409,14 +1406,16 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.maturity_date ?? ''}
-                onChange={(e) => edit((f) => ({ ...f, maturity_date: e.target.value || null, due_date: e.target.value || f.due_date }))}
+                onChange={(e) => edit((f) => {
+                  const v = e.target.value || null;
+                  if (!v || !f.transaction_date) return { ...f, maturity_date: v, due_date: v || f.due_date };
+                  const days = Math.round((new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000);
+                  return { ...f, maturity_date: v, due_date: v, term_days: days > 0 ? days : f.term_days };
+                })}
               />
               <p className="text-[10px] text-muted mt-0.5 italic">
-                default = วันทำรายการ + จำนวนวัน · <strong>แก้เองได้</strong> (ไม่กระทบ Transaction/Term)
+                แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ (ไม่กระทบ Transaction)
               </p>
-              {form.maturity_date && trExpTermMaturity && form.maturity_date !== trExpTermMaturity && (
-                <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">⚠ Maturity ไม่ตรงกับ Term — estimate ควรเป็น {fmtDate(trExpTermMaturity)}</p>
-              )}
             </div>
             {/* หน้ารายการมีคอลัมน์เลขที่ใบกำกับและวันที่ แต่เดิมไม่มีช่องให้กรอกในหน้านี้เลย */}
             <div>
