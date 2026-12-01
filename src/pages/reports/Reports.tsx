@@ -779,11 +779,12 @@ function StockIntransitReport() {
   return (
     <Card>
       <CardContent className="p-0">
-        <div className="px-4 py-3 border-b border-line space-y-2.5">
+        <div className="space-y-2.5 border-b border-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-muted flex-1">
-              LC ที่ยังรับของไม่ครบ — ของยังระหว่างทาง (in-transit) · ยังไม่ได้ทำ sub-LC เพื่อรับรถ
-            </p>
+            <div className="flex-1">
+              <p className="text-sm font-medium text-gray-800">Stock Intransit Report</p>
+              <p className="text-[11px] text-muted">LC ที่ยังรับของไม่ครบ — ของยังระหว่างทาง (in-transit) · ยังไม่ได้ทำ sub-LC เพื่อรับรถ</p>
+            </div>
             <button
               type="button" onClick={exportExcel} disabled={shown.length === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
@@ -792,24 +793,25 @@ function StockIntransitReport() {
               <Download size={14} /> ส่งออก Excel
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <input maxLength={200}
-                value={q} onChange={(e) => setQ(e.target.value)}
-                placeholder="ค้นหา LC No · ผู้รับผลประโยชน์"
-                className="h-8 w-64 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
-                           placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
-              />
-              <select
-                value={bank} onChange={(e) => setBank(e.target.value)}
-                className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand"
-              >
-                <option value="">ทุกธนาคาร</option>
-                {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
-              </select>
+
+          <div className="rounded-xl bg-gray-50/70 p-3">
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
+              <RField label="Search">
+                <input maxLength={200}
+                  value={q} onChange={(e) => setQ(e.target.value)}
+                  placeholder="LC No · ผู้รับผลประโยชน์"
+                  className={RCTRL + ' w-60'}
+                />
+              </RField>
+              <RField label="ธนาคาร">
+                <select value={bank} onChange={(e) => setBank(e.target.value)} className={RCTRL + ' min-w-[130px] cursor-pointer'}>
+                  <option value="">All</option>
+                  {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </RField>
               {(q || bank) && (
                 <button type="button" onClick={() => { setQ(''); setBank(''); }}
-                  className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
+                  className="h-9 self-end rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
                   ล้างตัวกรอง
                 </button>
               )}
