@@ -1035,7 +1035,7 @@ function GuarantorReport() {
         <table className="table-base">
           <thead>
             <tr>
-              <th>ผู้ค้ำประกัน</th><th>ประเภท</th><th>ผู้มีอำนาจลงนาม</th><th>เลขบัตร/เลขภาษี</th>
+              <th>ผู้ค้ำประกัน</th><th>ประเภท</th><th className="whitespace-nowrap">ผู้มีอำนาจลงนาม</th><th className="whitespace-nowrap">เลขบัตร/เลขภาษี</th>
               <th>ระดับ</th><th>สัญญาที่ค้ำ</th><th>ธนาคาร</th>
               <th className="text-right">วงเงินค้ำ</th><th>วันหมดอายุค้ำ</th><th>สถานะสัญญา</th>
             </tr>
