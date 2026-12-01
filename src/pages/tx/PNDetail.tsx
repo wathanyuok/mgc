@@ -681,6 +681,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <ThTip align="right">Principal Bal.</ThTip>
                 <ThTip align="right">Interest Bal.</ThTip>
                 <ThTip>Due Date</ThTip>
+                <ThTip align="right">ธนาคาร</ThTip>
                 <ThTip align="right">JE</ThTip>
               </tr>
             </thead>
@@ -706,43 +707,43 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                     </>
                   )}
                   <td>{p.dueDate ? fmtDate(p.dueDate) : '—'}</td>
+                  {/* ธนาคาร — สถานะกระทบยอด Bank Statement */}
                   <td className="text-right whitespace-nowrap">
                     {id && (() => {
                       const bankLine = bankConfirmed?.byPeriod.get(p.period);
-                      return (
-                        <div className="flex items-center justify-end gap-1.5">
-                          {p.period > 0 && p.interestPaid > 0.005 && (() => {
-                            const acJE = pnAccruedPeriods?.get(p.period);
-                            return acJE ? (
-                              <a
-                                href={`/je/${acJE.id}`}
-                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 hover:bg-emerald-200 hover:underline"
-                                title={`เปิดหน้า ${acJE.je_number}`}
-                              >
-                                ✓ ลงบัญชีแล้ว
-                              </a>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => postPnAccruedJE.mutate(p)}
-                                disabled={postPnAccruedJE.isPending || !pnDrawdownPosted || viewOnly}
-                                className="text-brand hover:underline text-[10px] disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
-                                title={pnDrawdownPosted ? 'ลงบัญชีดอกเบี้ยค้างจ่ายของงวดนี้' : 'ต้องลงบัญชีวันเบิกเงินก่อน'}
-                              >
-                                📋 ลงบัญชีงวดนี้
-                              </button>
-                            );
-                          })()}
-                          {bankLine && (
-                            <a
-                              href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                              title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                            >
-                              🏦 Bank Confirmed
-                            </a>
-                          )}
-                        </div>
+                      return bankLine ? (
+                        <a
+                          href={`/master/bank-statement/${bankLine.bank_statement_id}`}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
+                          title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
+                        >
+                          🏦 Bank Confirmed
+                        </a>
+                      ) : <span className="text-[10px] text-muted">—</span>;
+                    })()}
+                  </td>
+                  {/* JE — ลงบัญชีดอกงวดนี้ */}
+                  <td className="text-right whitespace-nowrap">
+                    {id && p.period > 0 && p.interestPaid > 0.005 && (() => {
+                      const acJE = pnAccruedPeriods?.get(p.period);
+                      return acJE ? (
+                        <a
+                          href={`/je/${acJE.id}`}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-700 hover:bg-emerald-200 hover:underline"
+                          title={`เปิดหน้า ${acJE.je_number}`}
+                        >
+                          ✓ ลงบัญชีแล้ว
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => postPnAccruedJE.mutate(p)}
+                          disabled={postPnAccruedJE.isPending || !pnDrawdownPosted || viewOnly}
+                          className="text-brand hover:underline text-[10px] disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed"
+                          title={pnDrawdownPosted ? 'ลงบัญชีดอกเบี้ยค้างจ่ายของงวดนี้' : 'ต้องลงบัญชีวันเบิกเงินก่อน'}
+                        >
+                          📋 ลงบัญชีงวดนี้
+                        </button>
                       );
                     })()}
                   </td>
@@ -757,6 +758,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <td className="text-right">—</td>
                   <td className="text-right">—</td>
                   <td>—</td>
+                  <td />
                   <td />
                 </tr>
               )}
