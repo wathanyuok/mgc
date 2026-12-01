@@ -12,6 +12,7 @@ import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, fil
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Modal } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp} from '@/lib/format';
+import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import { buildLoanSchedule, type PrepaymentEvent, type ReamortizeMode, type LoanScheduleRow } from '@/lib/loan-schedule';
 import { pickEffectiveRate, computePeriodInterestSplit } from '@/lib/rate-helpers';
 import { irr } from '@/lib/irr';
@@ -1531,6 +1532,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                     >
                       Accrued (สิ้นงวด→สิ้นเดือน)
                     </ThTip>
+                    <ThTip align="right">Bank</ThTip>
                     <ThTip align="right">JE</ThTip>
                   </tr>
                 </thead>
@@ -1594,8 +1596,10 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                         <td className="text-right tabular-nums">{accruedDays || '0'}</td>
                         <td className="text-right tabular-nums">{accrued > 0.01 ? fmtMoney(accrued) : '0.00'}</td>
                         <td className="text-right whitespace-nowrap">
+                          {id ? <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(r.period)} /> : null}
+                        </td>
+                        <td className="text-right whitespace-nowrap">
                           {id && (() => {
-                            const bankLine = bankConfirmed?.byPeriod.get(r.period);
                             // งวดที่ยังไม่ถึงกำหนด — ห้ามลงบัญชีล่วงหน้า ไม่งั้นใบสำคัญจะลงวันที่ในอนาคต
                             const isFuture = r.endDate > today;
                             return (
@@ -1644,15 +1648,6 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                                     );
                                   })()
                                 )}
-                                {bankLine && (
-                                  <a
-                                    href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                                    title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                                  >
-                                    🏦 Bank Confirmed
-                                  </a>
-                                )}
                               </div>
                             );
                           })()}
@@ -1665,7 +1660,8 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <td className="text-right tabular-nums">{fmtMoney(totalPay)}</td>
                     <td className="text-right tabular-nums">{fmtMoney(sched.totalPrincipal)}</td>
                     <td className="text-right tabular-nums">{fmtMoney(totalInt)}</td>
-                    <td colSpan={6} />
+                    {/* Principal Balance, Interest Balance, End of Month, Days, Accrued, Bank, JE */}
+                    <td colSpan={7} />
                   </tr>
                 </tbody>
               </table>

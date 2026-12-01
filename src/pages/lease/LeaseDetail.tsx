@@ -29,6 +29,7 @@ import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
 import { DocumentTabGeneric } from '@/components/ma/DocumentTabGeneric';
 import { ThTip, TipLabel } from '@/components/tx/TipHelpers';
 import { fmtMoney, fmtDate, fmtDateISO} from '@/lib/format';
+import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import { buildSchedule, npvOfRentSteps, reconcileScheduleRounding, type RentStep } from '@/lib/lease-calc';
 import { ScheduleFields, LOAN_PAYMENT_TYPES, toLoanPaymentType } from '@/components/tx/ScheduleFields';
 import { BalloonOptionField, BalloonPaymentField } from '@/components/lease/BalloonFields';
@@ -2666,6 +2667,7 @@ export function LeaseDetail({
                               {/* HP = สินทรัพย์ปกติ (MoM: "เช่าซื้อ บันทึกเหมือนสินทรัพย์ปกติ") — ค่าเสื่อม/NBV อยู่ที่ Fixed Asset (NetSuite) ไม่ใช่ ROU · จึงไม่มีคอลัมน์ Depreciation / ROU Balance */}
                               <ThTip align="right" tipKey="DEFERRED INTEREST BALANCE">Deferred Interest Bal.</ThTip>
                               <ThTip align="right" tip="VAT ค้างจ่ายคงเหลือ">VAT Balance</ThTip>
+                              <ThTip align="right">Bank</ThTip>
                               <ThTip align="right">JE</ThTip>
                             </tr>
                           </thead>
@@ -2690,13 +2692,15 @@ export function LeaseDetail({
                                 {edCell(r.period, 'deferredInterestBalance', r.deferredInterestBalance, 'text-muted')}
                                 {edCell(r.period, 'vatBalance', r.vatBalance, 'text-muted')}
                                 <td className="text-right whitespace-nowrap">
+                                  {showBankConfirmed && id ? <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(r.period)} /> : <span className="text-[10px] text-muted">—</span>}
+                                </td>
+                                <td className="text-right whitespace-nowrap">
                                   {id && r.period === 0 ? (
                                     // งวด 0 = ยอดยกมา · ลงบัญชีผ่านปุ่ม "ลงบัญชีวันแรก" แล้ว ไม่มีค่างวดให้ลงรายงวด
                                     <span className="text-[10px] text-muted">— (ยอดยกมา · ดู "ลงบัญชีวันแรก")</span>
                                   ) : id && (() => {
                                     const payJE = postedPayPeriods?.get(r.period);
                                     const isFuture = r.endDate > today;
-                                    const bankLine = showBankConfirmed ? bankConfirmed?.byPeriod.get(r.period) : undefined;
                                     // ตารางของสัญญาเช่าตรวจสิทธิ์อนุมัติก่อนลงบัญชีอยู่แล้ว
                                     // ตารางเช่าซื้อเดิมไม่ตรวจ ทำให้คนไม่มีสิทธิ์กดลงบัญชีได้ — ทำให้เหมือนกัน
                                     const blocked = !day1Posted
@@ -2727,15 +2731,6 @@ export function LeaseDetail({
                                             📋 ลงบัญชีงวดนี้
                                           </button>
                                         )}
-                                        {bankLine && (
-                                          <a
-                                            href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                                            title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                                          >
-                                            🏦 Bank Confirmed
-                                          </a>
-                                        )}
                                       </div>
                                     );
                                   })()}
@@ -2752,7 +2747,7 @@ export function LeaseDetail({
                               <td className="text-right tabular-nums">{fmtMoney(hpSchedule.totalInterest)}</td>
                               <td className="text-right tabular-nums text-amber-900">{fmtMoney(hpSchedule.totalInterest)}</td>
                               <td className="text-right tabular-nums">{fmtMoney(hpSchedule.totalPrincipal)}</td>
-                              <td colSpan={3} />
+                              <td colSpan={4} />
                             </tr>
                           </tbody>
                         </table>

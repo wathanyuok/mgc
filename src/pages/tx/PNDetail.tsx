@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
+import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import { filterCaOptions } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -681,7 +682,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <ThTip align="right">Principal Bal.</ThTip>
                 <ThTip align="right">Interest Bal.</ThTip>
                 <ThTip>Due Date</ThTip>
-                <ThTip align="right">ธนาคาร</ThTip>
+                <ThTip align="right">Bank</ThTip>
                 <ThTip align="right">JE</ThTip>
               </tr>
             </thead>
@@ -707,20 +708,9 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                     </>
                   )}
                   <td>{p.dueDate ? fmtDate(p.dueDate) : '—'}</td>
-                  {/* ธนาคาร — สถานะกระทบยอด Bank Statement */}
+                  {/* Bank — สถานะกระทบยอด Bank Statement */}
                   <td className="text-right whitespace-nowrap">
-                    {id && (() => {
-                      const bankLine = bankConfirmed?.byPeriod.get(p.period);
-                      return bankLine ? (
-                        <a
-                          href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                          title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                        >
-                          🏦 Bank Confirmed
-                        </a>
-                      ) : <span className="text-[10px] text-muted">—</span>;
-                    })()}
+                    {id ? <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(p.period)} /> : null}
                   </td>
                   {/* JE — ลงบัญชีดอกงวดนี้ */}
                   <td className="text-right whitespace-nowrap">

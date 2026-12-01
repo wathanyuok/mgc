@@ -13,6 +13,7 @@ import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, Textarea, HelpDot } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
+import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import {
   type TrustReceipt,
   type TRImportedGoods,
@@ -967,6 +968,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <ThTip align="center">Interest</ThTip>
                   <ThTip align="center">Principal Balance</ThTip>
                   <ThTip align="center">Interest Balance</ThTip>
+                  <ThTip align="center">Bank</ThTip>
                   <ThTip align="center">JE</ThTip>
                 </tr>
               </thead>
@@ -1021,43 +1023,30 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                           </>
                         )}
                         <td className="text-center text-xs whitespace-nowrap">
-                          {(() => {
-                            const bankLine = bankConfirmed?.byPeriod.get(p.period);
-                            return (
-                              <span className="inline-flex items-center gap-1.5">
-                                {p.period === 0 ? (
-                                  <span className="text-muted">—</span>
-                                ) : posted && postedJE ? (
-                                  <a
-                                    href={`/je/${postedJE.id}`}
-                                    className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
-                                    title={`เปิดหน้า ${postedJE.je_number}`}
-                                  >
-                                    ✓ ลงบัญชีแล้ว
-                                  </a>
-                                ) : canPost ? (
-                                  <button
-                                    onClick={() => postPeriodJE.mutate(p)}
-                                    disabled={postPeriodJE.isPending}
-                                    className="text-brand font-semibold hover:underline"
-                                  >
-                                    📋 ลงบัญชีงวดนี้
-                                  </button>
-                                ) : (
-                                  <span className="text-muted">—</span>
-                                )}
-                                {bankLine && (
-                                  <a
-                                    href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                                    title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                                  >
-                                    🏦 Bank Confirmed
-                                  </a>
-                                )}
-                              </span>
-                            );
-                          })()}
+                          <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(p.period)} />
+                        </td>
+                        <td className="text-center text-xs whitespace-nowrap">
+                          {p.period === 0 ? (
+                            <span className="text-muted">—</span>
+                          ) : posted && postedJE ? (
+                            <a
+                              href={`/je/${postedJE.id}`}
+                              className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
+                              title={`เปิดหน้า ${postedJE.je_number}`}
+                            >
+                              ✓ ลงบัญชีแล้ว
+                            </a>
+                          ) : canPost ? (
+                            <button
+                              onClick={() => postPeriodJE.mutate(p)}
+                              disabled={postPeriodJE.isPending}
+                              className="text-brand font-semibold hover:underline"
+                            >
+                              📋 ลงบัญชีงวดนี้
+                            </button>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1071,6 +1060,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                     </td>
                     <td />
                     <td className="text-center tabular-nums">{fmtMoney(intTotal)}</td>
+                    <td />
                     <td />
                     <td />
                     <td />

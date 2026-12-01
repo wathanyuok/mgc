@@ -12,6 +12,7 @@ import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, fil
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
+import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import {
   type FloorPlan,
   type FPChassis,
@@ -1176,6 +1177,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <ThTip align="right">Interest</ThTip>
                     <ThTip align="right">Principal Balance</ThTip>
                     <ThTip align="right">Interest Balance</ThTip>
+                    <ThTip>Bank</ThTip>
                     <ThTip>JE</ThTip>
                   </tr>
                 </thead>
@@ -1230,44 +1232,31 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                           </>
                         )}
                         <td className="text-xs whitespace-nowrap">
-                          {(() => {
-                            const bankLine = bankConfirmed?.byPeriod.get(r.period);
-                            return (
-                              <span className="inline-flex items-center gap-1.5">
-                                {r.period === 0 ? (
-                                  <span className="text-muted">—</span>
-                                ) : posted && postedJE ? (
-                                  <a
-                                    href={`/je/${postedJE.id}`}
-                                    className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
-                                    title={`เปิดหน้า ${postedJE.je_number}`}
-                                  >
-                                    ✓ ลงบัญชีแล้ว
-                                  </a>
-                                ) : canPost ? (
-                                  <button
-                                    onClick={() => postPeriodJE.mutate(r)}
-                                    disabled={postPeriodJE.isPending || viewOnly}
-                                    className={`hover:underline ${isCurtail ? 'text-danger font-semibold' : 'text-brand'}`}
-                                    title={isCurtail ? `Post Curtailment ${r.curtailPct}% JE` : 'Post Accrued Interest JE'}
-                                  >
-                                    📋 ลงบัญชีงวดนี้
-                                  </button>
-                                ) : (
-                                  <span className="text-muted">—</span>
-                                )}
-                                {bankLine && (
-                                  <a
-                                    href={`/master/bank-statement/${bankLine.bank_statement_id}`}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 hover:bg-sky-200 hover:underline"
-                                    title={`Bank Statement: ${fmtDate(bankLine.txn_date)} · ${fmtMoney(bankLine.amount)} · ${bankLine.description ?? ''}`}
-                                  >
-                                    🏦 Bank Confirmed
-                                  </a>
-                                )}
-                              </span>
-                            );
-                          })()}
+                          <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(r.period)} />
+                        </td>
+                        <td className="text-xs whitespace-nowrap">
+                          {r.period === 0 ? (
+                            <span className="text-muted">—</span>
+                          ) : posted && postedJE ? (
+                            <a
+                              href={`/je/${postedJE.id}`}
+                              className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
+                              title={`เปิดหน้า ${postedJE.je_number}`}
+                            >
+                              ✓ ลงบัญชีแล้ว
+                            </a>
+                          ) : canPost ? (
+                            <button
+                              onClick={() => postPeriodJE.mutate(r)}
+                              disabled={postPeriodJE.isPending || viewOnly}
+                              className={`hover:underline ${isCurtail ? 'text-danger font-semibold' : 'text-brand'}`}
+                              title={isCurtail ? `Post Curtailment ${r.curtailPct}% JE` : 'Post Accrued Interest JE'}
+                            >
+                              📋 ลงบัญชีงวดนี้
+                            </button>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1287,6 +1276,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                     )}
                     <td />
                     <td className="text-right tabular-nums">{fmtMoney(totalInt)}</td>
+                    <td />
                     <td />
                     <td />
                     <td />
