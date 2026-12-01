@@ -1,4 +1,4 @@
-import { caDateCoverageWarning, type CaDateItem } from '@/lib/ca-inherit';
+import { caDateCoverageWarning, caMaturityWarning, type CaDateItem } from '@/lib/ca-inherit';
 
 /**
  * ข้อความเตือนใต้ช่องเลือกวงเงิน (CA) — โชว์เมื่อ CA ที่เลือกไว้ครอบคลุมวันทำรายการไม่ถึง
@@ -8,11 +8,20 @@ import { caDateCoverageWarning, type CaDateItem } from '@/lib/ca-inherit';
 export function CaDateCoverageNote({
   ca,
   txDate,
+  maturity,
 }: {
   ca: CaDateItem | null | undefined;
   txDate: string | null | undefined;
+  /** วันครบกำหนด — เตือน soft เมื่อเกินวันสิ้นสุด CA (ไม่บล็อก) */
+  maturity?: string | null;
 }) {
   const msg = caDateCoverageWarning(ca, txDate);
-  if (!msg) return null;
-  return <p className="text-[10px] text-red-600 italic mt-0.5">⚠ {msg}</p>;
+  const matMsg = maturity !== undefined ? caMaturityWarning(ca, maturity) : null;
+  if (!msg && !matMsg) return null;
+  return (
+    <>
+      {msg && <p className="text-[10px] text-red-600 italic mt-0.5">⚠ {msg}</p>}
+      {matMsg && <p className="text-[10px] text-amber-700 italic mt-0.5">⚠ {matMsg}</p>}
+    </>
+  );
 }

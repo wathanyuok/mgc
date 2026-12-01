@@ -1544,7 +1544,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                   </option>
                 ))}
               </SearchableSelect>
-              <CaDateCoverageNote ca={(caOptions ?? []).find((c:any)=>c.id===form.ca_id)} txDate={form.transaction_date} />
+              <CaDateCoverageNote ca={(caOptions ?? []).find((c:any)=>c.id===form.ca_id)} txDate={form.transaction_date} maturity={form.maturity_date} />
               {selectedCa && (
                 <p className="text-xs text-muted mt-1">
                   → <a className="text-brand hover:underline" href={`/ca/${selectedCa.id}`}>{(selectedCa as any).ca_name}</a>

@@ -1650,7 +1650,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <option value="">— เลือก —</option>
                 {filterCaByDate(filterCaByBank(caOptions, form.finance_institution, form.ca_id), form.transaction_date, form.ca_id).map((c) => <option key={c.id} value={c.id}>{c.ca_name}</option>)}
               </SearchableSelect>
-              <CaDateCoverageNote ca={(caOptions).find((c:any)=>c.id===form.ca_id)} txDate={form.transaction_date} />
+              <CaDateCoverageNote ca={(caOptions ?? []).find((c:any)=>c.id===form.ca_id)} txDate={form.transaction_date} maturity={form.maturity_date} />
             </div>
             <div><FieldLabel required>BENEFICIARY (ผู้รับผลประโยชน์)</FieldLabel><Input value={form.beneficiary ?? ''} onChange={(e) => set('beneficiary', e.target.value || null)} placeholder="BYD Auto Co., Ltd." /></div>
             <div><FieldLabel required>APPLICANT (ผู้ขอเปิด)</FieldLabel><Input value={form.applicant ?? ''} onChange={(e) => set('applicant', e.target.value || null)} /></div>

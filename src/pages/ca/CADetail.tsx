@@ -584,8 +584,13 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
       if (form.ma_id && form.subsidiary && subOptions.length > 0 && !subOptions.includes(form.subsidiary)) {
         throw new Error(`${form.subsidiary} ไม่ได้รับจัดสรรวงเงินจากสัญญาหลักใบนี้ — เลือกบริษัทอื่น หรือไปจัดสรรวงเงินให้ก่อน`);
       }
-      if (caEndOverMa) {
-        throw new Error(`วันสิ้นสุด CA (${fmtDate(form.end_date)}) เกินวันสิ้นสุดของสัญญาหลัก MA (${fmtDate(maEnd!)}) — ขยาย END DATE ของ MA ก่อน จึงบันทึกได้`);
+      // CA END DATE ต้องไม่เกิน END DATE ของ MA — ดึงสดจาก DB (กัน cache เก่า ถ้ามีการแก้ MA ทีหลัง)
+      if (form.ma_id && form.end_date) {
+        const { data: maRow } = await supabase.from('master_agreements').select('end_date').eq('id', form.ma_id).maybeSingle();
+        const maEndFresh = (maRow as any)?.end_date ?? null;
+        if (maEndFresh && form.end_date > maEndFresh) {
+          throw new Error(`วันสิ้นสุด CA (${fmtDate(form.end_date)}) เกินวันสิ้นสุดของสัญญาหลัก MA (${fmtDate(maEndFresh)}) — ขยาย END DATE ของ MA ก่อน จึงบันทึกได้`);
+        }
       }
 
       let caId = id;

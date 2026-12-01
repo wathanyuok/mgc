@@ -1166,6 +1166,8 @@ function PrimaryInfoSection({
                 ยังไม่มีวงเงินที่อนุมัติแล้วให้เลือก — สร้างวงเงินก่อน
               </p>
             )}
+            {/* เตือนถ้า CA ที่เลือกไว้ครอบคลุมวันทำรายการไม่ถึง (เช่น เลือกไว้ก่อนแล้วมาแก้วันที่ทีหลัง) */}
+            <CaDateCoverageNote ca={caList.find((c) => c.id === form.ca_id)} txDate={form.transaction_date} maturity={form.maturity_date} />
           </div>
           <div>
             <FieldLabel tipKey="P/N NAME">NAME (auto)</FieldLabel>

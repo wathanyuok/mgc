@@ -105,6 +105,18 @@ export function caDateCoverageWarning(
   return null;
 }
 
+/** เตือน (soft · ไม่บล็อก) เมื่อวันครบกำหนดของธุรกรรมเกินวันสิ้นสุดของ CA — ต้อง roll over หรือขยาย CA */
+export function caMaturityWarning(
+  ca: CaDateItem | null | undefined,
+  maturity: string | null | undefined,
+): string | null {
+  if (!ca || !maturity || !ca.end_date) return null;
+  const f = (x?: string | null) => (x ? x.split('-').reverse().join('/') : '—');
+  if (maturity > ca.end_date)
+    return `วันครบกำหนด (${f(maturity)}) เกินวันสิ้นสุดวงเงิน CA (${f(ca.end_date)}) — ตรวจสอบว่าต้อง Roll Over หรือขยาย CA`;
+  return null;
+}
+
 /** ดึงช่วงวันที่ของ CA + MA จากฐานข้อมูล (แยก 2 query ไม่ใช้ embed) — ใช้ตอน Save */
 export async function fetchCaDateItem(caId: string): Promise<CaDateItem | null> {
   const { data: caRow } = await supabase
