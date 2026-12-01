@@ -1412,6 +1412,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input
                 type="date"
                 value={form.maturity_date ?? ''}
+              min={form.transaction_date ?? undefined}
                 onChange={(e) => edit((f) => {
                   const v = e.target.value || null;
                   if (!v || !f.transaction_date) return { ...f, maturity_date: v, due_date: v || f.due_date };

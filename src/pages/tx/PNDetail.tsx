@@ -1205,6 +1205,7 @@ function PrimaryInfoSection({
             <Input
               type="date"
               value={form.maturity_date ?? ''}
+              min={form.transaction_date ?? undefined}
               onChange={(e) => setForm((f) => {
                 const v = e.target.value || null;
                 if (!v || !f.transaction_date) return { ...f, maturity_date: v };

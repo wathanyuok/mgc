@@ -1700,7 +1700,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             )}
 
             <div><FieldLabel required tip="วันที่เปิด L/C ใบนี้">ISSUE DATE</FieldLabel><Input type="date" value={form.issue_date ?? ''} onChange={(e) => setForm((f) => withDates({ ...f, issue_date: e.target.value || null }))} /></div>
-            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => {
+            <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" min={form.issue_date ?? undefined} value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => {
               const v = e.target.value || null;
               if (!v || !f.issue_date) return { ...f, expiry_date: v };
               const days = diffDaysISO(f.issue_date, v);
@@ -1748,6 +1748,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel className="text-danger" tip="วันครบกำหนดจ่ายจริงของ L/C — ระบบคำนวณให้ = ฐาน (Issue/Departure ตาม DAY COUNT BASE) + TERM · แยกจาก Expiry Date (วันหมดอายุ L/C ตัวแม่) · เพิ่มตาม MoM 30Sep2026 รอ Reconfirm">MATURITY DATE</FieldLabel>
               <Input
                 type="date"
+                min={form.issue_date ?? undefined}
                 value={form.maturity_date ?? ''}
                 onChange={(e) => setForm((f) => {
                   const v = e.target.value || null;
