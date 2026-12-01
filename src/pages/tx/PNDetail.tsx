@@ -557,6 +557,9 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     }
     return { canRollover: errors.length === 0, errors, warnings, newCount };
   }, [rolloverContext, rolloverNew.new_maturity]);
+  // ปุ่ม Roll Over ปิดเมื่อ CA กำหนดจำนวนครั้งสูงสุดแล้วถึงเพดาน (รวมกรณี max = 0)
+  const pnRolloverMaxed = rolloverContext?.rollover_max_times != null
+    && (rolloverContext.rolloverCount + 1) > rolloverContext.rollover_max_times;
 
   // Auto-suggest new name based on count
   useEffect(() => {
@@ -890,12 +893,16 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
         <span className="relative inline-flex">
   <Button
             onClick={() => setShowRollover(true)}
-            disabled={!id || !pnApproved || !can('pn', 'approve')}
+            disabled={!id || !pnApproved || !can('pn', 'approve') || pnRolloverMaxed}
             title={
               !id
                 ? 'บันทึกก่อน'
                 : !can('pn', 'approve')
                   ? 'ไม่มีสิทธิ์อนุมัติ P/N'
+                  : pnRolloverMaxed
+                    ? (rolloverContext?.rollover_max_times === 0
+                        ? 'CA กำหนด Roll Over สูงสุด 0 ครั้ง — Roll Over ไม่ได้'
+                        : `ครบจำนวน Roll Over สูงสุด (${rolloverContext?.rollover_max_times} ครั้ง) ที่ CA กำหนดแล้ว`)
                   : !pnApproved
                     ? `ต่อสัญญาได้เฉพาะ P/N ที่อนุมัติแล้ว — สถานะปัจจุบัน: "${form.status}"`
                     : ''

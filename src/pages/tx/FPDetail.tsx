@@ -900,6 +900,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { count, usedDays, earliestStart, max_times, max_days };
     },
   });
+  const fpRolloverMaxed = rolloverContext?.max_times != null && (rolloverContext.count ?? 0) >= rolloverContext.max_times;
 
   const rollover = useMutation({
     mutationFn: async () => {
@@ -1474,13 +1475,17 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
         <span className="relative inline-flex">
   <Button
             onClick={() => setShowRollover(true)}
-            disabled={!id || (form.status !== 'Approved' && form.status !== 'Active') || !can('fp', 'approve')}
+            disabled={!id || (form.status !== 'Approved' && form.status !== 'Active') || !can('fp', 'approve') || fpRolloverMaxed}
             title={
               !id
                 ? 'Save Floor Plan ก่อน'
                 : form.status !== 'Approved' && form.status !== 'Active'
                   ? `Roll Over ได้เฉพาะ FP ที่ Approved หรือ Active — Status: "${form.status}"`
-                  : 'Roll Over Floor Plan — สร้าง FP ใหม่ที่อ้างถึงใบนี้'
+                  : fpRolloverMaxed
+                    ? (rolloverContext?.max_times === 0
+                        ? 'CA กำหนด Roll Over สูงสุด 0 ครั้ง — Roll Over ไม่ได้'
+                        : `ครบจำนวน Roll Over สูงสุด (${rolloverContext?.max_times} ครั้ง) ที่ CA กำหนดแล้ว`)
+                    : 'Roll Over Floor Plan — สร้าง FP ใหม่ที่อ้างถึงใบนี้'
             }
           >
             <Repeat2 className="w-4 h-4" /> Roll Over

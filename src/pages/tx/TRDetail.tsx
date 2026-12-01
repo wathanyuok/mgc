@@ -770,6 +770,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
+  // ปุ่ม Roll Over ปิดเมื่อ CA กำหนดจำนวนครั้งสูงสุดแล้วถึงเพดาน (รวมกรณี max = 0)
+  const rolloverMaxed = rolloverContext?.max_times != null && (rolloverContext.count ?? 0) >= rolloverContext.max_times;
+
   const rollover = useMutation({
     mutationFn: async () => {
       if (!id) throw new Error('Save T/R ก่อน');
@@ -1254,13 +1257,17 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         <span className="relative inline-flex">
   <Button
             onClick={() => setShowRollover(true)}
-            disabled={!id || (form.status !== 'Approved' && form.status !== 'Active') || !can('tr', 'approve')}
+            disabled={!id || (form.status !== 'Approved' && form.status !== 'Active') || !can('tr', 'approve') || rolloverMaxed}
             title={
               !id
                 ? 'Save T/R ก่อน'
                 : form.status !== 'Approved' && form.status !== 'Active'
                   ? `Roll Over ได้เฉพาะ Approved หรือ Active — Status: "${form.status}"`
-                  : 'Roll Over Trust Receipt — สร้างใบใหม่ที่อ้างถึงใบนี้'
+                  : rolloverMaxed
+                    ? (rolloverContext?.max_times === 0
+                        ? 'CA กำหนด Roll Over สูงสุด 0 ครั้ง — Roll Over ไม่ได้'
+                        : `ครบจำนวน Roll Over สูงสุด (${rolloverContext?.max_times} ครั้ง) ที่ CA กำหนดแล้ว`)
+                    : 'Roll Over Trust Receipt — สร้างใบใหม่ที่อ้างถึงใบนี้'
             }
           >
             <Repeat2 className="w-4 h-4" /> Roll Over
