@@ -926,7 +926,7 @@ function GuarantorReport() {
     if (fLevel && r.level !== fLevel) return false;
     if (fBank && r.bank !== fBank) return false;
     if (!kw) return true;
-    return [r.guarName, r.company, r.idno, r.contractName, r.bank].some((v: any) => String(v ?? '').toLowerCase().includes(kw));
+    return [r.guarName, r.company, r.idno, r.contractName].some((v: any) => String(v ?? '').toLowerCase().includes(kw));
   });
   const distinctGuarantors = new Set(shown.map((r: any) => (r.idno && String(r.idno).trim()) || r.guarName)).size;
   const pg = usePaged(shown);
@@ -991,7 +991,7 @@ function GuarantorReport() {
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <input maxLength={200}
                 value={q} onChange={(e) => setQ(e.target.value)}
-                placeholder="ค้นหา ชื่อผู้ค้ำ · เลขบัตร/ภาษี · สัญญา · ธนาคาร"
+                placeholder="ค้นหา ชื่อผู้ค้ำ · เลขบัตร/ภาษี · สัญญา"
                 className="h-8 w-72 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
                            placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
               />
