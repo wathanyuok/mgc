@@ -876,6 +876,9 @@ function StockIntransitReport() {
 // =====================================================================
 function GuarantorReport() {
   const [q, setQ] = useState('');
+  const [fType, setFType] = useState('');   // ประเภทผู้ค้ำ
+  const [fLevel, setFLevel] = useState(''); // MA / CA
+  const [fBank, setFBank] = useState('');   // ธนาคาร
   const { data = [] } = useQuery({
     queryKey: ['rep-guarantor'],
     queryFn: async () => {
@@ -916,9 +919,15 @@ function GuarantorReport() {
     },
   });
 
+  const banks = [...new Set(data.map((r: any) => r.bank).filter((b: any) => b && b !== '—'))].sort();
   const kw = q.trim().toLowerCase();
-  const shown = data.filter((r: any) =>
-    !kw || [r.guarName, r.company, r.idno, r.contractName, r.bank].some((v: any) => String(v ?? '').toLowerCase().includes(kw)));
+  const shown = data.filter((r: any) => {
+    if (fType && r.type !== fType) return false;
+    if (fLevel && r.level !== fLevel) return false;
+    if (fBank && r.bank !== fBank) return false;
+    if (!kw) return true;
+    return [r.guarName, r.company, r.idno, r.contractName, r.bank].some((v: any) => String(v ?? '').toLowerCase().includes(kw));
+  });
   const distinctGuarantors = new Set(shown.map((r: any) => (r.idno && String(r.idno).trim()) || r.guarName)).size;
   const pg = usePaged(shown);
 
@@ -962,6 +971,23 @@ function GuarantorReport() {
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            <select value={fType} onChange={(e) => setFType(e.target.value)}
+              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
+              <option value="">ทุกประเภท</option>
+              <option value="บุคคลค้ำประกัน">บุคคลค้ำประกัน</option>
+              <option value="นิติบุคคลค้ำประกัน">นิติบุคคลค้ำประกัน</option>
+            </select>
+            <select value={fLevel} onChange={(e) => setFLevel(e.target.value)}
+              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
+              <option value="">ทุกระดับ</option>
+              <option value="MA">MA</option>
+              <option value="CA">CA</option>
+            </select>
+            <select value={fBank} onChange={(e) => setFBank(e.target.value)}
+              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
+              <option value="">ทุกธนาคาร</option>
+              {banks.map((b: any) => <option key={b} value={b}>{b}</option>)}
+            </select>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <input maxLength={200}
                 value={q} onChange={(e) => setQ(e.target.value)}
@@ -969,8 +995,8 @@ function GuarantorReport() {
                 className="h-8 w-72 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
                            placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
               />
-              {q && (
-                <button type="button" onClick={() => setQ('')}
+              {(q || fType || fLevel || fBank) && (
+                <button type="button" onClick={() => { setQ(''); setFType(''); setFLevel(''); setFBank(''); }}
                   className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
                   ล้างตัวกรอง
                 </button>
