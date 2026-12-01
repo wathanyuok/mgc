@@ -457,8 +457,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   useEffect(() => {
     if (didInitDates.current) return;
     if (!form.issue_date || !form.term_days) return;
-    // sub-LC (ตัวลูก) ใช้ฐาน Actual Arrival + DOL ไม่ใช่ Issue + Term → ไม่ต้อง recompute ทับ
-    if (parentLcId) { didInitDates.current = true; return; }
     // คำนวณ Expiry/Maturity ให้ตรงกับ Issue+Term ครั้งแรกที่โหลด (ทั้งสร้างใหม่และเปิดของเดิม)
     //   ภายใต้โมเดลผูกสองทาง · dates ต้องตรงกับ Term เสมอ → กันค่าเก่าที่เพี้ยน (เช่น timezone) ค้างอยู่
     didInitDates.current = true;
@@ -678,13 +676,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       }
       if (!splitArrival) throw new Error('ระบุวันรับของ (Arrival Date)');
       const dol = form.deal_of_lending_days ?? 60;
-      const exp = new Date(splitArrival);
-      exp.setDate(exp.getDate() + dol);
-      // MoM ไฟล์ 53: Maturity ของ sub = Departure + DOL · ดึง Departure จาก LC แม่
+      // ตัวเลือก A — sub-LC คิดเหมือนตัวแม่: Expiry = Issue + Term(DOL) · Maturity = base(Departure/Issue) + Term(DOL)
       const subDeparture = (form as any).departure_date ?? null;
-      const matBase = subDeparture ? new Date(subDeparture) : new Date(splitArrival);
-      matBase.setDate(matBase.getDate() + dol);
-      const subMaturity = fmtDateISO(matBase);
+      const subExpiry = addDaysISO(form.issue_date ?? '', dol);
+      const matBaseDate = (form.day_count_base === 'departure' && subDeparture) ? subDeparture : (form.issue_date ?? '');
+      const subMaturity = addDaysISO(matBaseDate, dol);
       const seq = subLCs.length + 1;
       const subNo = `${form.lc_no}-S${seq}`;
       // ค่าธรรมเนียมของ lot นี้ — ใช้สูตรกลางตัวเดียวกับสัญญาแม่ แต่คิดจากยอดของ lot
@@ -709,9 +705,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         issue_date: form.issue_date,
         transaction_date: splitArrival,
         actual_arrival_date: splitArrival,
+        // ตัวเลือก A — sub คิดเหมือนแม่: Expiry = Issue + DOL · Maturity = base(Departure/Issue) + DOL
         departure_date: subDeparture,
         deal_of_lending_days: dol,
-        expiry_date: fmtDateISO(exp),
+        expiry_date: subExpiry,
         maturity_date: subMaturity,
         term_days: dol,
         fee_mode: form.fee_mode,
@@ -1788,7 +1785,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 value={form.deal_of_lending_days ?? 60}
                 onChange={(v) => set('deal_of_lending_days', Math.round(v))}
               />
-              <p className="text-[10px] text-danger mt-0.5 italic">ใช้คิด Expiry ของ sub-LC = วันรับของ + DOL · default 60 วัน — เพิ่มใหม่ · รอ Reconfirm</p>
+              <p className="text-[10px] text-danger mt-0.5 italic">DOL = จำนวนวัน (Term) ของ sub-LC · Expiry/Maturity = Issue + DOL · default 60 วัน — รอ Reconfirm</p>
             </div>
             <div>
               <FieldLabel tipKey="REFERENCE CONTRACT">REFERENCE CONTRACT</FieldLabel>
@@ -1797,9 +1794,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             {form.actual_arrival_date && (
               <div className="md:col-span-3 -mt-2">
                 <span className="text-[11px] text-amber-700 italic">
-                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · {parentLcId
-                    ? `Maturity = วันรับของ (Actual Arrival) + DOL = ${form.maturity_date ?? '—'}`
-                    : `Maturity คำนวณจาก ${form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + Term = ${form.maturity_date ?? '—'}`}
+                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · Maturity คำนวณจาก {form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + Term = {form.maturity_date ?? '—'}
                 </span>
               </div>
             )}
@@ -1924,7 +1919,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <div>
                     <FieldLabel>วันรับของจริง (Arrival) *</FieldLabel>
                     <Input type="date" value={splitArrival} onChange={(e) => setSplitArrival(e.target.value)} />
-                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry ของ lot = Arrival + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure/Maturity ดึงจาก LC แม่</p>
+                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry/Maturity ของ lot = Issue + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure ดึงจาก LC แม่</p>
                   </div>
                   <div className="flex gap-2">
                     <Button onClick={() => splitLot.mutate()} disabled={splitLot.isPending}>สร้าง Sub-LC</Button>
