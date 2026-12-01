@@ -363,7 +363,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                               title={locked ? 'ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว' : undefined}
                               onClick={() => setShortfallRow(r)}
                             >
-                              แก้ตัดไม่ครบ
+                              แก้ไข
                             </Button>
                           ) : (diff < -0.01 && !adjusted) ? (
                             // ตัดไม่ครบ (Bank < ตาราง) ยังไม่บันทึก → ปุ่มบันทึกตัดไม่ครบ (Record only, ไม่ลง JE)
@@ -375,7 +375,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                               title={locked ? 'ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว' : undefined}
                               onClick={() => setShortfallRow(r)}
                             >
-                              บันทึกตัดไม่ครบ
+                              บันทึก
                             </Button>
                           ) : (
                             <Button
@@ -715,7 +715,7 @@ function ShortfallDialog({
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" color="error" disabled={locked || saving || shortfall <= 0.01} onClick={save}>
-          {saving ? 'Saving…' : 'บันทึกตัดไม่ครบ'}
+          {saving ? 'Saving…' : 'บันทึก'}
         </Button>
       </DialogActions>
     </Dialog>
