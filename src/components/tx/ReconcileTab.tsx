@@ -682,7 +682,7 @@ function ShortfallDialog({
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pb: 0.5 }}>
-        บันทึกตัดไม่ครบ — {facilityType} Period {r.period}
+        บันทึกยอดที่ขาด — {facilityType} Period {r.period}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Due {fmtDate(r.due_date)}</Typography>
       </DialogTitle>
       <DialogContent>
