@@ -869,6 +869,18 @@ function StockIntransitReport() {
   );
 }
 
+// ตัวควบคุมตัวกรองสไตล์เดียวกับ Standard Report (label เล็กด้านบน + กล่องเทา)
+const RCTRL = 'h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-sm outline-none transition ' +
+             'placeholder:text-gray-400 hover:border-gray-300 focus:border-brand focus:ring-4 focus:ring-brand/10';
+function RField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col">
+      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">{label}</p>
+      {children}
+    </div>
+  );
+}
+
 // =====================================================================
 // Guarantor Report — ผู้ค้ำประกันรายนี้ค้ำประกันสัญญาตัวไหนบ้าง
 //   MoM (ไฟล์ screen-capture (50) บรรทัด 1483/1867) — แท็บ Guarantee ของ MA/CA
@@ -939,9 +951,9 @@ function GuarantorReport() {
 
   const exportExcel = () => {
     const rows = shown.map((r: any) => ({
-      'ผู้ค้ำประกัน': r.guarName ?? '',
-      'บริษัท (นิติบุคคล)': r.company ?? '',
+      'ผู้ค้ำประกัน': r.company || r.guarName || '',
       'ประเภท': r.type ?? '',
+      'ผู้มีอำนาจลงนาม': (r.company && r.guarName && r.guarName !== '—') ? r.guarName : '',
       'เลขบัตร/เลขภาษี': r.idno ?? '',
       'ระดับ': r.level,
       'สัญญาที่ค้ำ': r.contractName ?? '',
@@ -960,11 +972,12 @@ function GuarantorReport() {
   return (
     <Card>
       <CardContent className="p-0">
-        <div className="px-4 py-3 border-b border-line space-y-2.5">
+        <div className="space-y-2.5 border-b border-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-muted flex-1">
-              ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA)
-            </p>
+            <div className="flex-1">
+              <p className="text-sm font-medium text-gray-800">Guarantor Report</p>
+              <p className="text-[11px] text-muted">ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA)</p>
+            </div>
             <button
               type="button" onClick={exportExcel} disabled={shown.length === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
@@ -973,39 +986,45 @@ function GuarantorReport() {
               <Download size={14} /> ส่งออก Excel
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select value={fType} onChange={(e) => setFType(e.target.value)}
-              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
-              <option value="">ทุกประเภท</option>
-              <option value="บุคคลค้ำประกัน">บุคคลค้ำประกัน</option>
-              <option value="นิติบุคคลค้ำประกัน">นิติบุคคลค้ำประกัน</option>
-            </select>
-            <select value={fLevel} onChange={(e) => setFLevel(e.target.value)}
-              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
-              <option value="">ทุกระดับ</option>
-              <option value="MA">MA</option>
-              <option value="CA">CA</option>
-            </select>
-            <select value={fBank} onChange={(e) => setFBank(e.target.value)}
-              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
-              <option value="">ทุกธนาคาร</option>
-              {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
-            </select>
-            <select value={fStatus} onChange={(e) => setFStatus(e.target.value)}
-              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
-              <option value="">ทุกสถานะ</option>
-              {statuses.map((st: any) => <option key={st} value={st}>{st}</option>)}
-            </select>
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <input maxLength={200}
-                value={q} onChange={(e) => setQ(e.target.value)}
-                placeholder="ค้นหา ชื่อผู้ค้ำ · เลขบัตร/ภาษี · สัญญา"
-                className="h-8 w-72 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
-                           placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
-              />
+
+          <div className="rounded-xl bg-gray-50/70 p-3">
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
+              <RField label="Search">
+                <input maxLength={200}
+                  value={q} onChange={(e) => setQ(e.target.value)}
+                  placeholder="ชื่อผู้ค้ำ · เลขบัตร/ภาษี · สัญญา"
+                  className={RCTRL + ' w-60'}
+                />
+              </RField>
+              <RField label="ประเภท">
+                <select value={fType} onChange={(e) => setFType(e.target.value)} className={RCTRL + ' min-w-[150px] cursor-pointer'}>
+                  <option value="">All</option>
+                  <option value="บุคคลค้ำประกัน">บุคคลค้ำประกัน</option>
+                  <option value="นิติบุคคลค้ำประกัน">นิติบุคคลค้ำประกัน</option>
+                </select>
+              </RField>
+              <RField label="ระดับ">
+                <select value={fLevel} onChange={(e) => setFLevel(e.target.value)} className={RCTRL + ' min-w-[110px] cursor-pointer'}>
+                  <option value="">All</option>
+                  <option value="MA">MA</option>
+                  <option value="CA">CA</option>
+                </select>
+              </RField>
+              <RField label="ธนาคาร">
+                <select value={fBank} onChange={(e) => setFBank(e.target.value)} className={RCTRL + ' min-w-[130px] cursor-pointer'}>
+                  <option value="">All</option>
+                  {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </RField>
+              <RField label="สถานะสัญญา">
+                <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={RCTRL + ' min-w-[130px] cursor-pointer'}>
+                  <option value="">All</option>
+                  {statuses.map((st: any) => <option key={st} value={st}>{st}</option>)}
+                </select>
+              </RField>
               {(q || fType || fLevel || fBank || fStatus) && (
                 <button type="button" onClick={() => { setQ(''); setFType(''); setFLevel(''); setFBank(''); setFStatus(''); }}
-                  className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
+                  className="h-9 self-end rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
                   ล้างตัวกรอง
                 </button>
               )}
@@ -1016,7 +1035,7 @@ function GuarantorReport() {
         <table className="table-base">
           <thead>
             <tr>
-              <th>ผู้ค้ำประกัน</th><th>ประเภท</th><th>เลขบัตร/เลขภาษี</th>
+              <th>ผู้ค้ำประกัน</th><th>ประเภท</th><th>ผู้มีอำนาจลงนาม</th><th>เลขบัตร/เลขภาษี</th>
               <th>ระดับ</th><th>สัญญาที่ค้ำ</th><th>ธนาคาร</th>
               <th className="text-right">วงเงินค้ำ</th><th>วันหมดอายุค้ำ</th><th>สถานะสัญญา</th>
             </tr>
@@ -1029,14 +1048,11 @@ function GuarantorReport() {
                 <tr key={`${r.level}-${r.contractId}-${i}`} className={firstOfGroup ? 'border-t-2 border-t-gray-200' : ''}>
                   <td className={firstOfGroup ? 'font-medium' : 'text-muted'}>
                     {firstOfGroup
-                      ? (() => {
-                          const nm = (r.guarName && r.guarName !== '—') ? r.guarName : '';
-                          if (r.company && nm) return `${nm} (${r.company})`;
-                          return r.company || nm || '—';
-                        })()
+                      ? (r.company || (r.guarName && r.guarName !== '—' ? r.guarName : '—'))
                       : <span className="text-gray-300">〃</span>}
                   </td>
                   <td className="text-xs">{firstOfGroup ? r.type : ''}</td>
+                  <td className="text-xs">{firstOfGroup ? (r.company && r.guarName && r.guarName !== '—' ? r.guarName : '—') : ''}</td>
                   <td className="font-mono text-xs">{firstOfGroup ? (r.idno ?? '—') : ''}</td>
                   <td><Badge variant={r.level === 'MA' ? 'default' : 'success'}>{r.level}</Badge></td>
                   <td><Link to={r.route} className="text-brand hover:underline font-medium">{r.contractName}</Link></td>
@@ -1048,7 +1064,7 @@ function GuarantorReport() {
               );
             })}
             {shown.length === 0 && (
-              <tr><td colSpan={9} className="text-center text-muted py-8">
+              <tr><td colSpan={10} className="text-center text-muted py-8">
                 {data.length === 0 ? '— ยังไม่มีข้อมูลผู้ค้ำประกัน —' : 'ไม่พบรายการตามเงื่อนไขที่ค้นหา'}
               </td></tr>
             )}
