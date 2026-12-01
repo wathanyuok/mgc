@@ -12,7 +12,7 @@ import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, fil
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, Textarea, HelpDot } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
-import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp} from '@/lib/format';
+import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import {
   type TrustReceipt,
   type TRImportedGoods,
@@ -208,8 +208,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
   // แก้ maturity เองได้โดยไม่กระทบ Transaction/Term (MoM ไฟล์ 53 · 705/5733)
   const withTrDates = <T extends typeof form>(f: T): T => {
     if (!f.transaction_date || !f.term_days) return f;
-    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
-    const iso = fmtDateISO(d);
+    const iso = addDaysISO(f.transaction_date, f.term_days);
     return { ...f, maturity_date: iso, due_date: iso } as T;
   };
   const didInitTrDates = useRef(false);
@@ -1409,7 +1408,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                 onChange={(e) => edit((f) => {
                   const v = e.target.value || null;
                   if (!v || !f.transaction_date) return { ...f, maturity_date: v, due_date: v || f.due_date };
-                  const days = Math.round((new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000);
+                  const days = diffDaysISO(f.transaction_date, v);
                   return { ...f, maturity_date: v, due_date: v, term_days: days > 0 ? days : f.term_days };
                 })}
               />

@@ -11,7 +11,7 @@ import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, fil
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
-import { fmtDate, fmtMoney, fmtDateISO} from '@/lib/format';
+import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
 import { type LetterOfCredit, type LCStatus, type ChassisRow } from '@/types/database';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { Section } from '@/components/tx/Section';
@@ -448,9 +448,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   //   (ไม่ auto effect เพราะจะทับค่าที่แก้มือตอนโหลดใบเก่า — MoM 52 §365: estimate → actual แก้เองได้)
   const withDates = <T extends typeof form>(f: T): T => {
     const nf: any = { ...f };
-    if (f.issue_date && f.term_days) { const d = new Date(f.issue_date); d.setDate(d.getDate() + f.term_days); nf.expiry_date = fmtDateISO(d); }
+    if (f.issue_date && f.term_days) { nf.expiry_date = addDaysISO(f.issue_date, f.term_days); }
     const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
-    if (base && f.term_days) { const d = new Date(base); d.setDate(d.getDate() + f.term_days); nf.maturity_date = fmtDateISO(d); }
+    if (base && f.term_days) { nf.maturity_date = addDaysISO(base, f.term_days); }
     return nf;
   };
   const didInitDates = useRef(false);
@@ -1697,7 +1697,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             <div><FieldLabel>EXPIRY DATE</FieldLabel><Input type="date" value={form.expiry_date ?? ''} onChange={(e) => setForm((f) => {
               const v = e.target.value || null;
               if (!v || !f.issue_date) return { ...f, expiry_date: v };
-              const days = Math.round((new Date(v).getTime() - new Date(f.issue_date).getTime()) / 86400000);
+              const days = diffDaysISO(f.issue_date, v);
               return withDates({ ...f, expiry_date: v, term_days: days > 0 ? days : f.term_days });
             })} /><p className="text-[10px] text-muted mt-0.5 italic">แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ แล้วปรับ Maturity ตาม (ไม่กระทบ Transaction)</p></div>
             <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => setForm((f) => withDates({ ...f, term_days: Math.round(v) }))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน · เปลี่ยนแล้ว Expiry/Maturity คำนวณใหม่ให้</p></div>
@@ -1747,7 +1747,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   const v = e.target.value || null;
                   const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
                   if (!v || !base) return { ...f, maturity_date: v };
-                  const days = Math.round((new Date(v).getTime() - new Date(base).getTime()) / 86400000);
+                  const days = diffDaysISO(base, v);
                   return withDates({ ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days });
                 })}
               />

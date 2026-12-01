@@ -10,7 +10,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, TooltipText, NumInput, HelpDot } from '@/components/ui';
-import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp} from '@/lib/format';
+import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { type PromissoryNote, type ChassisRow, FACILITY_TYPES } from '@/types/database';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { useFacilityTypesMap } from '@/lib/facility-types';
@@ -1108,8 +1108,7 @@ function PrimaryInfoSection({
   // แก้ maturity เองได้โดยไม่กระทบ Transaction/Term (MoM ไฟล์ 53 · 705/5733)
   const withMat = (f: Form): Form => {
     if (!f.transaction_date || !f.term_days) return f;
-    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
-    return { ...f, maturity_date: fmtDateISO(d) };
+    return { ...f, maturity_date: addDaysISO(f.transaction_date, f.term_days) };
   };
 
 
@@ -1202,7 +1201,7 @@ function PrimaryInfoSection({
               onChange={(e) => setForm((f) => {
                 const v = e.target.value || null;
                 if (!v || !f.transaction_date) return { ...f, maturity_date: v };
-                const days = Math.round((new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000);
+                const days = diffDaysISO(f.transaction_date, v);
                 return { ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days };
               })}
             />

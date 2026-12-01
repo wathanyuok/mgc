@@ -11,7 +11,7 @@ import { fetchCaCards } from '@/lib/ca-inherit';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { CharCount, Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, HintButton } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
-import { fmtDate, fmtMoney, fmtDateISO} from '@/lib/format';
+import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
 import {
   type FXForward,
   type FXFFee,
@@ -251,8 +251,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
   //   MoM 53 (5733): ยอด/วันที่ของจริงจากแบงก์อาจต่างจากที่คำนวณ → ยึดแบงก์เป็นหลัก → ต้องแก้เองได้
   const withFxDates = <T extends typeof form>(f: T): T => {
     if (!f.transaction_date || !f.term_days) return f;
-    const d = new Date(f.transaction_date); d.setDate(d.getDate() + f.term_days);
-    const iso = fmtDateISO(d);
+    const iso = addDaysISO(f.transaction_date, f.term_days);
     return { ...f, maturity_date: iso, value_date: (!f.value_date || f.value_date === f.maturity_date) ? iso : f.value_date } as T;
   };
   const didInitFxDates = useRef(false);
@@ -885,7 +884,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
                 onChange={(e) => edit((f) => {
                   const v = e.target.value || null;
                   if (!v || !f.transaction_date) return { ...f, maturity_date: v };
-                  const days = Math.round((new Date(v).getTime() - new Date(f.transaction_date).getTime()) / 86400000);
+                  const days = diffDaysISO(f.transaction_date, v);
                   return { ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days };
                 })}
                 className="bg-gray-50"

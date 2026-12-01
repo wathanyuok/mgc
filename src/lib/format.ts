@@ -49,3 +49,18 @@ export function toLocalISO(d: Date): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+
+/** บวกวันแบบ local (กัน timezone เลื่อน) — parse 'YYYY-MM-DD' เป็นวันที่ท้องถิ่น ไม่ผ่าน UTC */
+export function addDaysISO(iso: string | null | undefined, days: number): string {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return toLocalISO(dt);
+}
+
+/** จำนวนวันระหว่าง 2 วันที่ ISO (local-safe) = to − from */
+export function diffDaysISO(from: string, to: string): number {
+  const ms = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+  return Math.round((ms(to) - ms(from)) / 86400000);
+}
