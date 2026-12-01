@@ -457,6 +457,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   useEffect(() => {
     if (didInitDates.current) return;
     if (!form.issue_date || !form.term_days) return;
+    // sub-LC (ตัวลูก) ใช้ฐาน Actual Arrival + DOL ไม่ใช่ Issue + Term → ไม่ต้อง recompute ทับ
+    if (parentLcId) { didInitDates.current = true; return; }
     // คำนวณ Expiry/Maturity ให้ตรงกับ Issue+Term ครั้งแรกที่โหลด (ทั้งสร้างใหม่และเปิดของเดิม)
     //   ภายใต้โมเดลผูกสองทาง · dates ต้องตรงกับ Term เสมอ → กันค่าเก่าที่เพี้ยน (เช่น timezone) ค้างอยู่
     didInitDates.current = true;
@@ -1795,7 +1797,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             {form.actual_arrival_date && (
               <div className="md:col-span-3 -mt-2">
                 <span className="text-[11px] text-amber-700 italic">
-                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · Maturity คำนวณจาก {form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + Term = {form.maturity_date ?? '—'}
+                  ของถึงจริง {form.actual_arrival_date} (ข้อมูลอ้างอิง) · {parentLcId
+                    ? `Maturity = วันรับของ (Actual Arrival) + DOL = ${form.maturity_date ?? '—'}`
+                    : `Maturity คำนวณจาก ${form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'} + Term = ${form.maturity_date ?? '—'}`}
                 </span>
               </div>
             )}
