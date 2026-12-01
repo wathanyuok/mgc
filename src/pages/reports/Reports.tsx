@@ -879,6 +879,7 @@ function GuarantorReport() {
   const [fType, setFType] = useState('');   // ประเภทผู้ค้ำ
   const [fLevel, setFLevel] = useState(''); // MA / CA
   const [fBank, setFBank] = useState('');   // ธนาคาร
+  const { codes: bankCodes } = useBankCodes(); // ธนาคารทั้งหมดในระบบ (Bank Master)
   const { data = [] } = useQuery({
     queryKey: ['rep-guarantor'],
     queryFn: async () => {
@@ -895,7 +896,8 @@ function GuarantorReport() {
         rows.push({
           guarName: g.name ?? '—', company: g.company_name ?? null, type: g.type ?? '—',
           idno: g.id_card_or_tax_id ?? null, amount: g.amount, expiry: g.expiry_date,
-          level: 'CA', contractId: g.ca_id, contractName: ca.ca_name ?? ca.contract_number ?? '—',
+          level: 'CA', contractId: g.ca_id,
+          contractName: [ca.ca_name, ca.contract_number].filter(Boolean).join(' · ') || '—',
           bank: ca.finance_institution ?? '—', status: ca.status ?? '—', route: `/ca/${g.ca_id}`,
         });
       }
@@ -919,7 +921,6 @@ function GuarantorReport() {
     },
   });
 
-  const banks = [...new Set(data.map((r: any) => r.bank).filter((b: any) => b && b !== '—'))].sort();
   const kw = q.trim().toLowerCase();
   const shown = data.filter((r: any) => {
     if (fType && r.type !== fType) return false;
@@ -961,7 +962,6 @@ function GuarantorReport() {
             <p className="text-sm text-muted flex-1">
               ผู้ค้ำประกันแต่ละรายค้ำประกันสัญญา (MA / CA)
             </p>
-            <Badge variant="default">ผู้ค้ำ {distinctGuarantors} ราย</Badge>
             <button
               type="button" onClick={exportExcel} disabled={shown.length === 0}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
@@ -986,7 +986,7 @@ function GuarantorReport() {
             <select value={fBank} onChange={(e) => setFBank(e.target.value)}
               className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
               <option value="">ทุกธนาคาร</option>
-              {banks.map((b: any) => <option key={b} value={b}>{b}</option>)}
+              {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
             </select>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <input maxLength={200}
@@ -1020,7 +1020,13 @@ function GuarantorReport() {
               return (
                 <tr key={`${r.level}-${r.contractId}-${i}`} className={firstOfGroup ? 'border-t-2 border-t-gray-200' : ''}>
                   <td className={firstOfGroup ? 'font-medium' : 'text-muted'}>
-                    {firstOfGroup ? (r.company ? `${r.guarName} (${r.company})` : r.guarName) : <span className="text-gray-300">〃</span>}
+                    {firstOfGroup
+                      ? (() => {
+                          const nm = (r.guarName && r.guarName !== '—') ? r.guarName : '';
+                          if (r.company && nm) return `${nm} (${r.company})`;
+                          return r.company || nm || '—';
+                        })()
+                      : <span className="text-gray-300">〃</span>}
                   </td>
                   <td className="text-xs">{firstOfGroup ? r.type : ''}</td>
                   <td className="font-mono text-xs">{firstOfGroup ? (r.idno ?? '—') : ''}</td>
