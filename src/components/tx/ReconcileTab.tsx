@@ -370,7 +370,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
                             <Button
                               size="small"
                               variant="contained"
-                              color="primary"
+                              color="info"
                               disabled={locked}
                               title={locked ? 'ไม่มีสิทธิ์แก้ไข หรืออยู่ในโหมดดูอย่างเดียว' : undefined}
                               onClick={() => setShortfallRow(r)}
@@ -714,7 +714,7 @@ function ShortfallDialog({
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" color="primary" disabled={locked || saving || shortfall <= 0.01} onClick={save}>
+        <Button variant="contained" color="info" disabled={locked || saving || shortfall <= 0.01} onClick={save}>
           {saving ? 'Saving…' : 'บันทึก'}
         </Button>
       </DialogActions>
