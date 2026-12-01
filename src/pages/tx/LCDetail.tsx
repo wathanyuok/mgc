@@ -456,11 +456,17 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   const didInitDates = useRef(false);
   useEffect(() => {
     if (didInitDates.current) return;
-    if (mode === 'new' && form.issue_date && form.term_days && !form.expiry_date) {
-      didInitDates.current = true;
-      setForm((f) => withDates(f));
-    }
-  }, [mode, form.issue_date, form.term_days, form.expiry_date]);
+    if (!form.issue_date || !form.term_days) return;
+    // คำนวณ Expiry/Maturity ให้ตรงกับ Issue+Term ครั้งแรกที่โหลด (ทั้งสร้างใหม่และเปิดของเดิม)
+    //   ภายใต้โมเดลผูกสองทาง · dates ต้องตรงกับ Term เสมอ → กันค่าเก่าที่เพี้ยน (เช่น timezone) ค้างอยู่
+    didInitDates.current = true;
+    setForm((f) => {
+      const w = withDates(f);
+      return (w.expiry_date === f.expiry_date && w.maturity_date === f.maturity_date) ? f : w;
+    });
+  }, [form.issue_date, form.term_days]);
+
+  // ปุ่ม "คำนวณใหม่จาก Term" — บังคับคิดใหม่จากค่าในฟอร์ม
   const recalcDates = () => setForm((f) => withDates(f));
   // ค่าที่ "ควรเป็น" ตาม Term (estimate) — ใช้เตือนเมื่อผู้ใช้แก้มือแล้วไม่ตรง (actual ≠ estimate · MoM)
 
