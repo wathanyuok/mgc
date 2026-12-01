@@ -448,9 +448,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   //   (ไม่ auto effect เพราะจะทับค่าที่แก้มือตอนโหลดใบเก่า — MoM 52 §365: estimate → actual แก้เองได้)
   const withDates = <T extends typeof form>(f: T): T => {
     const nf: any = { ...f };
+    // แยกเลข (MoM ไฟล์ 53 บ.5657): Expiry = Issue + Term · Maturity = base(Departure/Issue) + DOL
     if (f.issue_date && f.term_days) { nf.expiry_date = addDaysISO(f.issue_date, f.term_days); }
     const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
-    if (base && f.term_days) { nf.maturity_date = addDaysISO(base, f.term_days); }
+    const dol = (f as any).deal_of_lending_days;
+    if (base && dol) { nf.maturity_date = addDaysISO(base, dol); }
     return nf;
   };
   const didInitDates = useRef(false);
@@ -676,9 +678,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       }
       if (!splitArrival) throw new Error('ระบุวันรับของ (Arrival Date)');
       const dol = form.deal_of_lending_days ?? 60;
-      // ตัวเลือก A — sub-LC คิดเหมือนตัวแม่: Expiry = Issue + Term(DOL) · Maturity = base(Departure/Issue) + Term(DOL)
+      const subTerm = form.term_days ?? 0;
+      // MoM ไฟล์ 53 (บ.5657): Expiry = Issue + Term · Maturity = base(Departure/Issue) + DOL (supplier credit) — แยกเลข
       const subDeparture = (form as any).departure_date ?? null;
-      const subExpiry = addDaysISO(form.issue_date ?? '', dol);
+      const subExpiry = addDaysISO(form.issue_date ?? '', subTerm);
       const matBaseDate = (form.day_count_base === 'departure' && subDeparture) ? subDeparture : (form.issue_date ?? '');
       const subMaturity = addDaysISO(matBaseDate, dol);
       const seq = subLCs.length + 1;
@@ -705,12 +708,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         issue_date: form.issue_date,
         transaction_date: splitArrival,
         actual_arrival_date: splitArrival,
-        // ตัวเลือก A — sub คิดเหมือนแม่: Expiry = Issue + DOL · Maturity = base(Departure/Issue) + DOL
+        // MoM: Expiry = Issue + Term · Maturity = base(Departure/Issue) + DOL (supplier credit)
         departure_date: subDeparture,
         deal_of_lending_days: dol,
         expiry_date: subExpiry,
         maturity_date: subMaturity,
-        term_days: dol,
+        term_days: subTerm,
         fee_mode: form.fee_mode,
         fee_rate: form.fee_rate,
         engagement_fee: form.engagement_fee ?? 0,
@@ -1704,8 +1707,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               if (!v || !f.issue_date) return { ...f, expiry_date: v };
               const days = diffDaysISO(f.issue_date, v);
               return withDates({ ...f, expiry_date: v, term_days: days > 0 ? days : f.term_days });
-            })} /><p className="text-[10px] text-muted mt-0.5 italic">แก้ได้ · ระบบจะคำนวณ TERM (วัน) ใหม่ให้ตามวันที่ แล้วปรับ Maturity ตาม (ไม่กระทบ Transaction)</p></div>
-            <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => setForm((f) => withDates({ ...f, term_days: Math.round(v) }))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน · เปลี่ยนแล้ว Expiry/Maturity คำนวณใหม่ให้</p></div>
+            })} /><p className="text-[10px] text-muted mt-0.5 italic">Expiry = Issue + Term · แก้ได้ (คำนวณ Term ใหม่ให้ · ไม่กระทบ Maturity)</p></div>
+            <div><FieldLabel required>TERM (DAYS)</FieldLabel><NumInput value={form.term_days ?? 0} onChange={(v) => setForm((f) => withDates({ ...f, term_days: Math.round(v) }))} /><p className="text-[10px] text-muted mt-0.5 italic">LC ปกติ Short Term 2–3 เดือน · คุม Expiry (Expiry = Issue + Term)</p></div>
 
             {/* B10 — Arrival dates + Deal of Lending */}
             <div>
@@ -1739,12 +1742,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               />
               <p className="text-[10px] text-danger mt-0.5 italic">
                 {form.day_count_base === 'departure'
-                  ? 'ใช้เป็นฐานคำนวณ Maturity (Maturity = Departure + Term) · เพิ่มตาม MoM · รอ Reconfirm'
+                  ? 'ใช้เป็นฐานคำนวณ Maturity (Maturity = Departure + DOL) · เพิ่มตาม MoM · รอ Reconfirm'
                   : 'เลือก DAY COUNT BASE = Departure Date ก่อน จึงกรอกช่องนี้ได้'}
               </p>
             </div>
             <div>
-              <FieldLabel className="text-danger" tip="วันครบกำหนดจ่ายจริงของ L/C — ระบบคำนวณให้ = ฐาน (Issue/Departure ตาม DAY COUNT BASE) + TERM · แยกจาก Expiry Date (วันหมดอายุ L/C ตัวแม่) · เพิ่มตาม MoM 30Sep2026 รอ Reconfirm">MATURITY DATE</FieldLabel>
+              <FieldLabel className="text-danger" tip="วันครบกำหนดจ่ายจริงของ L/C — ระบบคำนวณให้ = ฐาน (Issue/Departure ตาม DAY COUNT BASE) + DOL · แยกจาก Expiry (= Issue + Term) · MoM ไฟล์ 53 · รอ Reconfirm">MATURITY DATE</FieldLabel>
               <Input
                 type="date"
                 min={form.issue_date ?? undefined}
@@ -1753,8 +1756,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   const v = e.target.value || null;
                   const base = (f.day_count_base === 'departure' && f.departure_date) ? f.departure_date : f.issue_date;
                   if (!v || !base) return { ...f, maturity_date: v };
-                  const days = diffDaysISO(base, v);
-                  return withDates({ ...f, maturity_date: v, term_days: days > 0 ? days : f.term_days });
+                  const dol = diffDaysISO(base, v);
+                  return withDates({ ...f, maturity_date: v, deal_of_lending_days: dol > 0 ? dol : f.deal_of_lending_days });
                 })}
               />
               {form.maturity_date && form.expiry_date && (() => {
@@ -1780,11 +1783,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <p className="text-[10px] text-danger mt-0.5 italic">เลือกฐานการนับวัน (คิดอายุ/ดอกเบี้ย) — นับจากวันเปิด หรือวันเรือออก (เพิ่มตาม MoM · รอ Reconfirm)</p>
             </div>
             <div>
-              <FieldLabel className="text-red-600" tip="จำนวนวันผ่อนผัน/วงเงินหลังรับของ — ใช้คิด Expiry ของ sub-LC (วันรับของ + DOL) · default 60 · เพิ่มใหม่ รอ Reconfirm">DEAL OF LENDING (DAYS) 🔴</FieldLabel>
+              <FieldLabel className="text-red-600" tip="Deal of Lending (supplier credit) — คุม Maturity · Maturity = ฐาน(Departure/Issue) + DOL · แยกจาก Term (ที่คุม Expiry) · default 60 · MoM ไฟล์ 53 · รอ Reconfirm">DEAL OF LENDING (DAYS) 🔴</FieldLabel>
               <NumInput
                 value={form.deal_of_lending_days ?? 60}
-                onChange={(v) => set('deal_of_lending_days', Math.round(v))}
+                onChange={(v) => setForm((f) => withDates({ ...f, deal_of_lending_days: Math.round(v) }))}
               />
+              <p className="text-[10px] text-danger mt-0.5 italic">คุม Maturity (Maturity = Departure/Issue + DOL) · supplier credit</p>
             </div>
             <div>
               <FieldLabel tipKey="REFERENCE CONTRACT">REFERENCE CONTRACT</FieldLabel>
@@ -1918,7 +1922,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <div>
                     <FieldLabel>วันรับของจริง (Arrival) *</FieldLabel>
                     <Input type="date" value={splitArrival} onChange={(e) => setSplitArrival(e.target.value)} />
-                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry/Maturity ของ lot = Issue + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure ดึงจาก LC แม่</p>
+                    <p className="text-[10px] text-muted mt-0.5 italic">Expiry = Issue + Term ({form.term_days ?? 0} วัน) · Maturity = ฐาน + DOL ({form.deal_of_lending_days ?? 60} วัน) · Departure ดึงจาก LC แม่</p>
                   </div>
                   <div className="flex gap-2">
                     <Button onClick={() => splitLot.mutate()} disabled={splitLot.isPending}>สร้าง Sub-LC</Button>
