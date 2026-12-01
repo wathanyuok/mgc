@@ -315,3 +315,81 @@ export async function getLeaseMovement(asOfDate?: string): Promise<LeaseMovement
   }
   return rows;
 }
+
+// =====================================================================
+// Lease Movement (ต้นงวด → ปลายงวด) — TFRS16 แบบ LL / Deferred Interest / Net
+//   MoM (ไฟล์ screen-capture (53)): asset type · ต้นงวด/ปลายงวด · remeasurement · movement
+//   คำนวณจาก lease_schedules ให้ reconcile: BB + Addition + Remeasurement − Termination − Repayment = EB
+//   • Net  = เงินต้นคงเหลือ (PV) = end_balance
+//   • Deferred Interest (แสดงติดลบ) = −deferred_interest_balance
+//   • LL (gross) = Net + ดอกเบี้ยรอตัดบัญชี = end_balance + deferred_interest_balance
+//   หมายเหตุ: การแยก Remeasurement เป็นยอดผลต่างคงเหลือ (balancing) · รอ Reconfirm
+// =====================================================================
+export interface LeaseMoveLeg { bb: number; add: number; remeasure: number; termination: number; repayment: number; eb: number }
+export interface LeaseMoveRow {
+  id: string; ref: string; mode: string; assetType: string;
+  net: LeaseMoveLeg;      // เงินต้น (PV) — Net lease liability
+  deferred: LeaseMoveLeg; // ดอกเบี้ยรอตัดบัญชี (เก็บค่าบวก = ยอดคงเหลือ)
+}
+const LEASE_TERMINATED = ['Terminated', 'Closed', 'Cancelled'];
+
+export async function getLeaseMovementSummary(fromDate: string, toDate: string): Promise<LeaseMoveRow[]> {
+  const { data: leases } = await supabase.from('leases').select('*');
+  const out: LeaseMoveRow[] = [];
+  for (const l of (leases ?? []) as any[]) {
+    const { data: sched } = await supabase
+      .from('lease_schedules').select('due_date, period, principal, interest, end_balance, deferred_interest_balance')
+      .eq('lease_id', l.id).order('period', { ascending: true });
+    const all = (sched ?? []) as any[];
+    if (all.length === 0 && !isOpen(l.status)) continue;
+    const principal = Number(l.principal ?? 0);
+    const totalDeferred = all.reduce((x, s) => x + Number(s.interest || 0), 0);
+
+    // ยอด Net (เงินต้นคงเหลือ) ณ วันที่ · ก่อนงวดแรก = เงินต้นเต็ม
+    const netAt = (d: string) => {
+      let v = principal;
+      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.end_balance ?? v); }
+      return v;
+    };
+    // ยอดดอกเบี้ยรอตัดบัญชีคงเหลือ ณ วันที่ · ก่อนงวดแรก = ดอกเบี้ยรวมทั้งสัญญา
+    const defAt = (d: string) => {
+      let v = totalDeferred;
+      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.deferred_interest_balance ?? v); }
+      return v;
+    };
+    const inRange = (d?: string | null) => !!d && String(d) > fromDate && String(d) <= toDate;
+    const principalPaid = all.filter((s) => inRange(s.due_date)).reduce((x, s) => x + Number(s.principal || 0), 0);
+    const interestAccreted = all.filter((s) => inRange(s.due_date)).reduce((x, s) => x + Number(s.interest || 0), 0);
+
+    const started = inRange(l.start_date);
+    const terminated = LEASE_TERMINATED.includes(String(l.status)) && inRange(l.end_date);
+
+    // ---- Net leg ----
+    const netBB = started ? 0 : netAt(fromDate);
+    const netEB = terminated ? 0 : netAt(toDate);
+    const netAdd = started ? principal : 0;
+    const netTerm = terminated ? -(netAt(l.end_date)) : 0;
+    const netRepay = -principalPaid;
+    const netRem = netEB - netBB - netAdd - netTerm - netRepay;
+
+    // ---- Deferred leg (ค่าบวก = คงเหลือ) ----
+    const defBB = started ? 0 : defAt(fromDate);
+    const defEB = terminated ? 0 : defAt(toDate);
+    const defAdd = started ? totalDeferred : 0;
+    const defTerm = terminated ? -(defAt(l.end_date)) : 0;
+    const defRepay = -interestAccreted;
+    const defRem = defEB - defBB - defAdd - defTerm - defRepay;
+
+    // ข้ามสัญญาที่ไม่มีความเคลื่อนไหวและไม่มียอดในช่วง
+    if (netBB === 0 && netEB === 0 && netAdd === 0 && netTerm === 0 && netRepay === 0) continue;
+
+    out.push({
+      id: l.id, ref: l.lease_no ?? String(l.id).slice(0, 8),
+      mode: l.mode === 'hp' ? 'Hire Purchase' : l.mode === 'lease' ? 'Leasing' : 'Leasing Other',
+      assetType: l.asset_type ?? '—',
+      net: { bb: netBB, add: netAdd, remeasure: netRem, termination: netTerm, repayment: netRepay, eb: netEB },
+      deferred: { bb: defBB, add: defAdd, remeasure: defRem, termination: defTerm, repayment: defRepay, eb: defEB },
+    });
+  }
+  return out;
+}
