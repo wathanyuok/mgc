@@ -879,6 +879,7 @@ function GuarantorReport() {
   const [fType, setFType] = useState('');   // ประเภทผู้ค้ำ
   const [fLevel, setFLevel] = useState(''); // MA / CA
   const [fBank, setFBank] = useState('');   // ธนาคาร
+  const [fStatus, setFStatus] = useState(''); // สถานะสัญญา
   const { codes: bankCodes } = useBankCodes(); // ธนาคารทั้งหมดในระบบ (Bank Master)
   const { data = [] } = useQuery({
     queryKey: ['rep-guarantor'],
@@ -921,11 +922,13 @@ function GuarantorReport() {
     },
   });
 
+  const statuses = [...new Set(data.map((r: any) => r.status).filter((x: any) => x && x !== '—'))].sort();
   const kw = q.trim().toLowerCase();
   const shown = data.filter((r: any) => {
     if (fType && r.type !== fType) return false;
     if (fLevel && r.level !== fLevel) return false;
     if (fBank && r.bank !== fBank) return false;
+    if (fStatus && r.status !== fStatus) return false;
     if (!kw) return true;
     return [r.guarName, r.company, r.idno, r.contractName].some((v: any) => String(v ?? '').toLowerCase().includes(kw));
   });
@@ -988,6 +991,11 @@ function GuarantorReport() {
               <option value="">ทุกธนาคาร</option>
               {bankCodes.map((b) => <option key={b} value={b}>{b}</option>)}
             </select>
+            <select value={fStatus} onChange={(e) => setFStatus(e.target.value)}
+              className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-sm outline-none focus:border-brand">
+              <option value="">ทุกสถานะ</option>
+              {statuses.map((st: any) => <option key={st} value={st}>{st}</option>)}
+            </select>
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <input maxLength={200}
                 value={q} onChange={(e) => setQ(e.target.value)}
@@ -995,8 +1003,8 @@ function GuarantorReport() {
                 className="h-8 w-72 rounded-lg border border-gray-200 px-2.5 text-sm outline-none transition
                            placeholder:text-gray-400 focus:border-brand focus:ring-4 focus:ring-brand/10"
               />
-              {(q || fType || fLevel || fBank) && (
-                <button type="button" onClick={() => { setQ(''); setFType(''); setFLevel(''); setFBank(''); }}
+              {(q || fType || fLevel || fBank || fStatus) && (
+                <button type="button" onClick={() => { setQ(''); setFType(''); setFLevel(''); setFBank(''); setFStatus(''); }}
                   className="h-8 rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">
                   ล้างตัวกรอง
                 </button>
