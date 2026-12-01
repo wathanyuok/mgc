@@ -42,6 +42,12 @@ export function NumInput({
     if (!focused) setRaw(String(value ?? 0));
   }, [value, focused]);
 
+  // เลือกข้อความทั้งหมดตอน focus (หลัง raw เรนเดอร์แล้ว) — กันพิมพ์ต่อท้ายค่าเดิม
+  //   เดิมใช้ setTimeout(select,0) ใน onFocus บางครั้งเลือกไม่ทัน → ตัวเลขที่พิมพ์ต่อท้าย เช่น 600000+1446.58
+  useEffect(() => {
+    if (focused && ref.current) ref.current.select();
+  }, [focused]);
+
   const pattern = integer
     ? (allowNegative ? /^-?\d*$/ : /^\d*$/)
     : (allowNegative ? /^-?\d*\.?\d*$/ : /^\d*\.?\d*$/);
@@ -65,11 +71,9 @@ export function NumInput({
       value={displayValue}
       placeholder={placeholder}
       readOnly={readOnly}
-      onFocus={(e) => {
+      onFocus={() => {
         setFocused(true);
         setRaw(String(value ?? 0));
-        // auto-select after state update
-        setTimeout(() => e.target.select(), 0);
       }}
       onBlur={() => {
         setFocused(false);
