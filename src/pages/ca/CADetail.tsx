@@ -303,7 +303,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
         supabase.from('ma_collaterals').select('*').eq('ma_id', form.ma_id!).order('sort_order'),
         supabase.from('ma_guarantors').select('*').eq('ma_id', form.ma_id!).order('sort_order'),
         supabase.from('ma_documents').select('*').eq('ma_id', form.ma_id!).order('uploaded_at', { ascending: false }),
-        supabase.from('master_agreements').select('guarantee_remark, finance_institution').eq('id', form.ma_id!).maybeSingle(),
+        supabase.from('master_agreements').select('guarantee_remark, finance_institution, start_date, end_date').eq('id', form.ma_id!).maybeSingle(),
       ]);
       return {
         cond: c.data as any,
@@ -312,6 +312,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
         docs: (d.data ?? []) as any[],
         guarRemark: ((ma.data as any)?.guarantee_remark ?? '') as string,
         fi: ((ma.data as any)?.finance_institution ?? '') as string,
+        maEnd: ((ma.data as any)?.end_date ?? null) as string | null,
       };
     },
   });
@@ -404,6 +405,9 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
   // สัญญาแม่ใหม่มีข้อมูลให้ดึงไหม — ใช้เลือกข้อความ/ปุ่มในกล่องยืนยัน
   const newMaHasData = !!maInherited &&
     (!!maInherited.cond || maInherited.cols.length > 0 || maInherited.guars.length > 0);
+  // CA อยู่ใต้ MA → วันสิ้นสุด CA ต้องไม่เกินวันสิ้นสุดของ MA
+  const maEnd = maInherited?.maEnd ?? null;
+  const caEndOverMa = !!(maEnd && form.end_date && form.end_date > maEnd);
 
   const maName = (maId: string | null | undefined) =>
     maOptions?.find((m) => m.id === maId)?.ma_name ?? '';
@@ -579,6 +583,9 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
       }
       if (form.ma_id && form.subsidiary && subOptions.length > 0 && !subOptions.includes(form.subsidiary)) {
         throw new Error(`${form.subsidiary} ไม่ได้รับจัดสรรวงเงินจากสัญญาหลักใบนี้ — เลือกบริษัทอื่น หรือไปจัดสรรวงเงินให้ก่อน`);
+      }
+      if (caEndOverMa) {
+        throw new Error(`วันสิ้นสุด CA (${fmtDate(form.end_date)}) เกินวันสิ้นสุดของสัญญาหลัก MA (${fmtDate(maEnd!)}) — ขยาย END DATE ของ MA ก่อน จึงบันทึกได้`);
       }
 
       let caId = id;
@@ -1092,7 +1099,12 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
               </SearchableSelect>
             </div>
             <FieldSelect label="CREDIT TYPE *" value={form.credit_type} options={[...CA_CREDIT_TYPES]} disabled={structuralLock} hint={structuralLock ? 'มีธุรกรรมใช้วงเงินแล้ว — แก้ไม่ได้' : undefined} onChange={(v) => setForm((f) => ({ ...f, credit_type: v }))} />
-            <FieldDate label="END DATE *" value={form.end_date} min={form.start_date || undefined} onChange={(v) => setForm((f) => ({ ...f, end_date: v ?? '' }))} />
+            <FieldDate label="END DATE *" value={form.end_date} min={form.start_date || undefined} max={maEnd || undefined} onChange={(v) => setForm((f) => ({ ...f, end_date: v ?? '' }))} />
+            {caEndOverMa && (
+              <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">
+                ⚠ วันสิ้นสุด ({fmtDate(form.end_date)}) เกินวันสิ้นสุดของสัญญาหลัก MA ({fmtDate(maEnd)}) — ถ้าต้องการให้เกิน ต้องขยาย END DATE ของ MA ก่อน
+              </p>
+            )}
             {isRevolving && (
               <FieldNum label="MAXIMUM ROLL OVER (TIMES) *" value={form.rollover_max_times} onChange={(v) => setForm((f) => ({ ...f, rollover_max_times: v }))} integer />
             )}
