@@ -227,33 +227,62 @@ export function newAcctCard(): AcctCard {
   return { id: crypto.randomUUID(), gl: '' };
 }
 
-/** Load GL accounts from the COA master (gl_accounts); fall back to the built-in list. */
-function useGLOptions(): string[] {
+/**
+ * Load GL accounts from the COA master (gl_accounts); fall back to the built-in list.
+ * company: รหัสบริษัทคู่สัญญา (= SUBSIDIARY) → กรองตามบริษัทเสมอ
+ *   • เลือกบริษัทแล้ว → บัญชีของบริษัทนั้น + บัญชีกลาง ('All'/NULL)
+ *   • ยังไม่เลือก (ว่าง) → เฉพาะบัญชีกลาง ('All'/NULL) เท่านั้น — ไม่โชว์บัญชีบริษัทอื่น
+ *
+ * หมายเหตุ: field company ใน COA ไม่ได้สะอาดเป็นรหัสเดี่ยว — มีทั้ง
+ *   • ใช้ร่วมหลายบริษัท เก็บเป็น list คั่น comma ("MCR,MDS", "XMT, XMP")
+ *   • ตัวพิมพ์ไม่ตรง master ("I24" vs "i24")
+ * จึง "ดึงมาทั้งหมดครั้งเดียว" แล้วกรองฝั่ง client — แยก comma + เทียบแบบไม่สนตัวพิมพ์
+ * (match เป๊ะใน DB เอาไม่อยู่ เพราะ eq ไม่ติด list และ case-sensitive)
+ */
+function useGLOptions(company?: string | null): string[] {
+  const co = (company ?? '').trim().toUpperCase();
   const { data } = useQuery({
-    queryKey: ['gl-accounts'],
+    queryKey: ['gl-accounts-all'],
     queryFn: async () => {
       // PostgREST คืนแค่ 1,000 แถว/คำขอ · ผังบัญชี ~1,662 รหัส → ต้องไล่ดึงเป็นหน้าๆ
       // ไม่งั้นรหัสที่เรียงท้าย (5xxx ดอกเบี้ยจ่าย ฯลฯ) จะหายจาก dropdown
       const PAGE = 1000;
-      let all: { code: string; name: string }[] = [];
+      let all: { code: string; name: string; company: string | null }[] = [];
       for (let from = 0; ; from += PAGE) {
         const { data, error } = await supabase
           .from('gl_accounts')
-          .select('code, name')
+          .select('code, name, company')
           .eq('inactive', false)
           .order('code')
           .range(from, from + PAGE - 1);
         if (error) throw error;
-        all = all.concat((data ?? []) as { code: string; name: string }[]);
+        all = all.concat((data ?? []) as typeof all);
         if (!data || data.length < PAGE) break;
       }
-      return all.map((r) => `${r.code} ${r.name}`);
+      return all;
     },
     staleTime: 5 * 60 * 1000,
   });
-  // ผังบัญชีว่าง (ยังไม่ได้นำเข้า/sync) → ไม่มีบัญชีให้เลือกในสัญญาใหม่
-  // (ค่าที่สัญญาเก่าเลือกไว้ยังแสดงได้ เพราะ GLCombo โชว์ค่าที่เก็บไว้ตรงๆ)
-  return data ?? [];
+
+  return useMemo(() => {
+    // ผังบัญชีว่าง (ยังไม่ได้นำเข้า/sync) → ไม่มีบัญชีให้เลือกในสัญญาใหม่
+    // (ค่าที่สัญญาเก่าเลือกไว้ยังแสดงได้ เพราะ GLCombo โชว์ค่าที่เก็บไว้ตรงๆ)
+    if (!data || data.length === 0) return [];
+    const out = data
+      .filter((r) => {
+        // แยก company เป็น token (รองรับใช้ร่วมหลายบริษัท) + normalize ตัวพิมพ์
+        const toks = (r.company ?? '')
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        const isCentral = toks.length === 0 || toks.includes('ALL');
+        if (isCentral) return true;          // บัญชีกลาง — เห็นทุกบริษัท
+        return co ? toks.includes(co) : false; // บัญชีเฉพาะ — เฉพาะเมื่อเลือกบริษัทนั้น
+      })
+      .map((r) => `${r.code} ${r.name}`);
+    // กรองตามบริษัทแล้วไม่เหลือ → ไม่ fallback (ไม่ยัดบัญชีที่ไม่อยู่ในผังจริง)
+    return out;
+  }, [data, co]);
 }
 
 /**
@@ -262,13 +291,15 @@ function useGLOptions(): string[] {
  * ตัวลงบัญชีของแต่ละโมดูลจะหยิบไปใช้ตามหน้าที่ที่เลือกไว้
  * ส่ง types เข้ามาเพื่อจำกัดให้เหลือเฉพาะหน้าที่ที่โมดูลนั้นใช้จริง
  */
-export function AcctCards({ accounts, onChange, types = ACCT_TYPES }: {
+export function AcctCards({ accounts, onChange, types = ACCT_TYPES, company }: {
   accounts: AcctCard[];
   onChange: (n: AcctCard[]) => void;
   types?: readonly string[];
+  // รหัสบริษัทคู่สัญญา (= SUBSIDIARY) — กรองผังบัญชีให้เหลือบริษัทนั้น + บัญชีกลาง
+  company?: string | null;
 }) {
   const ro = useReadOnly();
-  const glOptions = useGLOptions();
+  const glOptions = useGLOptions(company);
   return (
     <div>
       {accounts.length === 0 && (
