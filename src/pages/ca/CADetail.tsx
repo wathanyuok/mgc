@@ -113,7 +113,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
         .eq('status', 'Approved')
         .gt('credit_line', 0)
         .order('ma_name');
-      return (data ?? []) as { id: string; ma_name: string; subsidiary: string; credit_line: number; finance_institution: string | null }[];
+      return (data ?? []) as { id: string; ma_name: string; subsidiary: string; credit_line: number; finance_institution: string }[];
     },
   });
 
@@ -292,6 +292,18 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
       setForm((f) => ({ ...f, subsidiary: '' }));   // เปลี่ยนสัญญาหลักแล้วบริษัทเดิมไม่มีโควตา
     }
   }, [form.ma_id, subOptions, maAlloc]);
+
+  // ดึง Credit Line จาก MA อัตโนมัติ (ตาม MoM บ.481/649 · CA ตั้งต้นจาก MA)
+  //   พอเลือกสัญญาหลัก + บริษัทลูก → เติมวงเงินที่ MA จัดสรรให้บริษัทนั้น (ma_subsidiaries.credit_line)
+  //   เฉพาะตอนสร้างใหม่ · แก้ทับได้ภายหลัง (ไม่ไปยุ่งกับ CA ที่บันทึกแล้ว)
+  useEffect(() => {
+    if (mode !== 'new') return;
+    if (!form.ma_id || !form.subsidiary) return;
+    const a = alloc.find((x) => x.subsidiary === form.subsidiary);
+    if (a && a.credit_line > 0) {
+      setForm((f) => (f.credit_line === a.credit_line ? f : { ...f, credit_line: a.credit_line }));
+    }
+  }, [mode, form.ma_id, form.subsidiary, alloc]);
 
   // ---------- Inherit from MA (Condition / Collateral / Guarantee / Document) ----------
   const { data: maInherited } = useQuery({
@@ -798,43 +810,9 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
     { key: 'acct', label: 'Accounting', render: () => (
       <ReadOnlyContext.Provider value={formLock || structuralLock}>
         {structuralLock && <div className="mb-3 rounded border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2 text-xs">🔒 มีธุรกรรมใช้วงเงินอยู่ — ผังบัญชี (Accounting) ถูกล็อก เพราะธุรกรรมอ้างอิงไปลง JE แล้ว</div>}
-        <AcctCards accounts={form.acct_cards} onChange={(n) => setForm((f) => ({ ...f, acct_cards: n }))} />
+        <AcctCards accounts={form.acct_cards} onChange={(n) => setForm((f) => ({ ...f, acct_cards: n }))} company={form.subsidiary} />
       </ReadOnlyContext.Provider>
     ) },
-    {
-      key: 'related', label: `Related Facilities${relatedFacilities.length ? ` (${relatedFacilities.length})` : ''}`,
-      render: () => (
-        <div>
-          <p className="text-xs text-muted mb-2">
-            L/C และ FX Contract ทุกฉบับที่เปิดจากวงเงินนี้ — ระบบดึงให้อัตโนมัติ · กดที่เลขเพื่อเปิดรายละเอียด
-          </p>
-          <table className="table-base text-sm">
-            <thead>
-              <tr>
-                <th>ประเภท</th><th>เลขที่</th>
-                <th className="text-right">จำนวนเงิน (สกุลเดิม)</th><th className="text-right">จำนวนเงิน (THB)</th>
-                <th>สถานะ</th><th>วันครบกำหนด</th>
-              </tr>
-            </thead>
-            <tbody>
-              {relatedFacilities.map((r: any) => (
-                <tr key={r.key} className="hover:bg-gray-50 cursor-pointer" onClick={() => navigate(r.route)}>
-                  <td><span className={`text-[11px] px-1.5 py-0.5 rounded font-medium ${r.type.startsWith('L/C') ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}`}>{r.type}</span></td>
-                  <td className="text-brand font-medium">{r.no}</td>
-                  <td className="text-right tabular-nums">{r.amountForeign != null ? `${fmtMoney(r.amountForeign)} ${r.currency}` : '—'}</td>
-                  <td className="text-right tabular-nums">{r.amountTHB != null ? fmtMoney(r.amountTHB) : '—'}</td>
-                  <td><span className={`text-[11px] px-1.5 py-0.5 rounded ${r.status === 'Active' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{r.status}</span></td>
-                  <td>{r.due ?? '—'}</td>
-                </tr>
-              ))}
-              {relatedFacilities.length === 0 && (
-                <tr><td colSpan={6} className="text-center text-muted py-6">— ยังไม่มี L/C หรือ FX Contract ที่เปิดจากวงเงินนี้ —</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      ),
-    },
     { key: 'rate', label: 'Interest Rate', render: () => (
       <ReadOnlyContext.Provider value={formLock || structuralLock}>
         {structuralLock && <div className="mb-3 rounded border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2 text-xs">🔒 มีธุรกรรมใช้วงเงินอยู่ — อัตราดอกเบี้ยถูกล็อก เพราะธุรกรรมอ้างอิงไป + ลง JE ดอกเบี้ยแล้ว</div>}
@@ -1044,18 +1022,24 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
             </span>
           </div>
         )}
+        {/* ข้อมูลหลัก — เรียงลำดับเดิม (column-major) 3 คอลัมน์ · ทุกช่องสูงเท่ากันจึงตรงบรรทัด
+            ปุ่มอนุมัติแยกไปท้ายฟอร์ม + วงเงิน (Credit Line/Utilization/Remaining) แยกเป็นแถวล่าง
+            → ช่องในแต่ละคอลัมน์มีความสูงเท่ากัน บรรทัดจึงตรงกันทั้งแถว */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
           {/* COL 1 */}
           <div className="space-y-4">
-            {/* ผูกสัญญาหลักแล้วจะรับธนาคารมาเอง แก้ไม่ได้ — กันวงเงินไปอยู่คนละธนาคารกับสัญญาหลัก
-                ยังไม่ผูกจึงให้เลือกเองได้ */}
             <FieldSelect
               label="FINANCE INSTITUTION *"
               value={form.finance_institution ?? ''}
               options={[...bankCodes]}
-              disabled={!!form.ma_id || structuralLock}
-              hint={form.ma_id ? 'ตามสัญญาหลักที่เลือก' : structuralLock ? 'มีธุรกรรมใช้วงเงินแล้ว — แก้ไม่ได้' : undefined}
-              onChange={(v) => setForm((f) => ({ ...f, finance_institution: v }))}
+              disabled={structuralLock}
+              hint={structuralLock ? 'มีธุรกรรมใช้วงเงินแล้ว — แก้ไม่ได้' : '🔴 เลือกธนาคารเพื่อกรอง MA · หรือเลือก MA แล้วธนาคารตามให้ (เพิ่มใหม่)'}
+              onChange={(v) => setForm((f) => {
+                // เปลี่ยนธนาคารแล้ว MA เดิมไม่ใช่ของธนาคารนี้ → เคลียร์ MA + Subsidiary (กันค้างค่าเดิม)
+                const curMa = (maOptions ?? []).find((m) => m.id === f.ma_id);
+                const cleared = !!(v && curMa && curMa.finance_institution !== v);
+                return cleared ? { ...f, finance_institution: v, ma_id: null, subsidiary: '' } : { ...f, finance_institution: v };
+              })}
             />
             <FieldInput label="CREDIT AGREEMENT NAME *" value={form.ca_name} onChange={(v) => setForm((f) => ({ ...f, ca_name: v }))} placeholder="CA-HP001" disabled={structuralLock} />
             <FieldInput label="CONTRACT NUMBER *" value={form.contract_number} onChange={(v) => setForm((f) => ({ ...f, contract_number: v }))} placeholder="HP2024-001" disabled={structuralLock} />
@@ -1075,36 +1059,30 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
                 <FieldDate label="FX RATE DATE *" value={form.fx_rate_date} onChange={(v) => setForm((f) => ({ ...f, fx_rate_date: v }))} />
               </>
             )}
-            <FieldNumDec label="CREDIT LINE *" value={form.credit_line} onChange={(v) => setForm((f) => ({ ...f, credit_line: v ?? 0 }))} />
           </div>
 
           {/* COL 2 */}
           <div className="space-y-4">
             <div>
               <FieldLabel required>MASTER AGREEMENT</FieldLabel>
-              <SearchableSelect value={form.ma_id ?? ''} disabled={structuralLock} onChange={(e) => setForm((f) => ({ ...f, ma_id: e.target.value || null }))}>
+              <SearchableSelect value={form.ma_id ?? ''} disabled={structuralLock} onChange={(e) => setForm((f) => ({ ...f, ma_id: e.target.value || null, subsidiary: '' }))}>
                 <option value="">— เลือก —</option>
-                {/* กรอง MA ตามธนาคารที่เลือก (ถ้าเลือก FI ไว้ก่อน) · คง MA ที่เลือกไว้เสมอ */}
+                {/* กรอง MA ตามธนาคารที่เลือก (Finance Institution ↔ MA ต้องสัมพันธ์กัน) · ยังไม่เลือกธนาคาร = โชว์ทุกใบ · เก็บ MA ที่เลือกไว้เสมอ */}
                 {(maOptions ?? [])
                   .filter((m) => !form.finance_institution || m.finance_institution === form.finance_institution || m.id === form.ma_id)
                   .map((m) => <option key={m.id} value={m.id}>{m.ma_name}</option>)}
               </SearchableSelect>
+              <p className="text-[10px] text-red-600 mt-0.5 italic">🔴 กรองตามธนาคารที่เลือก (เพิ่มใหม่) · เปลี่ยน MA/ธนาคาร แล้ว Subsidiary รีเซ็ตตาม</p>
             </div>
             <div>
               <FieldLabel required>FACILITY TYPE</FieldLabel>
-              <SearchableSelect
-                value={form.facility_type_id}
-                disabled={structuralLock}
-                onChange={(e) => setForm((f) => ({ ...f, facility_type_id: e.target.value }))}
-              >
+              <SearchableSelect value={form.facility_type_id} disabled={structuralLock} onChange={(e) => setForm((f) => ({ ...f, facility_type_id: e.target.value }))}>
                 <option value="">— เลือก —</option>
-                {facilityTypes.map((ft) => (
-                  <option key={ft.id} value={ft.id}>{ft.name_en}</option>
-                ))}
+                {facilityTypes.map((ft) => (<option key={ft.id} value={ft.id}>{ft.name_en}</option>))}
               </SearchableSelect>
             </div>
             <FieldSelect label="CREDIT TYPE *" value={form.credit_type} options={[...CA_CREDIT_TYPES]} disabled={structuralLock} hint={structuralLock ? 'มีธุรกรรมใช้วงเงินแล้ว — แก้ไม่ได้' : undefined} onChange={(v) => setForm((f) => ({ ...f, credit_type: v }))} />
-            <FieldDate label="END DATE *" value={form.end_date} min={form.start_date || undefined} max={maEnd || undefined} onChange={(v) => setForm((f) => ({ ...f, end_date: v ?? '' }))} />
+            <FieldDate label="END DATE *" value={form.end_date} min={form.start_date || undefined} onChange={(v) => setForm((f) => ({ ...f, end_date: v ?? '' }))} />
             {caEndOverMa && (
               <p className="text-[11px] mt-1 text-red-700 bg-red-50 border border-red-300 rounded px-2 py-1 font-semibold">
                 ⚠ วันสิ้นสุด ({fmtDate(form.end_date)}) เกินวันสิ้นสุดของสัญญาหลัก MA ({fmtDate(maEnd)}) — ถ้าต้องการให้เกิน ต้องขยาย END DATE ของ MA ก่อน
@@ -1117,10 +1095,6 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldDate label="CONVERSION DATE *" value={form.conversion_date} onChange={(v) => setForm((f) => ({ ...f, conversion_date: v }))} />
             )}
             <FieldInput label="REMARK" value={form.remark ?? ''} onChange={(v) => setForm((f) => ({ ...f, remark: v || null }))} />
-            <div>
-              <FieldLabel>UTILIZATION</FieldLabel>
-              <Input readOnly value={fmtMoney(form.utilization)} className="bg-gray-50 text-right tabular-nums" title="คำนวณจากธุรกรรมภายใต้ CA นี้" />
-            </div>
           </div>
 
           {/* COL 3 */}
@@ -1132,15 +1106,11 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
               disabled={structuralLock}
               onChange={(v) => setForm((f) => ({ ...f, subsidiary: v }))}
               hint={structuralLock ? 'มีธุรกรรมใช้วงเงินแล้ว — แก้ไม่ได้' : subHint}
-              placeholder={
-                form.ma_id && subOptions.length === 0
-                  ? '— สัญญาหลักยังไม่ได้จัดสรรวงเงินให้บริษัทใด —'
-                  : '— เลือก —'
-              }
+              placeholder={form.ma_id && subOptions.length === 0 ? '— สัญญาหลักยังไม่ได้จัดสรรวงเงินให้บริษัทใด —' : '— เลือก —'}
             />
-            <div>
-              {/* ช่องสถานะไม่ถูกล็อกไปกับเนื้อสัญญา — ผู้อนุมัติยังต้องปิดวงเงินได้
-                  · ระหว่าง Pending Termination ล็อก dropdown ทุกคน (ใช้ปุ่ม "อนุมัติปิด/ส่งกลับ" แทน) */}
+            {/* เฉพาะ STATUS + ปุ่มส่งขออนุมัติ (สูง ~2 แถว) เพื่อให้ LOAN PURPOSE/REFERENCE/CURTAILMENT
+                ตรงบรรทัดกับ END DATE / MAX ROLL OVER / REMARK · Trail/Note ย้ายไปท้ายฟอร์ม */}
+            <div style={{ minHeight: 118 }}>
               <ReadOnlyContext.Provider value={readOnly || pendingLock || savedStatus === 'Pending Termination'}>
                 <FieldSelect label="AGREEMENT STATUS *" value={form.status} searchable={false}
                   options={filterStatusOptions(CA_STATUS, savedStatus, can('ca', 'approve'), 'Approved', undefined, 'CA', form.status)}
@@ -1150,37 +1120,48 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
                 <ApprovalActions allowWithdraw menuKey="ca" table="credit_agreements" id={id} status={form.status}
                   onBeforeSubmit={buildAutoSaveSubmit(save)}
                   onChanged={(s) => { setForm((f) => ({ ...f, status: s as any })); qc.invalidateQueries({ queryKey: ['ca', id] }); qc.invalidateQueries({ queryKey: ['ca-list'] }); }} />
-                {/* ปุ่มอนุมัติปิดวงเงิน — โผล่ตอน Pending Termination (Approver อีกคนกด) */}
-                <TerminationApproval module="CA" table="credit_agreements" menuKey="ca" id={id}
-                  status={savedStatus} requestedBy={(existing?.main as any)?.termination_requested_by}
-                  onChanged={(s) => { setForm((f) => ({ ...f, status: s as any })); qc.invalidateQueries({ queryKey: ['ca', id] }); qc.invalidateQueries({ queryKey: ['ca-list'] }); }} />
-                <ApprovalTrail table="credit_agreements" id={id} refreshKey={form.status} />
               </div>
-              {/* ผู้จัดทำต้องเห็นเหตุผลที่ผู้อนุมัติส่งกลับ ไม่งั้นไม่รู้ว่าต้องแก้อะไร */}
-              <ApprovalNote remark={form.remark} />
             </div>
             <FieldInput label="LOAN PURPOSE" value={form.loan_purpose ?? ''} onChange={(v) => setForm((f) => ({ ...f, loan_purpose: v || null }))} placeholder="Hire Purchase Financing…" />
             <FieldInput label="REFERENCE CONTRACT" value={form.reference_contract ?? ''} onChange={(v) => setForm((f) => ({ ...f, reference_contract: v || null }))} placeholder="อ้างอิงเอกสารภายนอก (PO/invoice/สัญญาเก่า) — เว้นว่างได้" />
             <div className="flex items-center gap-2 pt-3">
-              <input
-                id="curtail"
-                type="checkbox"
-                checked={form.curtailment_option}
-                onChange={(e) => setForm((f) => ({ ...f, curtailment_option: e.target.checked }))}
-                className="rounded"
-              />
-              <label htmlFor="curtail" className="text-sm font-semibold tracking-wide">
-                CURTAILMENT OPTION
-              </label>
+              <input id="curtail" type="checkbox" checked={form.curtailment_option} onChange={(e) => setForm((f) => ({ ...f, curtailment_option: e.target.checked }))} className="rounded" />
+              <label htmlFor="curtail" className="text-sm font-semibold tracking-wide">CURTAILMENT OPTION</label>
             </div>
             {isForeign && (
               <FieldNumDec label="CONVERSION RATE *" value={form.conversion_rate} onChange={(v) => setForm((f) => ({ ...f, conversion_rate: v }))} />
             )}
-            <div>
-              <FieldLabel>REMAINING CREDIT LINE</FieldLabel>
-              <Input readOnly value={fmtMoney(remaining)} className="bg-gray-50 text-right tabular-nums" />
-            </div>
           </div>
+        </div>
+
+        {/* วงเงิน — จัดให้อยู่บรรทัดเดียวกัน (Credit Line / Utilization / Remaining) ให้สอดคล้องกับหน้า MA */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4 mt-4 pt-4 border-t border-line">
+          <div>
+            <FieldNumDec label="CREDIT LINE *" value={form.credit_line} onChange={(v) => setForm((f) => ({ ...f, credit_line: v ?? 0 }))} />
+            {mode === 'new' && form.ma_id && form.subsidiary
+              && (alloc.find((x) => x.subsidiary === form.subsidiary)?.credit_line ?? 0) > 0 && (
+              <p className="text-xs text-danger font-medium mt-1">
+                ดึงวงเงินที่ MA จัดสรรให้บริษัทนี้มาให้อัตโนมัติ (แก้ได้) · รอ Reconfirm
+              </p>
+            )}
+          </div>
+          <div>
+            <FieldLabel>UTILIZATION</FieldLabel>
+            <Input readOnly value={fmtMoney(form.utilization)} className="bg-gray-50 text-right tabular-nums" title="คำนวณจากธุรกรรมภายใต้ CA นี้" />
+          </div>
+          <div>
+            <FieldLabel>REMAINING CREDIT LINE</FieldLabel>
+            <Input readOnly value={fmtMoney(remaining)} className="bg-gray-50 text-right tabular-nums" />
+          </div>
+        </div>
+
+        {/* ประวัติ/คำขออนุมัติปิดวงเงิน/เหตุผลส่งกลับ — ย้ายมาท้ายฟอร์ม ไม่ให้ดันแถวในกริดเพี้ยน */}
+        <div className="mt-4 max-w-md">
+          <TerminationApproval module="CA" table="credit_agreements" menuKey="ca" id={id}
+            status={savedStatus} requestedBy={(existing?.main as any)?.termination_requested_by}
+            onChanged={(s) => { setForm((f) => ({ ...f, status: s as any })); qc.invalidateQueries({ queryKey: ['ca', id] }); qc.invalidateQueries({ queryKey: ['ca-list'] }); }} />
+          <ApprovalTrail table="credit_agreements" id={id} refreshKey={form.status} />
+          <ApprovalNote remark={form.remark} />
         </div>
 
         {overlimit && (
