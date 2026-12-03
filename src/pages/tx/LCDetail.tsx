@@ -1401,7 +1401,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
           ) : (
             <div className="overflow-x-auto max-h-[480px]">
-              <table className="table-base text-xs">
+              <table className="table-base">
                 <thead className="sticky top-0 z-10 bg-white">
                   <tr>
                     <ThTip>Period</ThTip>
