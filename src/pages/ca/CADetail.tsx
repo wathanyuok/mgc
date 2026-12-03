@@ -146,6 +146,8 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
   const pendingLock = savedStatus === PENDING_STATUS && !can('ca', 'approve');
   // ล็อกรวมของทั้งฟอร์ม (มาตรฐานเดียวทุกโมดูล — จบแล้ว/รออนุมัติ/อนุมัติแล้ว)
   const formLock = readOnly || isRecordEditLocked('CA', savedStatus, can('ca', 'approve'), isAdmin);
+  // OVERLIMIT / CLEAN OVERDRAW เป็น concept ของ O/D เท่านั้น — โชว์ช่องนี้เฉพาะ CA ที่ FACILITY TYPE = OD
+  const isOdFacility = (facilityTypes ?? []).find((ft) => ft.id === form.facility_type_id)?.code === 'OD';
 
   useEffect(() => {
     if (existing) {
@@ -834,7 +836,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
     { key: 'rate', label: 'Interest Rate', render: () => (
       <ReadOnlyContext.Provider value={formLock || structuralLock}>
         {structuralLock && <div className="mb-3 rounded border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2 text-xs">🔒 มีธุรกรรมใช้วงเงินอยู่ — อัตราดอกเบี้ยถูกล็อก เพราะธุรกรรมอ้างอิงไป + ลง JE ดอกเบี้ยแล้ว</div>}
-        <RateCards rates={form.rate_cards} onChange={(n) => setForm((f) => ({ ...f, rate_cards: n }))} />
+        <RateCards rates={form.rate_cards} onChange={(n) => setForm((f) => ({ ...f, rate_cards: n }))} showOverlimit={isOdFacility} />
       </ReadOnlyContext.Provider>
     ) },
     {
