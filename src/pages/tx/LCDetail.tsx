@@ -12,6 +12,7 @@ import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
+import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
 import { type LetterOfCredit, type LCStatus, type ImportedGoodsRow, type ChassisRow } from '@/types/database';
 import { ImportedGoodsTab } from '@/components/tx/ImportedGoodsTab';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
@@ -170,6 +171,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   const [convertTermDays, setConvertTermDays] = useState(90);
 
   // Pay & Close (Settlement) modal
+  // แก้ตารางเอง (Fee schedule) — toggle แบบเดียวกับ trx อื่น (PN/TR/FP/Loan) · default เปิดถ้ามีค่าที่แก้ไว้แล้ว
+  const [feeManual, setFeeManual] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
   const [settleDate, setSettleDate] = useState(today);
   const [settleFxRate, setSettleFxRate] = useState<number>(0);
@@ -1368,22 +1371,28 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             เริ่ม <strong>{form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'}</strong> →
             สิ้นสุด <strong>{form.maturity_date ? 'Maturity' : 'Expiry'}</strong>
           </p>
-          <div className="flex items-start gap-2 mb-3">
-            <p className="text-[11px] text-danger italic flex-1">
-              🔴 แก้ไขได้ตาม MoM · รอ Reconfirm — พิมพ์แก้ช่อง <strong>FEE AMOUNT</strong> ต่องวดให้ตรงกับที่แบงก์ตัดจริงได้ (REMAINING จะคำนวณใหม่ให้) · กด ↺ เพื่อกลับค่าที่ระบบคำนวณ · งวดที่ลงบัญชีแล้วแก้ไม่ได้
-            </p>
-            {(() => {
-              const adj = form.fee_schedule_adj ?? {};
-              const clearable = Object.keys(adj).some((k) => !postedFeePeriods?.has(Number(k)));
-              return (
-                <button type="button" disabled={viewOnly || !clearable} onClick={clearAllFeeAdj}
-                  className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                  title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
-                  ล้างค่าที่แก้ทั้งหมด
-                </button>
-              );
-            })()}
-          </div>
+          <label className="flex items-center gap-2 text-sm mb-3 w-fit">
+            <input type="checkbox" checked={feeManual} disabled={viewOnly} onChange={(e) => setFeeManual(e.target.checked)} />
+            <span className="text-red-600 font-medium">แก้ตารางเอง (Fee Amount / Remaining) — ให้ตรงใบธนาคาร</span>
+          </label>
+          {feeManual && (
+            <div className="flex items-start gap-2 mb-3">
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
+                🔴 แก้ไขได้ตาม MoM · รอ Reconfirm — พิมพ์แก้ช่อง <strong>FEE AMOUNT</strong> ต่องวดให้ตรงกับที่แบงก์ตัดจริงได้ (REMAINING จะคำนวณใหม่ให้) · กด ↺ เพื่อกลับค่าที่ระบบคำนวณ · งวดที่ลงบัญชีแล้วแก้ไม่ได้
+              </p>
+              {(() => {
+                const adj = form.fee_schedule_adj ?? {};
+                const clearable = Object.keys(adj).some((k) => !postedFeePeriods?.has(Number(k)));
+                return (
+                  <button type="button" disabled={viewOnly || !clearable} onClick={clearAllFeeAdj}
+                    className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                    ล้างค่าที่แก้ทั้งหมด
+                  </button>
+                );
+              })()}
+            </div>
+          )}
           {feeSchedule.length === 0 ? (
             <div className="bg-soft border border-line rounded p-6 text-center text-muted text-sm">
               <div className="text-3xl text-gray-400 mb-2">📭</div>
@@ -1416,7 +1425,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                         <td>{r.endDate ? fmtDate(r.endDate) : '—'}</td>
                         <td className="text-right tabular-nums">{r.days ?? '—'}</td>
                         <td className="text-right tabular-nums">
-                          {r.period === 0 || je || viewOnly ? (
+                          {r.period === 0 || je || viewOnly || !feeManual ? (
                             <>
                               {fmtMoney(r.feeAmount)}
                               {r.period > 0 && (form.fee_schedule_adj?.[String(r.period)] != null) && (
@@ -1425,7 +1434,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                             </>
                           ) : (
                             <div className="flex items-center justify-end gap-1">
-                              <div className="w-28"><NumInput value={r.feeAmount} onChange={(v) => setFeeAdj(r.period, v)} className="text-right tabular-nums" /></div>
+                              <div className="w-28"><NumInput value={r.feeAmount} decimals={2} onChange={(v) => setFeeAdj(r.period, v)} className={SCHED_EDIT_CLS} /></div>
                               {form.fee_schedule_adj?.[String(r.period)] != null && (
                                 <button type="button" className="text-[10px] text-brand underline" title="กลับไปใช้ค่าที่ระบบคำนวณ"
                                   onClick={() => setFeeAdj(r.period, null)}>↺</button>
@@ -1434,11 +1443,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                           )}
                         </td>
                         <td className="text-right tabular-nums text-muted">
-                          {r.period === 0 || je || viewOnly ? (
+                          {r.period === 0 || je || viewOnly || !feeManual ? (
                             fmtMoney(r.remaining)
                           ) : (
                             // แก้ REMAINING ได้ → ถอดกลับเป็น FEE AMOUNT งวดนั้น (FEE = คงเหลือก่อนหน้า − คงเหลือใหม่)
-                            <div className="w-28 ml-auto"><NumInput value={r.remaining} onChange={(v) => setFeeAdj(r.period, Math.round(((r.remaining + r.feeAmount) - v) * 100) / 100)} className="text-right tabular-nums" /></div>
+                            <div className="w-28 ml-auto"><NumInput value={r.remaining} decimals={2} onChange={(v) => setFeeAdj(r.period, Math.round(((r.remaining + r.feeAmount) - v) * 100) / 100)} className={SCHED_EDIT_CLS} /></div>
                           )}
                         </td>
                         {id && (
