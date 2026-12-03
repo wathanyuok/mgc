@@ -108,6 +108,7 @@ export function CollateralCards({
         const next: Collateral = { ...x, fields: { ...x.fields } };
         next.fields.asset_no = fa.asset_no;
         next.fields.value = fa.book_value;
+        if (fa.description) next.fields.desc = fa.description; // ทุก type มีช่อง desc — ดึงคำอธิบายจาก NetSuite FA มาแสดง
         if (fa.location) next.fields.location = fa.location;
         if (fa.appraisal_value) next.fields.appraisal = fa.appraisal_value;
         if (fa.appraisal_date) next.fields.appr_date = fa.appraisal_date;
@@ -121,9 +122,7 @@ export function CollateralCards({
         next.fields._source = 'fa_linked';
         if (x.type === 'business') {
           if (fa.registration_no) next.fields.reg_no = fa.registration_no;
-          if (fa.description) next.fields.desc = fa.description;
         }
-        if (x.type === 'other' && fa.description) next.fields.desc = fa.description;
         return next;
       }),
     );

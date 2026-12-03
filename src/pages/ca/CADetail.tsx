@@ -1142,10 +1142,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
             <FieldInput label="LOAN PURPOSE" value={form.loan_purpose ?? ''} onChange={(v) => setForm((f) => ({ ...f, loan_purpose: v || null }))} placeholder="Hire Purchase Financing…" />
             <FieldInput label="REFERENCE CONTRACT" value={form.reference_contract ?? ''} onChange={(v) => setForm((f) => ({ ...f, reference_contract: v || null }))} placeholder="อ้างอิงเอกสารภายนอก (PO/invoice/สัญญาเก่า) — เว้นว่างได้" />
-            <div className="flex items-center gap-2 pt-3">
-              <input id="curtail" type="checkbox" checked={form.curtailment_option} onChange={(e) => setForm((f) => ({ ...f, curtailment_option: e.target.checked }))} className="rounded" />
-              <label htmlFor="curtail" className="text-sm font-semibold tracking-wide">CURTAILMENT OPTION</label>
-            </div>
+            {/* CURTAILMENT OPTION checkbox เอาออกจาก UI — เป็น flag ที่ไม่มี logic อ่านไปใช้ (คอลัมน์ DB คงไว้ default false) */}
             {isForeign && (
               <FieldNumDec label="CONVERSION RATE *" value={form.conversion_rate} onChange={(v) => setForm((f) => ({ ...f, conversion_rate: v }))} />
             )}
