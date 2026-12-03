@@ -30,6 +30,27 @@ export function effectiveRate(c: RateCard): number {
   return (c.rate || 0) + (c.condition || 0);
 }
 
+/** วันที่ที่ซ้ำกันในหลาย rate card (ignore ค่าว่าง) — ตัวเลือกอัตราไล่ตามเวลาคีย์ด้วย start_date
+ *  ถ้าซ้ำวันเดียวกันจะกำกวมว่าจะใช้ใบไหน จึงถือเป็น error */
+export function duplicateStartDates(rates: RateCard[]): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const r of rates) {
+    const d = r.start_date;
+    if (!d) continue;
+    if (seen.has(d)) dup.add(d);
+    seen.add(d);
+  }
+  return [...dup];
+}
+
+/** ข้อความ error เมื่อมี rate card วันที่ซ้ำ — ใช้บล็อกตอน Save (คืน null ถ้าไม่ซ้ำ) */
+export function rateCardDupStartError(rates: RateCard[], label = 'อัตราดอกเบี้ย'): string | null {
+  const dup = duplicateStartDates(rates);
+  if (dup.length === 0) return null;
+  return `${label}: มีมากกว่า 1 รายการที่วันเริ่มเดียวกัน (${dup.join(', ')}) — ระบบจะไม่รู้ว่าใช้อัตราใบไหน · ลบใบซ้ำ หรือแก้วันให้ต่างกัน`;
+}
+
 export type RateCardsVariant = 'interest' | 'fee';
 
 const VARIANT_LABELS = {
@@ -112,9 +133,16 @@ export function RateCards({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseRateLookup, rates, isFee]);
 
+  const dupDates = duplicateStartDates(rates);
+
   return (
     <div>
       {rates.length === 0 && <div className="text-center text-muted py-6">{L.emptyMsg}</div>}
+      {dupDates.length > 0 && (
+        <div className="mb-3 rounded border border-danger bg-red-50 text-danger px-3 py-2 text-xs">
+          ⚠ มี {L.cardTitle} มากกว่า 1 รายการที่วันเริ่มเดียวกัน ({dupDates.join(', ')}) — ระบบจะไม่รู้ว่าใช้อัตราใบไหน · ลบใบซ้ำ หรือแก้วันให้ต่างกัน (บันทึกไม่ได้จนกว่าจะแก้)
+        </div>
+      )}
       <div className="space-y-4">
         {rates.map((r, i) => (
           <div key={r.id} className="border border-line rounded p-4 bg-soft">
@@ -235,10 +263,13 @@ export function RateCards({
                         onChange(rates.map((x, j) => (j === i ? withMasterRate({ ...x, start_date: e.target.value || null }) : x)))
                       }
                       onBlur={() => setTouchedDates((s) => new Set(s).add(r.id))}
-                      className={!r.start_date && touchedDates.has(r.id) ? 'border-danger' : ''}
+                      className={(!r.start_date && touchedDates.has(r.id)) || (r.start_date && dupDates.includes(r.start_date)) ? 'border-danger' : ''}
                     />
                     {!r.start_date && touchedDates.has(r.id) && (
                       <p className="text-[10px] text-danger mt-0.5">⚠ ต้องระบุ — สำคัญต่อ audit + multi-rate calc</p>
+                    )}
+                    {r.start_date && dupDates.includes(r.start_date) && (
+                      <p className="text-[10px] text-danger mt-0.5">⚠ วันเริ่มซ้ำกับรายการอื่น</p>
                     )}
                   </div>
                   {/* EFFECTIVE RATE (auto) = INTEREST RATE + MARGIN — ย้ายมาจาก Master Interest Rate */}

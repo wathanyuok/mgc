@@ -30,7 +30,7 @@ import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
-import { RateCards, type RateCard } from '@/components/tx/RateCards';
+import { RateCards, rateCardDupStartError, type RateCard } from '@/components/tx/RateCards';
 import { computePeriodInterestSplit, pickEffectiveRate } from '@/lib/rate-helpers';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
 import { useAuth, useCurrentUserLabel } from '@/lib/auth';
@@ -378,6 +378,8 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   const save = useMutation({
     mutationFn: async () => {
+      // กัน rate card วันเริ่มซ้ำ (ระบบเลือกอัตราไล่ตามเวลาด้วย start_date — ซ้ำวันเดียวกันจะกำกวม)
+      { const _rcDup = rateCardDupStartError((form.rate_cards ?? []) as RateCard[], 'อัตราดอกเบี้ย'); if (_rcDup) throw new Error(_rcDup); }
       if (!canSaveStatusChange('FP', savedStatus, form.status))
         throw new Error(`FP สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง

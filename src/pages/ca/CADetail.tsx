@@ -30,7 +30,7 @@ import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { AuditFooter } from '@/components/AuditFooter';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
-import { RateCards, type RateCard } from '@/components/tx/RateCards';
+import { RateCards, rateCardDupStartError, type RateCard } from '@/components/tx/RateCards';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
@@ -520,6 +520,8 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
 
   const save = useMutation({
     mutationFn: async () => {
+      // กัน rate card วันเริ่มซ้ำ (ระบบเลือกอัตราไล่ตามเวลาด้วย start_date — ซ้ำวันเดียวกันจะกำกวม)
+      { const _rcDup = rateCardDupStartError((form.rate_cards ?? []) as RateCard[], 'อัตราดอกเบี้ย'); if (_rcDup) throw new Error(_rcDup); }
       if (!form.ca_name.trim()) throw new Error('กรอก Credit Agreement Name');
       if (!form.contract_number.trim()) throw new Error('กรอก Contract Number');
       // เดิมช่องนี้มีค่าเริ่มต้นตายตัว จึงไม่เคยว่างและไม่เคยต้องตรวจ
