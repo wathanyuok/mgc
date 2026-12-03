@@ -81,6 +81,11 @@ const MOCK_INVENTORY: ChassisInventory[] = [
   { id: 'inv-chdup-b', chassis_no: 'CHDUP-B-DRAFT',   engine_no: 'ENG-B', car_model: 'Honda City (test)',   sub_model: 'RS',      invoice: 'INV-TEST-B', location: 'คลัง A', cost: 1_000_000 },
   { id: 'inv-chdup-c', chassis_no: 'CHDUP-C-XBANK',   engine_no: 'ENG-C', car_model: 'Isuzu D-Max (test)',  sub_model: 'Hi-Lander', invoice: 'INV-TEST-C', location: 'คลัง A', cost: 1_000_000 },
   { id: 'inv-chdup-d', chassis_no: 'CHDUP-D-APPROVE', engine_no: 'ENG-D', car_model: 'Mazda 2 (test)',      sub_model: 'SP',      invoice: 'INV-TEST-D', location: 'คลัง B', cost: 1_000_000 },
+  // ── รถทดสอบ "FP (KTB) vs PN (KTB)" (คู่กับ seed_chassis_fp_draft_vs_pn_test.sql) ──
+  { id: 'inv-chdup-fpdraft',  chassis_no: 'CHDUP-FPKTB-DRAFT',  engine_no: 'B48-DR0001', car_model: 'BMW 320i M Sport (test)', sub_model: 'M Sport', invoice: 'INV-TEST-FPDRAFT',  location: 'คลัง KTB', cost: 2_450_000 },
+  { id: 'inv-chdup-fpactive', chassis_no: 'CHDUP-FPKTB-ACTIVE', engine_no: 'B48-AC0001', car_model: 'BMW 520d (test)',        sub_model: 'Luxury',  invoice: 'INV-TEST-FPACTIVE', location: 'คลัง KTB', cost: 3_350_000 },
+  { id: 'inv-chdup-pndraft',  chassis_no: 'CHDUP-PNKTB-DRAFT',  engine_no: 'B48-PND001', car_model: 'BMW 320i M Sport (test)', sub_model: 'M Sport', invoice: 'INV-TEST-PNDRAFT',  location: 'คลัง KTB', cost: 2_450_000 },
+  { id: 'inv-chdup-pnactive', chassis_no: 'CHDUP-PNKTB-ACTIVE', engine_no: 'B48-PNA001', car_model: 'BMW 520d (test)',        sub_model: 'Luxury',  invoice: 'INV-TEST-PNACTIVE', location: 'คลัง KTB', cost: 3_350_000 },
 ];
 
 // ─── Lookup Function ────────────────────────────────────────────────
@@ -164,6 +169,10 @@ export async function checkChassisConflict(
   currentBank?: string | null,  // ← caller's finance_institution (case-insensitive compare)
 ): Promise<ChassisConflict[]> {
   if (!chassisNo) return [];
+  // excludeModule คงไว้เพื่อความเข้ากันได้ของ signature — ไม่ใช้ข้ามทั้งชนิดอีกต่อไป
+  // (เดิมข้าม section ของชนิดเดียวกัน ทำให้ PN↔PN / FP↔FP แบงก์เดียวกันไม่ถูกตรวจ)
+  // ตอนนี้ตรวจทุกชนิด · กัน "ใบที่กำลังแก้ชนตัวเอง" ด้วย excludeContractId แทน (id เป็น UUID ไม่ชนข้ามตาราง)
+  void excludeModule;
   const conflicts: ChassisConflict[] = [];
   const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
   const curBank = norm(currentBank);
@@ -190,7 +199,7 @@ export async function checkChassisConflict(
   }
 
   // 2) Loan chassis — sub-table → loans.finance_institution
-  if (excludeModule !== 'Loan') {
+  { // เช็กทุกใบ · กันตัวเองด้วย excludeContractId (ไม่ข้ามทั้งชนิด)
     const { data, error } = await supabase
       .from('loan_chassis')
       .select('chassis_no, loan_id')
@@ -218,7 +227,7 @@ export async function checkChassisConflict(
   }
 
   // 3) FP chassis — sub-table → floor_plans.finance_institution
-  if (excludeModule !== 'FP') {
+  { // เช็กทุกใบ · กันตัวเองด้วย excludeContractId
     const { data, error } = await supabase
       .from('fp_chassis')
       .select('chassis_no, fp_id')
@@ -246,7 +255,7 @@ export async function checkChassisConflict(
   }
 
   // 4) PN chassis — JSONB chassis_list in promissory_notes
-  if (excludeModule !== 'PN') {
+  { // เช็กทุกใบ · กันตัวเองด้วย excludeContractId
     const { data, error } = await supabase
       .from('promissory_notes')
       .select('id, name, status, chassis_list, finance_institution');
@@ -267,7 +276,7 @@ export async function checkChassisConflict(
   }
 
   // 5) L/C chassis — sub-table → letters_of_credit.finance_institution (MoM 30Sep2026)
-  if (excludeModule !== 'LC') {
+  { // เช็กทุกใบ · กันตัวเองด้วย excludeContractId
     const { data, error } = await supabase
       .from('lc_chassis')
       .select('chassis_no, lc_id')
@@ -295,7 +304,7 @@ export async function checkChassisConflict(
   }
 
   // 6) T/R chassis — sub-table → trust_receipts.finance_institution (รอ Reconfirm)
-  if (excludeModule !== 'TR') {
+  { // เช็กทุกใบ · กันตัวเองด้วย excludeContractId
     const { data, error } = await supabase
       .from('tr_chassis')
       .select('chassis_no, tr_id')
