@@ -31,6 +31,7 @@ import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { AuditFooter } from '@/components/AuditFooter';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
 import { RateCards, type RateCard } from '@/components/tx/RateCards';
+import { useBaseRateLookup } from '@/lib/interest-rate-master';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
 import { CollateralCards, type Collateral, type CollateralType } from '@/components/ma/CollateralCards';
@@ -101,6 +102,8 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
   const structuralLock = mode === 'edit' && form.utilization > 0.01;
   const { facilityTypes } = useFacilityTypes();
   const { codes: subCodes } = useSubsidiaryCodes(); // Subsidiary Master (ชื่อย่อตามผัง)
+  // Floating type (MLR/MOR/MRR/MMR) → ดึง base rate จาก Master Interest Rate ตามธนาคารที่หัว CA (เหมือน PN/TR/FP/OD/Loan)
+  const baseRateLookup = useBaseRateLookup(form.finance_institution);
 
   // อ้างได้เฉพาะสัญญาหลักที่อนุมัติแล้ว และต้องมีวงเงินกำหนดไว้ก่อน
   // สัญญาหลักที่วงเงินยังเป็น 0 แปลว่ายังกรอกไม่เสร็จ ผูกวงเงินย่อยเข้าไปจะไม่มีอะไรมาคุมเพดาน
@@ -836,7 +839,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
     { key: 'rate', label: 'Interest Rate', render: () => (
       <ReadOnlyContext.Provider value={formLock || structuralLock}>
         {structuralLock && <div className="mb-3 rounded border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2 text-xs">🔒 มีธุรกรรมใช้วงเงินอยู่ — อัตราดอกเบี้ยถูกล็อก เพราะธุรกรรมอ้างอิงไป + ลง JE ดอกเบี้ยแล้ว</div>}
-        <RateCards rates={form.rate_cards} onChange={(n) => setForm((f) => ({ ...f, rate_cards: n }))} showOverlimit={isOdFacility} />
+        <RateCards rates={form.rate_cards} onChange={(n) => setForm((f) => ({ ...f, rate_cards: n }))} baseRateLookup={baseRateLookup} showOverlimit={isOdFacility} />
       </ReadOnlyContext.Provider>
     ) },
     {
