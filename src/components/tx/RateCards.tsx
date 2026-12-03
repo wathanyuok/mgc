@@ -140,7 +140,7 @@ export function RateCards({
       {rates.length === 0 && <div className="text-center text-muted py-6">{L.emptyMsg}</div>}
       {dupDates.length > 0 && (
         <div className="mb-3 rounded border border-danger bg-red-50 text-danger px-3 py-2 text-xs">
-          ⚠ มี {L.cardTitle} มากกว่า 1 รายการที่วันเริ่มเดียวกัน ({dupDates.join(', ')}) — ระบบจะไม่รู้ว่าใช้อัตราใบไหน · ลบใบซ้ำ หรือแก้วันให้ต่างกัน (บันทึกไม่ได้จนกว่าจะแก้)
+          ⚠ มี {L.cardTitle} มากกว่า 1 รายการที่วันเริ่มเดียวกัน ({dupDates.join(', ')})
         </div>
       )}
       <div className="space-y-4">
