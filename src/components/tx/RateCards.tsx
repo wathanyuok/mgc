@@ -48,7 +48,8 @@ export function duplicateStartDates(rates: RateCard[]): string[] {
 export function rateCardDupStartError(rates: RateCard[], label = 'อัตราดอกเบี้ย'): string | null {
   const dup = duplicateStartDates(rates);
   if (dup.length === 0) return null;
-  return `${label}: มีมากกว่า 1 รายการที่วันเริ่มเดียวกัน (${dup.join(', ')}) — ระบบจะไม่รู้ว่าใช้อัตราใบไหน · ลบใบซ้ำ หรือแก้วันให้ต่างกัน`;
+  const shown = dup.map((iso) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; });
+  return `${label}: มีมากกว่า 1 รายการที่วันเริ่มเดียวกัน (${shown.join(', ')}) — ระบบจะไม่รู้ว่าใช้อัตราใบไหน · ลบใบซ้ำ หรือแก้วันให้ต่างกัน`;
 }
 
 export type RateCardsVariant = 'interest' | 'fee';
@@ -134,13 +135,15 @@ export function RateCards({
   }, [baseRateLookup, rates, isFee]);
 
   const dupDates = duplicateStartDates(rates);
+  // ISO (YYYY-MM-DD) → DD/MM/YYYY ให้ตรงกับทั้งระบบ (แปลงตรงจาก string กัน timezone เพี้ยน)
+  const fmtIso = (iso: string) => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
 
   return (
     <div>
       {rates.length === 0 && <div className="text-center text-muted py-6">{L.emptyMsg}</div>}
       {dupDates.length > 0 && (
         <div className="mb-3 rounded border border-danger bg-red-50 text-danger px-3 py-2 text-xs">
-          ⚠ มี {L.cardTitle} มากกว่า 1 รายการที่วันเริ่มเดียวกัน ({dupDates.join(', ')})
+          ⚠ มี {L.cardTitle} มากกว่า 1 รายการที่วันเริ่มเดียวกัน ({dupDates.map(fmtIso).join(', ')})
         </div>
       )}
       <div className="space-y-4">
