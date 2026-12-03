@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { evalCovenant } from '@/lib/covenant';
 
 /**
  * Fetch a Credit Agreement's default Rate Cards + Accounting Cards.
@@ -168,4 +169,92 @@ export function filterCaByBank<T extends CaBankItem>(
 ): T[] {
   if (!financeInstitution) return list;
   return list.filter((c) => c.finance_institution === financeInstitution || c.id === currentCaId);
+}
+
+
+// ===== ported from feature/cr (for LC) — additive =====
+/**
+ * ca_id ที่ควรเป็นหลัง "เปลี่ยนธนาคาร" — เคลียร์ถ้า CA เดิมไม่ใช่ของธนาคารใหม่
+ * ใช้:  ca_id: caIdAfterBankChange(caList, newBank, f.ca_id)
+ */
+export function caIdAfterBankChange<T extends CaBankItem>(
+  list: T[],
+  newBank: string,
+  currentCaId: string | null | undefined,
+): string | null {
+  const sel = list.find((c) => c.id === currentCaId);
+  return (newBank && sel && sel.finance_institution && sel.finance_institution !== newBank) ? null : (currentCaId ?? null);
+}
+
+/**
+ * เตือนเมื่อบริษัท/วงเงินที่ธุรกรรมผูกอยู่ "ผิดเกณฑ์ covenant" (D/E · DSCR) — เตือนเฉยๆ ไม่บล็อก
+ * (CR MA ข้อ 4: Warning ตอนสร้าง/บันทึก Transaction ถ้าบริษัทนั้นอัตราส่วนผิดเกณฑ์อยู่)
+ * เทียบ "ค่าจริงล่าสุด" (de_actual/dscr_actual · ดึงจาก NetSuite เก็บไว้) กับเกณฑ์ ทั้งระดับ CA และ MA
+ */
+export async function covenantBreachWarnings(caId: string | null | undefined): Promise<string[]> {
+  if (!caId) return [];
+  try {
+    const { data: ca } = await supabase.from('credit_agreements').select('ma_id').eq('id', caId).maybeSingle();
+    const cols = 'de_op, de_value, de_actual, dscr_op, dscr_value, dscr_actual';
+    const [caRes, maRes] = await Promise.all([
+      supabase.from('ca_conditions').select(cols).eq('ca_id', caId).maybeSingle(),
+      (ca as any)?.ma_id
+        ? supabase.from('ma_conditions').select(cols).eq('ma_id', (ca as any).ma_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+    const out: string[] = [];
+    const levels: [string, any][] = [['วงเงิน (CA)', caRes.data], ['สัญญาหลัก (MA)', maRes.data]];
+    for (const [label, c] of levels) {
+      if (!c) continue;
+      if (evalCovenant(c.de_op, c.de_value, c.de_actual) === 'breach')
+        out.push(`⚠ ${label} ผิดเกณฑ์ D/E — ค่าจริง ${c.de_actual} (เกณฑ์ ${c.de_op ?? '<='} ${c.de_value}) · บันทึกต่อได้`);
+      if (evalCovenant(c.dscr_op, c.dscr_value, c.dscr_actual) === 'breach')
+        out.push(`⚠ ${label} ผิดเกณฑ์ DSCR — ค่าจริง ${c.dscr_actual} (เกณฑ์ ${c.dscr_op ?? '>='} ${c.dscr_value}) · บันทึกต่อได้`);
+    }
+    return out;
+  } catch {
+    return [];   // best-effort — ถ้าตาราง conditions ยังไม่มี/อ่านไม่ได้ ก็ไม่ขัดการบันทึก
+  }
+}
+
+/**
+ * ตรวจ ธนาคาร + สกุลเงิน ของธุรกรรม ว่าตรงกับวงเงิน (CA) ที่เลือกไหม — helper กลางใช้ตอน save ทุกโมดูลธุรกรรม
+ * คืน array ข้อความเตือน (soft · ไม่ block · "บันทึกต่อได้") · ว่าง = ตรงหมด / ยังไม่เลือกวงเงิน
+ *
+ * MoM 30 ก.ย. 2026 §4: โดยทั่วไปสกุลเงินของ transaction อิงสกุลของ CA
+ *   (LC / FX Forward เปิดต่างสกุลจาก CA ได้ · การเช็ควงเงินค่อยแปลงกลับเป็นสกุลของ CA)
+ *   ส่วนธนาคาร (Finance Institution) ต้องตรงกับวงเงินเสมอ (ย่อหน้า 25)
+ *
+ * ใช้:  for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
+ */
+export async function caMismatchWarnings(
+  form: {
+    ca_id?: string | null;
+    finance_institution?: string | null;
+    currency?: string | null;
+  },
+  // LC / FX Forward เปิดต่างสกุลจาก CA ได้ตาม MoM §4 → ส่ง skipCurrency เพื่อไม่เตือนเรื่องสกุล
+  opts?: { skipCurrency?: boolean },
+): Promise<string[]> {
+  if (!form.ca_id) return [];
+  const out: string[] = [];
+  // ธนาคาร/สกุลเงิน ไม่ตรงวงเงิน — เช็กเฉพาะเมื่อมีค่าให้เทียบ
+  if (form.finance_institution || form.currency) {
+    const { data: ca } = await supabase
+      .from('credit_agreements')
+      .select('finance_institution, currency')
+      .eq('id', form.ca_id)
+      .maybeSingle();
+    const caFi = (ca as any)?.finance_institution as string | undefined;
+    const caCcy = (ca as any)?.currency as string | undefined;
+    if (caFi && form.finance_institution && caFi !== form.finance_institution) {
+      out.push(`ธนาคาร (${form.finance_institution}) ไม่ตรงกับวงเงินที่เลือก (วงเงินเป็นของ ${caFi}) — บันทึกต่อได้`);
+    }
+    if (!opts?.skipCurrency && caCcy && form.currency && caCurrencyMismatch(form.currency, caCcy)) {
+      out.push(`สกุลเงิน (${form.currency}) ไม่ตรงกับวงเงินที่เลือก (วงเงินเป็น ${caCcy}) — บันทึกต่อได้`);
+    }
+  }
+  // CR MA ข้อ 4 — เตือน covenant (D/E · DSCR) ถ้าบริษัท/วงเงินผิดเกณฑ์อยู่
+  out.push(...await covenantBreachWarnings(form.ca_id));
+  return out;
 }

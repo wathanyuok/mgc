@@ -544,6 +544,7 @@ export interface LetterOfCredit {
   fee_rate: number; // %
   engagement_fee: number;
   fee_amount: number;
+  fee_schedule_adj?: Record<string, number> | null;   // แก้ FEE AMOUNT ต่องวด (ยึดตามแบงก์) · MoM 30Sep2026
   reference_fxf_id: string | null;
   parent_lc_id?: string | null;   // LC Split — FK ไป LC ตัวแม่ (null = LC ปกติ/ตัวแม่) · Migration 0082
   // Bank Confirm (Migration 0154) — ธนาคารยืนยันเอกสารครบ · ใช้เฉพาะ sub-LC
@@ -603,14 +604,23 @@ export interface TrustReceipt {
   updated_at: string;
 }
 
-export interface TRImportedGoods {
+export interface ImportedGoodsRow {
   id: string;
-  tr_id: string;
   reference_no: string;
   description: string | null;
   vendor: string | null;
+  import_code?: string | null;   // L/C เท่านั้น (เพิ่มตาม MoM 30Sep2026) · T/R ไม่แสดงคอลัมน์นี้
   amount_foreign: number;
   sort_order: number;
+}
+
+export interface TRImportedGoods extends ImportedGoodsRow {
+  tr_id: string;
+}
+
+// L/C Imported Goods — โครงเดียวกับ TRImportedGoods + import_code (เพิ่มตาม MoM 30Sep2026 · รอ Reconfirm)
+export interface LCImportedGoods extends ImportedGoodsRow {
+  lc_id: string;
 }
 
 export type FXFStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Pending Settlement' | 'Settled' | 'Closed' | 'Cancelled' | 'Rejected';

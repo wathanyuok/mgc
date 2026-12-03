@@ -7,13 +7,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Repeat2, Save, CheckCircle2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch, filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
-import { type LetterOfCredit, type LCStatus, type ChassisRow } from '@/types/database';
+import { type LetterOfCredit, type LCStatus, type ImportedGoodsRow, type ChassisRow } from '@/types/database';
+import { ImportedGoodsTab } from '@/components/tx/ImportedGoodsTab';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
+import { fetchSpotRatesFromNetSuite } from '@/lib/netsuite-stub';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
 import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
@@ -34,7 +36,6 @@ import { assertWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { buildLCFeeSchedule, calcLCFee } from '@/lib/lc-fee-schedule';
-import { fetchSpotRatesFromNetSuite } from '@/lib/netsuite-stub';
 import {
   reverseOffBalance, LC_ISSUE_SOURCE, LC_REVERSE_SOURCES, LC_ENDED_STATUSES,
 } from '@/lib/offbalance-reverse';
@@ -53,14 +54,12 @@ const LC_STATUSES: LCStatus[] = ['Draft', 'Pending Approval', 'Active', 'Convert
 const CURRENCIES = ['USD', 'THB', 'EUR', 'JPY', 'GBP', 'CNY', 'SGD'];
 
 type Form = Omit<LetterOfCredit, 'id' | 'created_at' | 'updated_at'> & {
-  bank_ref: string | null;
   /** แก้ยอด Rate Component เอง(บาท) — แสดงผลเท่านั้น ไม่เก็บลง DB */
   fee_rate_part_adj?: number | null;
 };
 
 const blank: Form = {
   lc_no: '',
-  bank_ref: null,
   name: null,
   ca_id: null,
   finance_institution: '',
@@ -78,7 +77,7 @@ const blank: Form = {
   estimated_arrival_date: null,
   actual_arrival_date: null,
   deal_of_lending_days: 60,
-  // MoM 30Sep2026 #8 — ทบทวน Logic วันที่ L/C (ฟิลด์ใหม่ รอ Reconfirm)
+  // MoM 30Sep2026 #8 — ฟิลด์วันที่ใหม่ (รอ Reconfirm)
   departure_date: null,
   maturity_date: null,
   day_count_base: 'departure',
@@ -86,6 +85,8 @@ const blank: Form = {
   fee_rate: 1.48,
   engagement_fee: 0,
   fee_amount: 0,
+  bank_ref: null,
+  fee_schedule_adj: null,
   reference_fxf_id: null,
   reference_contract: null,
   bank_confirmed: false,
@@ -172,6 +173,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   const [showSettle, setShowSettle] = useState(false);
   const [settleDate, setSettleDate] = useState(today);
   const [settleFxRate, setSettleFxRate] = useState<number>(0);
+  // Feature B2 — pick rate source at close (Spot vs FX Contract Rate)
+  const [closeRateType, setCloseRateType] = useState<'spot' | 'fx_contract'>('spot');
   // MoM 30Sep2026 #8 ข้อ 5 — จัดสรรหลาย FX ตอนปิด: ยอด USD ต่อ FX + Spot rate สำหรับส่วนที่เหลือ
   const [allocAmts, setAllocAmts] = useState<Record<string, number>>({});
   const [settleSpotRate, setSettleSpotRate] = useState<number>(0);
@@ -218,6 +221,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
+  // MoM 30Sep2026 — ปิด/จ่ายทำที่ตัวลูก · ตัวแม่ที่มีลูกห้ามปิดตรง ๆ · ลูกครบ → แม่ปิด auto
+  const CLOSED_SUB_STATES = ['Closed', 'Converted', 'Cancelled'];
+  const hasSubs = (subLCs as any[]).length > 0;
+  const openSubs = (subLCs as any[]).filter((s) => !CLOSED_SUB_STATES.includes(s.status));
+  const allSubsClosed = hasSubs && openSubs.length === 0;
+
   const { data: caOptions = [] } = useQuery({
     queryKey: ['lc-ca-options'],
     queryFn: async () => {
@@ -243,7 +252,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
-  // MoM 30Sep2026 — sub-LC เลือก FX ได้เฉพาะชุดของแม่
+  // MoM 30Sep2026 — ถ้าเป็นสัญญาย่อย (sub-LC) FX เลือกได้เฉพาะชุดที่อยู่ในตัวแม่เท่านั้น
+  //   "ตัวลูกที่เอามาผูก ต้องเป็น FX Contract ที่อยู่ในตัวแม่ จะไปหยิบตัวอื่นมาไม่ได้"
   const parentLcId = (form as any).parent_lc_id as string | null;
   const { data: parentFxIds = [] } = useQuery({
     queryKey: ['lc-parent-fx', parentLcId],
@@ -253,51 +263,45 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       return (data ?? []).map((r: any) => r.fxf_id) as string[];
     },
   });
+  // ตัวแม่ → เลือกได้ทุกสัญญา Active · ตัวลูก → เฉพาะที่อยู่ในชุดของแม่
   const fxfChoices = useMemo(
     () => (parentLcId ? (fxfOptions as any[]).filter((f) => parentFxIds.includes(f.id)) : (fxfOptions as any[])),
     [fxfOptions, parentLcId, parentFxIds],
   );
 
   // MoM 30Sep2026 #8 — 1 LC ผูก FX ได้หลายรายการ (lc_fx_links)
+  // ฟีเจอร์ใหม่ รอ Reconfirm · logic จัดสรร/ตัด (ข้อ 5) ยังไม่ทำ
   const [fxLinks, setFxLinks] = useState<{ fxf_id: string; allocated_amount: number | null }[]>([]);
   const { data: fxLinksData } = useQuery({
     queryKey: ['lc-fx-links', id],
     enabled: !!id,
     queryFn: async () => {
-      const { data } = await supabase.from('lc_fx_links').select('fxf_id, allocated_amount').eq('lc_id', id!);
+      const { data } = await supabase.from('lc_fx_links')
+        .select('fxf_id, allocated_amount').eq('lc_id', id!);
       return (data ?? []) as { fxf_id: string; allocated_amount: number | null }[];
     },
   });
   useEffect(() => {
     if (!fxLinksData) return;
+    // ถ้ามีแถวใน lc_fx_links แล้ว ใช้เลย · ถ้ายังไม่มีแต่สัญญาเดิมมี reference_fxf_id ให้ดึงมาตั้งต้น (backward compat)
     if (fxLinksData.length > 0) setFxLinks(fxLinksData);
     else if (form.reference_fxf_id) setFxLinks([{ fxf_id: form.reference_fxf_id, allocated_amount: null }]);
   }, [fxLinksData, form.reference_fxf_id]);
 
-  // MoM 30Sep2026 #8 ข้อ 5 — จัดสรรหลาย FX ตอนปิด L/C → อัตราเฉลี่ยถ่วงน้ำหนัก + ยอด THB รวม
-  const settleAlloc = useMemo(() => {
-    const r2 = (x: number) => Math.round(x * 100) / 100;
-    const foreign = form.amount_foreign ?? 0;
-    const rows = fxLinks.filter((l) => l.fxf_id).map((l) => {
-      const fxf = (fxfOptions as any[]).find((f) => f.id === l.fxf_id);
-      const rate = Number(fxf?.forward_rate ?? 0);
-      const amount = allocAmts[l.fxf_id] ?? 0;
-      return { fxf_id: l.fxf_id, label: fxf?.fxf_no ?? '—', rate, amount, thb: r2(amount * rate) };
-    });
-    const fxAllocated = r2(rows.reduce((a, r) => a + r.amount, 0));
-    const spotAmount = r2(Math.max(0, foreign - fxAllocated));
-    const spotThb = r2(spotAmount * (settleSpotRate || 0));
-    const fxThb = r2(rows.reduce((a, r) => a + r.thb, 0));
-    const totalThb = r2(fxThb + spotThb);
-    const avg = foreign > 0 ? r2(totalThb / foreign) : 0;
-    const over = fxAllocated > foreign + 0.005;
-    return { rows, foreign, fxAllocated, spotAmount, spotThb, totalThb, avg, over };
-  }, [fxLinks, fxfOptions, allocAmts, settleSpotRate, form.amount_foreign]);
-  useEffect(() => {
-    if (showSettle) setSettleFxRate(settleAlloc.avg || (form.conversion_rate ?? 0));
-  }, [settleAlloc.avg, showSettle, form.conversion_rate]);
+  // MoM 30Sep2026 #8 — เพิ่มแท็บ Imported Goods ที่ L/C (ยกไป T/R ตอน Convert) · ฟีเจอร์ใหม่ รอ Reconfirm
+  const [goods, setGoods] = useState<ImportedGoodsRow[]>([]);
+  const { data: goodsData } = useQuery({
+    queryKey: ['lc-imported-goods', id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data } = await supabase.from('lc_imported_goods')
+        .select('*').eq('lc_id', id!).order('sort_order');
+      return (data ?? []) as ImportedGoodsRow[];
+    },
+  });
+  useEffect(() => { if (goodsData) setGoods(goodsData); }, [goodsData]);
 
-  // Chassis (lc_chassis) — หลักประกันของ L/C (ChassisSubTab · Multi-PO)
+  // MoM 30Sep2026 #8 — LC ต้องมีแท็บ Chassis (ตัวหลักประกันเหมือน FP/PN/Loan) · ปล่อยเต็มราคา cap 100%
   const [chassis, setChassis] = useState<ChassisRow[]>([]);
   const { data: chassisData } = useQuery({
     queryKey: ['lc-chassis', id],
@@ -308,6 +312,50 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
   useEffect(() => { if (chassisData) setChassis(chassisData); }, [chassisData]);
+
+  // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
+  const [pullingFx, setPullingFx] = useState(false);
+  const pullFxRate = async () => {
+    if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
+    setPullingFx(true);
+    try {
+      const asOf = form.issue_date || today;
+      const list = await fetchSpotRatesFromNetSuite(asOf, [form.currency]);
+      const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
+      if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
+      set('conversion_rate', hit.rate);
+      toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
+    } catch (e: any) {
+      toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
+    } finally {
+      setPullingFx(false);
+    }
+  };
+
+  // MoM 30Sep2026 #8 ข้อ 5 — จัดสรรหลาย FX ตอนปิด L/C → คิดอัตราเฉลี่ยถ่วงน้ำหนัก + ยอด THB รวม
+  const settleAlloc = useMemo(() => {
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    const foreign = form.amount_foreign ?? 0;
+    const rows = fxLinks.filter((l) => l.fxf_id).map((l) => {
+      const fxf = (fxfOptions as any[]).find((f) => f.id === l.fxf_id);
+      const rate = Number(fxf?.forward_rate ?? 0);
+      const amount = allocAmts[l.fxf_id] ?? 0;
+      return { fxf_id: l.fxf_id, label: fxf?.fxf_no ?? '—', rate, amount, thb: r2(amount * rate) };
+    });
+    const fxAllocated = r2(rows.reduce((s, r) => s + r.amount, 0));
+    const spotAmount = r2(Math.max(0, foreign - fxAllocated));
+    const spotThb = r2(spotAmount * (settleSpotRate || 0));
+    const fxThb = r2(rows.reduce((s, r) => s + r.thb, 0));
+    const totalThb = r2(fxThb + spotThb);
+    const avg = foreign > 0 ? r2(totalThb / foreign) : 0;
+    const over = fxAllocated > foreign + 0.005;
+    return { rows, foreign, fxAllocated, spotAmount, spotThb, totalThb, avg, over };
+  }, [fxLinks, fxfOptions, allocAmts, settleSpotRate, form.amount_foreign]);
+
+  // ให้ settleFxRate (ที่ mutation ปิด L/C ใช้คำนวณ thbAtSettle) = อัตราเฉลี่ยถ่วงน้ำหนักจากการจัดสรร
+  useEffect(() => {
+    if (showSettle) setSettleFxRate(settleAlloc.avg || (form.conversion_rate ?? 0));
+  }, [settleAlloc.avg, showSettle, form.conversion_rate]);
 
   // Strict Save-first gate: maker MUST click Save in this session before
   // the approval workflow's "ส่งขออนุมัติ" button unlocks. Ensures maker
@@ -337,7 +385,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     }
   }, [existing]);
 
-  // สกุลเงินเป็น THB → อัตราแลกเปลี่ยน = 1 อัตโนมัติ (THB→THB) ไม่ต้องกรอก
+  // สกุลเงินเป็น THB → อัตราแลกเปลี่ยน = 1 อัตโนมัติ (THB→THB) ไม่ต้องกรอก/ไม่ต้องดึง NetSuite
   useEffect(() => {
     if (form.currency === 'THB' && form.conversion_rate !== 1) {
       setForm((f) => ({ ...f, conversion_rate: 1 }));
@@ -352,25 +400,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     }
   }, [form.amount_foreign, form.conversion_rate]);
 
-  // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
-  const [pullingFx, setPullingFx] = useState(false);
-  const pullFxRate = async () => {
-    if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
-    setPullingFx(true);
-    try {
-      const asOf = form.issue_date || today;
-      const list = await fetchSpotRatesFromNetSuite(asOf, [form.currency]);
-      const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
-      if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
-      set('conversion_rate', hit.rate);
-      toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
-    } catch (e: any) {
-      toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
-    } finally {
-      setPullingFx(false);
-    }
-  };
-
   // Fee calculation:
   // full_term → fee = THB amount × fee_rate%
   // engagement_prorated → fee = engagement + THB × fee_rate% × days/365
@@ -382,15 +411,49 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   );
 
   // Daily-prorated fee recognition schedule (mirror LG/BG prepaid amortization).
-  //   MoM 30Sep2026 — DAY COUNT BASE: 'departure' → นับวันจากวันเรือออก (Departure) แทนวันเปิด (Issue)
-  //   วันสิ้นสุด = Maturity Date (วันครบกำหนดจ่ายจริง) ถ้ากรอกไว้ · ไม่งั้นใช้ Expiry Date
+  //   MoM 30Sep2026 — เปิดให้แก้ FEE AMOUNT ต่องวด (ยึดตามแบงก์) · override เก็บใน form.fee_schedule_adj
+  //   งวดที่แก้เอง → ใช้ค่า override · REMAINING คำนวณใหม่แบบ running ให้สอดคล้อง
   const feeSchedule = useMemo(() => {
+    // MoM 30Sep2026 — DAY COUNT BASE: เลือก 'departure' → นับวันจากวันเรือออก (Departure) แทนวันเปิด (Issue)
     const startBase = (form.day_count_base === 'departure' && form.departure_date)
       ? form.departure_date
       : (form.issue_date ?? '');
+    // MoM 30Sep2026 — วันสิ้นสุด = Maturity Date (วันครบกำหนดจ่ายจริง) ถ้ากรอกไว้ · ไม่งั้นใช้ Expiry Date
     const endBase = form.maturity_date || (form.expiry_date ?? '');
-    return buildLCFeeSchedule(startBase, endBase, feeCalc.fee);
-  }, [form.issue_date, form.expiry_date, form.departure_date, form.maturity_date, form.day_count_base, feeCalc.fee]);
+    const base = buildLCFeeSchedule(startBase, endBase, feeCalc.fee);
+    const adj = form.fee_schedule_adj;
+    if (!base.length || !adj || Object.keys(adj).length === 0) return base;
+    let running = feeCalc.fee;
+    return base.map((r) => {
+      if (r.period === 0) return r;
+      const ov = adj[String(r.period)];
+      const feeAmount = ov != null ? ov : r.feeAmount;
+      running = Math.round((running - feeAmount) * 100) / 100;
+      if (running < 0) running = 0;
+      return { ...r, feeAmount, remaining: running };
+    });
+  }, [form.issue_date, form.expiry_date, feeCalc.fee, form.fee_schedule_adj, form.day_count_base, form.departure_date, form.maturity_date]);
+
+  // แก้/ล้างยอด FEE AMOUNT ต่องวด
+  const setFeeAdj = (period: number, amt: number | null) => {
+    setForm((f) => {
+      const next: Record<string, number> = { ...(f.fee_schedule_adj ?? {}) };
+      if (amt == null) delete next[String(period)];
+      else next[String(period)] = amt;
+      return { ...f, fee_schedule_adj: Object.keys(next).length ? next : null };
+    });
+  };
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (ต้อง Reverse JE ก่อน)
+  const clearAllFeeAdj = () => {
+    setForm((f) => {
+      const cur = f.fee_schedule_adj ?? {};
+      const kept: Record<string, number> = {};
+      for (const k of Object.keys(cur)) {
+        if (postedFeePeriods?.has(Number(k))) kept[k] = cur[k];
+      }
+      return { ...f, fee_schedule_adj: Object.keys(kept).length ? kept : null };
+    });
+  };
 
   // Has the Upfront LC_FEE JE been posted? Used as actual gate for Active operations.
   const { data: hasUpfrontJE } = useQuery({
@@ -440,12 +503,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   };
 
   // Auto dates — ตาม MoM 30Sep2026:
-  //   • EXPIRY DATE  = Issue + Term   (วันหมดอายุ L/C ตัวแม่ · ครอบ) — คงที่จาก Issue เสมอ
-  //   • MATURITY DATE = ฐาน + Term    (วันครบกำหนดจ่ายจริง · ฐานเลือกด้วย DAY COUNT BASE)
-  //       day_count_base: 'departure' → วันเรือออก · อื่น → วันเปิด (Issue)
-  //   DOL ใช้คิด Expiry ของ sub-LC (ตอน split) เท่านั้น — ไม่กระทบ Expiry ของ L/C ตัวแม่
-  //   คำนวณ Expiry/Maturity ใหม่จากค่าในฟอร์ม — เรียกตอนเปลี่ยน Issue/Term/Departure/Day Count Base
-  //   (ไม่ auto effect เพราะจะทับค่าที่แก้มือตอนโหลดใบเก่า — MoM 52 §365: estimate → actual แก้เองได้)
+  //   • EXPIRY DATE  = Issue + Term   (วันหมดอายุ L/C ตัวแม่ · ครอบ · บ.1071/1221) — คงที่จาก Issue เสมอ
+  //   • MATURITY DATE = ฐาน + Term    (วันครบกำหนดจ่ายจริง · คำนวณจาก Departure · บ.1225/1241)
+  //       ฐานเลือกด้วย DAY COUNT BASE: 'departure' → วันเรือออก · อื่น → วันเปิด (Issue)
+  //   คำนวณ Expiry/Maturity ใหม่จากค่าในฟอร์ม — เรียกตอนผู้ใช้เปลี่ยน Issue/Term/Departure/Day Count Base
+  //   (ไม่ใช้ useEffect auto เพราะจะทับค่าที่แก้มือไว้ตอนโหลดรายการเก่า — MoM 52 §365: estimate → actual แก้เองได้)
   const withDates = <T extends typeof form>(f: T): T => {
     const nf: any = { ...f };
     // แยกเลข (MoM ไฟล์ 53 บ.5657): Expiry = Issue + Term · Maturity = base(Departure/Issue) + DOL
@@ -455,6 +517,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (base && dol) { nf.maturity_date = addDaysISO(base, dol); }
     return nf;
   };
+  // เติม default ตอนสร้างใหม่ (ช่องวันที่ยังว่าง) — ครั้งเดียว
   const didInitDates = useRef(false);
   useEffect(() => {
     if (didInitDates.current) return;
@@ -548,6 +611,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`L/C สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('LC', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      for (const w of await caMismatchWarnings(form, { skipCurrency: true })) toast.warning(w, { duration: 6000 });
       // ยอดเงินหรืออัตราแลกเปลี่ยนเป็น 0 แปลว่ายอดบาทเป็น 0 ตามไปด้วย — ค่าธรรมเนียมและ
       // ภาระผูกพันนอกงบจะกลายเป็น 0 ทั้งชุด จึงต้องกันไว้ตั้งแต่ตอนบันทึก
       // ยกเว้นสัญญาแม่ที่รับมอบครบแล้ว ยอดถูกยกไปอยู่บนสัญญาย่อยหมด จึงเหลือ 0 ได้ตามปกติ
@@ -563,6 +628,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       await assertBankRefUnique(form.bank_ref, { table: 'letters_of_credit', id });
       const lcNo = (form.lc_no ?? '').trim() || `DRAFT-LC-${Date.now()}`;
       const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, updated_by: userLabel };
+      // ยุบเป็นช่องเดียว (option 2): reference_fxf_id (ที่ logic ปิด L/C ใช้) = FX ตัวแรกในรายการที่ผูก
+      // จนกว่าจะทำการจัดสรรหลาย FX ตอนปิดจริง (ข้อ 5)
+      payload.reference_fxf_id = fxLinks.find((l) => l.fxf_id)?.fxf_id ?? null;
       let lid = id;
       if (mode === 'new') {
         const nm = (form.name ?? '').trim() || await nextRunningNo(RUNNING_PREFIX.lc);
@@ -599,16 +667,45 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             .eq('id', parentAdjust.id);
         }
       }
-      // Chassis (lc_chassis) — ลบของเดิมแล้วเขียนใหม่
+
+      // MoM 30Sep2026 #8 — บันทึกการผูก FX หลายรายการ (lc_fx_links) · ลบของเดิมแล้วเขียนใหม่
+      if (lid) {
+        await supabase.from('lc_fx_links').delete().eq('lc_id', lid);
+        const seen = new Set<string>();
+        const rows = fxLinks
+          .filter((l) => l.fxf_id && !seen.has(l.fxf_id) && seen.add(l.fxf_id))
+          .map((l) => ({ lc_id: lid, fxf_id: l.fxf_id, allocated_amount: l.allocated_amount ?? null }));
+        if (rows.length) {
+          const { error: lkErr } = await supabase.from('lc_fx_links').insert(rows);
+          if (lkErr) throw lkErr;
+        }
+      }
+
+      // MoM 30Sep2026 #8 — บันทึกรายการสินค้านำเข้า (lc_imported_goods) · ลบของเดิมแล้วเขียนใหม่
+      if (lid) {
+        await supabase.from('lc_imported_goods').delete().eq('lc_id', lid);
+        const grows = goods
+          .filter((g) => (g.reference_no ?? '').trim() !== '')
+          .map((g, i) => ({
+            lc_id: lid, reference_no: g.reference_no, description: g.description ?? null,
+            vendor: g.vendor ?? null, import_code: g.import_code ?? null,
+            amount_foreign: g.amount_foreign ?? 0, sort_order: i,
+          }));
+        if (grows.length) {
+          const { error: gErr } = await supabase.from('lc_imported_goods').insert(grows);
+          if (gErr) throw gErr;
+        }
+      }
+
+      // MoM 30Sep2026 — บันทึก Chassis (lc_chassis) · ลบของเดิมแล้วเขียนใหม่
       if (lid) {
         await supabase.from('lc_chassis').delete().eq('lc_id', lid);
         const crows = chassis
           .filter((c) => (c.chassis_no ?? '').trim() !== '')
           .map((c, i) => ({
-            lc_id: lid, chassis_no: c.chassis_no, invoice: c.invoice ?? null, po_ref: c.po_ref ?? null,
-            engine_no: c.engine_no ?? null, model: c.model ?? null, sub_model: c.sub_model ?? null, receive_date: c.receive_date ?? null,
+            lc_id: lid, chassis_no: c.chassis_no, invoice: c.invoice ?? null, engine_no: c.engine_no ?? null,
+            model: c.model ?? null, sub_model: c.sub_model ?? null, receive_date: c.receive_date ?? null,
             amount: c.amount ?? 0, chassis_price: c.chassis_price ?? c.amount ?? null,
-            price_ex_vat: c.price_ex_vat ?? null, vat_amount: c.vat_amount ?? null,
             curtail_id: c.curtail_id ?? null, status: c.status ?? 'In Stock', sort_order: i,
             original_location: c.original_location ?? null, current_location: c.current_location ?? null,
             location_modified_at: c.location_modified_at ?? null,
@@ -619,29 +716,16 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           if (cErr) throw cErr;
         }
       }
-
-      // MoM 30Sep2026 #8 — บันทึกการผูก FX หลายรายการ (lc_fx_links)
-      if (lid) {
-        await supabase.from('lc_fx_links').delete().eq('lc_id', lid);
-        const seen = new Set<string>();
-        const fxRows = fxLinks
-          .filter((l) => l.fxf_id && !seen.has(l.fxf_id) && seen.add(l.fxf_id))
-          .map((l) => ({ lc_id: lid, fxf_id: l.fxf_id, allocated_amount: l.allocated_amount ?? null }));
-        if (fxRows.length) {
-          const { error: lkErr } = await supabase.from('lc_fx_links').insert(fxRows);
-          if (lkErr) throw lkErr;
-        }
-      }
       return lid;
     },
     onSuccess: (lid: any) => {
       logSave('letters_of_credit', lid ?? id, form.lc_no, mode === 'new');
-      qc.invalidateQueries({ queryKey: ['lc-chassis', lid] });
       // เก็บตารางผ่อนลงตารางกลาง — ใช้ทำรายงานครบกำหนด/ค้างชำระ และแจ้งเตือนรายงวด
       void syncScheduleFor('LC', lid);
       qc.invalidateQueries({ queryKey: ['lc-list'] });
       qc.invalidateQueries({ queryKey: ['lc', lid] });
       qc.invalidateQueries({ queryKey: ['lc-fx-links', lid] });
+      qc.invalidateQueries({ queryKey: ['lc-imported-goods', lid] });
       qc.invalidateQueries({ queryKey: ['lc-chassis', lid] });
       // ถ้าเป็น sub-LC → invalidate ตารางลูกของสัญญาแม่ด้วย เพื่อให้ตาราง LC Split อัปเดต
       if (parentLcId) { qc.invalidateQueries({ queryKey: ['lc-subs', parentLcId] }); qc.invalidateQueries({ queryKey: ['lc', parentLcId] }); }
@@ -664,9 +748,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   const remainingForeign = Math.max(0, form.amount_foreign ?? 0);
   const originalForeign = receivedForeign + remainingForeign;
 
-  // รถที่ยังอยู่บนสัญญาแม่ — เลือกเข้า lot ที่กำลังรับมอบ
+  // รถที่ยังอยู่บนสัญญาแม่ (ยังไม่ถูกย้ายไป lot ไหน) — เลือกเข้า lot ที่กำลังรับมอบ
   const selChassis = chassis.filter((c) => splitChassisIds.includes(c.id));
   // MoM (ไฟล์ 52): ยอด lot คิดแบบ "เฉลี่ย" — ราคา/คัน (สกุล LC) = มูลค่าคงเหลือ ÷ จำนวนคันคงเหลือ
+  //   ยอด lot = จำนวนคันที่รับ × ราคา/คัน (คิดเป็น CNY ตรงๆ ไม่เอาราคา THB ของรถมาหาร rate)
   const avgPerCarForeign = chassis.length > 0 ? remainingForeign / chassis.length : 0;
   const selForeign = selChassis.length * avgPerCarForeign;
   const selThb = selForeign * (form.conversion_rate ?? 0);
@@ -698,7 +783,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         parent_lc_id: id,
         lc_no: subNo,
         // NAME (auto) = NAME ของแม่ + suffix -S (คู่ขนานกับ lc_no) เช่น แม่ LC00023 → ลูก LC00023-S1
-        // เกาะแม่ตลอด เลขไม่กระโดด (ไม่หยิบจาก pool รวม) · fallback เป็น subNo ถ้าแม่ยังไม่มี NAME
+        // มองเห็นลำดับชั้นแม่-ลูกชัด · fallback เป็น subNo ถ้าแม่ยังไม่มี NAME
         name: form.name ? `${form.name}-S${seq}` : subNo,
         ca_id: form.ca_id,
         finance_institution: form.finance_institution,
@@ -735,7 +820,17 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         created_by: userLabel,
       }).select('id').single();
       if (error) throw error;
-      // ย้ายรถที่รับมอบใน lot นี้ไปอยู่ใต้ sub-LC — insert จาก state โดยตรง + ลบออกจากแม่
+      // MoM 30Sep2026 — ยกชุด FX ของตัวแม่ไปให้ sub (ตัวลูกเลือก FX ได้เฉพาะจากชุดของตัวแม่)
+      //   ตอนปิด sub จะได้รู้ว่าใช้ FX ตัวไหน (ปัจจุบันผูกที่ตัวแม่ → ปิด sub ไม่เห็น) · รอ Reconfirm
+      if (sub?.id && fxLinks.length > 0) {
+        const seen = new Set<string>();
+        const subFxRows = fxLinks
+          .filter((l) => l.fxf_id && !seen.has(l.fxf_id) && seen.add(l.fxf_id))
+          .map((l) => ({ lc_id: sub.id as string, fxf_id: l.fxf_id, allocated_amount: null }));
+        if (subFxRows.length) await supabase.from('lc_fx_links').insert(subFxRows);
+      }
+      // ย้ายรถที่รับมอบใน lot นี้ไปอยู่ใต้ sub-LC — insert จาก state โดยตรง (ข้อมูลครบเสมอ) + ลบออกจากแม่
+      // (ไม่ update by id เพราะ id ใน DB เปลี่ยนทุกครั้งที่ save แม่ · ไม่ update by chassis_no เพราะ chassis อาจยังไม่ถูก save ลง DB)
       const selNos = selChassis.map((c) => c.chassis_no).filter((n) => (n ?? '').trim() !== '');
       if (sub?.id && selChassis.length > 0) {
         const selRows = selChassis.map((c, i) => ({
@@ -746,6 +841,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         }));
         const { error: insErr } = await supabase.from('lc_chassis').insert(selRows);
         if (insErr) throw insErr;
+        // ลบออกจากสัญญาแม่ใน DB (ถ้ามี) — รถย้ายไปอยู่ sub แล้ว
         if (selNos.length > 0) await supabase.from('lc_chassis').delete().eq('lc_id', id).in('chassis_no', selNos);
       }
       // ตัดยอดที่แบ่งออกไปจากสัญญาแม่ ไม่งั้นวงเงินจะถูกนับซ้ำทั้งของแม่และของลูก
@@ -753,7 +849,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const parentThb = Math.round(parentForeign * (form.conversion_rate ?? 0) * 100) / 100;
       const { error: parentErr } = await supabase
         .from('letters_of_credit')
-        // บันทึก DOL ที่ใช้คิด lot นี้ให้สัญญาแม่ด้วย → แม่กับ sub ใช้ค่าเดียวกัน ไม่ขัดกันแม้ยังไม่ Save ฟอร์ม
+        // บันทึก DOL ที่ใช้คิด lot นี้ให้สัญญาแม่ด้วย (แบบ A) → แม่กับ sub ใช้ค่าเดียวกัน ไม่ขัดกันแม้ยังไม่ Save ฟอร์ม
         .update({ amount_foreign: parentForeign, amount: parentThb, deal_of_lending_days: dol, updated_by: userLabel })
         .eq('id', id);
       if (parentErr) throw parentErr;
@@ -767,6 +863,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       qc.invalidateQueries({ queryKey: ['lc-list'] });
       qc.invalidateQueries({ queryKey: ['installment-schedules'] });
       qc.invalidateQueries({ queryKey: ['lc-sub-chassis'] });
+      // รถที่ย้ายไป sub แล้วออกจากสัญญาแม่ — เอาออกจากรายการบนจอด้วย
       setChassis((prev) => prev.filter((c) => !splitChassisIds.includes(c.id)));
       setSplitOpen(false); setSplitChassisIds([]);
       toast.success('สร้างสัญญาย่อยสำหรับ lot ที่รับมอบแล้ว (ฉบับร่าง — รอการอนุมัติ)');
@@ -775,15 +872,19 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   });
 
   // ลบ lot (undo รับมอบ) — เฉพาะ sub-LC ที่ยัง Draft (ยังไม่มีภาระผูกพัน)
-  //   คืนยอดที่ตัดไปกลับให้สัญญาแม่ + ลบตารางค่าธรรมเนียม/FX link ของ sub ทิ้ง · กันเคสกดรับผิดแล้วยอดแม่เพี้ยนถาวร
+  //   คืนยอดที่ตัดไปกลับให้สัญญาแม่ + ลบตารางค่าธรรมเนียม/FX link ของ sub ทิ้ง
+  //   กันเคสกดรับผิดแล้วยอดแม่เพี้ยนถาวร (เดิมยกเลิก sub ไม่คืนยอดให้แม่)
   const deleteLot = useMutation({
     mutationFn: async (sub: any) => {
       if (!id) throw new Error('ไม่มีสัญญาแม่');
       if (sub.status !== 'Draft') throw new Error(`ลบได้เฉพาะ lot ที่ยัง Draft — ตอนนี้: "${sub.status}"`);
+      // 1) ลบตารางค่าธรรมเนียม + FX link ของ sub
       await deleteSchedule('LC', sub.id);
       await supabase.from('lc_fx_links').delete().eq('lc_id', sub.id);
+      // 2) ลบ sub-LC
       const { error: delErr } = await supabase.from('letters_of_credit').delete().eq('id', sub.id);
       if (delErr) throw delErr;
+      // 3) คืนยอดที่ตัดไปกลับให้สัญญาแม่
       const backForeign = (form.amount_foreign ?? 0) + (sub.amount_foreign ?? 0);
       const backThb = Math.round(backForeign * (form.conversion_rate ?? 0) * 100) / 100;
       const { error: pErr } = await supabase
@@ -979,6 +1080,35 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         created_by: userLabel,
       }).select().single();
       if (error) throw error;
+
+      // MoM 30Sep2026 #8 — ยกรายการสินค้านำเข้าของ L/C ไปที่ T/R (reference_no 1 ใบผูกได้สัญญาเดียว
+      //   จึงย้าย ไม่ใช่ copy ซ้ำ) · import_code ยกไปด้วย
+      {
+        const { data: lcGoods } = await supabase.from('lc_imported_goods')
+          .select('*').eq('lc_id', id!).order('sort_order');
+        const grows = (lcGoods ?? []).map((g: any, i: number) => ({
+          tr_id: tr.id, reference_no: g.reference_no, description: g.description ?? null,
+          vendor: g.vendor ?? null, import_code: g.import_code ?? null,
+          amount_foreign: g.amount_foreign ?? 0, sort_order: i,
+        }));
+        if (grows.length) await supabase.from('tr_imported_goods').insert(grows);
+      }
+
+      // MoM 30Sep2026 — ยก Chassis ของ L/C ไปที่ T/R (tr_chassis)
+      {
+        const { data: lcCh } = await supabase.from('lc_chassis').select('*').eq('lc_id', id!).order('sort_order');
+        const crows = (lcCh ?? []).map((c: any, i: number) => ({
+          tr_id: tr.id, chassis_no: c.chassis_no, invoice: c.invoice ?? null, engine_no: c.engine_no ?? null,
+          model: c.model ?? null, receive_date: c.receive_date ?? null,
+          amount: c.amount ?? 0, chassis_price: c.chassis_price ?? c.amount ?? null,
+          curtail_id: c.curtail_id ?? null, status: c.status ?? 'In Stock', sort_order: i,
+          original_location: c.original_location ?? null, current_location: c.current_location ?? null,
+          location_modified_at: c.location_modified_at ?? null,
+          sold_date: c.sold_date ?? null, sold_source: c.sold_source ?? null,
+        }));
+        if (crows.length) await supabase.from('tr_chassis').insert(crows);
+      }
+
       await supabase.from('letters_of_credit').update({
         status: 'Converted', converted_tr_id: tr.id, conversion_date: convertDate, updated_by: userLabel,
         conversion_requested_by: null, conversion_requested_at: null, conversion_req_date: null, conversion_req_term_days: null,
@@ -1054,8 +1184,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (!id) throw new Error('บันทึก L/C ก่อน');
       if (form.status === 'Converted') throw new Error('L/C นี้แปลงเป็น TR แล้ว — ใช้ Repay ที่ TR แทน');
       if (form.status === 'Closed') throw new Error('L/C นี้ปิดแล้ว');
+      // MoM 30Sep2026 — ตัวแม่ที่มีสัญญาย่อยห้ามปิดตรง ๆ · ปิดที่ลูกแต่ละตัว · แม่ปิดอัตโนมัติเมื่อลูกครบ
+      if (hasSubs) throw new Error('สัญญานี้มีสัญญาย่อย (sub-LC) — ปิด/จ่ายที่สัญญาย่อยแต่ละตัว · ตัวแม่จะปิดอัตโนมัติเมื่อลูกครบทุกตัว');
       const foreign = form.amount_foreign ?? 0;
       const issueRate = form.conversion_rate ?? 0;
+      // MoM ข้อ 5 — ยอดปิดมาจากการจัดสรรหลาย FX · settleRate = อัตราเฉลี่ยถ่วงน้ำหนัก
       if (settleAlloc.over) throw new Error('ยอดจัดสรร FX เกินจำนวนเงินของ L/C — ลดยอดลงก่อนปิด');
       const settleRate = settleAlloc.avg || settleFxRate || issueRate;
       if (foreign <= 0 || settleRate <= 0) throw new Error('FX rate และ Amount (Foreign) ต้องมากกว่า 0');
@@ -1115,12 +1248,30 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         updated_by: userLabel,
       }).eq('id', id);
 
-      return { je: je.je_number, thbAtSettle, fxDiff };
+      // MoM 30Sep2026 — ปิดลูกตัวนี้แล้ว ถ้าลูกของแม่ครบทุกตัว → ปิดตัวแม่อัตโนมัติ
+      let parentAutoClosed = false;
+      const myParent = (form as any).parent_lc_id as string | null;
+      if (myParent) {
+        const { data: sibs } = await supabase
+          .from('letters_of_credit').select('id, status').eq('parent_lc_id', myParent);
+        // ตัวนี้เพิ่งอัปเดตเป็น Closed ใน DB แล้ว — นับรวมด้วย
+        const stillOpen = (sibs ?? []).filter((s: any) => !['Closed', 'Converted', 'Cancelled'].includes(s.status));
+        if (stillOpen.length === 0) {
+          await supabase.from('letters_of_credit')
+            .update({ status: 'Closed', closed_date: settleDate, updated_by: userLabel })
+            .eq('id', myParent);
+          parentAutoClosed = true;
+        }
+      }
+
+      return { je: je.je_number, thbAtSettle, fxDiff, parentAutoClosed };
     },
-    onSuccess: ({ je, thbAtSettle, fxDiff }) => {
+    onSuccess: ({ je, thbAtSettle, fxDiff, parentAutoClosed }) => {
       qc.invalidateQueries({ queryKey: ['lc', id] });
       qc.invalidateQueries({ queryKey: ['je-list'] });
       qc.invalidateQueries({ queryKey: ['lc-fee-periods', id] });
+      qc.invalidateQueries({ queryKey: ['lc-list'] });
+      if ((form as any).parent_lc_id) qc.invalidateQueries({ queryKey: ['lc-subs', (form as any).parent_lc_id] });
       setShowSettle(false);
       setForm((f) => ({
         ...f,
@@ -1134,6 +1285,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       }));
       const fxNote = Math.abs(fxDiff) < 0.005 ? '' : ` · FX ${fxDiff > 0 ? 'Loss' : 'Gain'} ${fmtMoney(Math.abs(fxDiff))}`;
       toast.success(`✓ Settlement JE ${je} · L/C → Closed${fxNote}`);
+      if (parentAutoClosed) toast.success('✓ สัญญาย่อยครบทุกตัว — ปิดสัญญาแม่อัตโนมัติแล้ว');
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -1173,7 +1325,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               <tr>
                 <td>
                   Rate Component
-                  {form.fee_rate_part_adj != null ? ' (แก้เอง)' : ` (${form.fee_rate}%)`}
+                  {form.fee_rate_part_adj != null
+                    ? ' (แก้เอง)'
+                    : ` (${form.fee_rate}%)`}
                 </td>
                 <td className="text-right tabular-nums">
                   <NumInput
@@ -1195,7 +1349,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           </table>
           {id && (
             <div className="flex items-center gap-3">
-              <Button type="button" variant="primary" size="sm" disabled={postFeeJE.isPending || !can('lc', 'edit')} onClick={() => postFeeJE.mutate()}>
+              <Button type="button" variant="primary" size="sm" disabled={postFeeJE.isPending || !can('lc', 'approve')} onClick={() => postFeeJE.mutate()}>
                 📋 ลงบัญชีค่าธรรมเนียมแรกเข้า
               </Button>
               <span className="text-xs text-muted">Dr Prepaid L/C Fee / Cr Bank Payable + Off-Balance memo → Active · ตัดบัญชีรายงวดที่ Schedule Calculate</span>
@@ -1209,9 +1363,27 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       label: 'Schedule Calculate',
       render: () => (
         <div>
-          <p className="text-[11px] text-muted italic mb-3">
-            ตัดบัญชี Prepaid L/C Fee รายเดือนแบบ daily-prorated ตลอดอายุ L/C (Issue → Expiry)
+          <p className="text-[11px] text-muted italic mb-1">
+            ตัดบัญชี Prepaid L/C Fee รายเดือนแบบ daily-prorated ·
+            เริ่ม <strong>{form.day_count_base === 'departure' && form.departure_date ? 'Departure' : 'Issue'}</strong> →
+            สิ้นสุด <strong>{form.maturity_date ? 'Maturity' : 'Expiry'}</strong>
           </p>
+          <div className="flex items-start gap-2 mb-3">
+            <p className="text-[11px] text-danger italic flex-1">
+              🔴 แก้ไขได้ตาม MoM · รอ Reconfirm — พิมพ์แก้ช่อง <strong>FEE AMOUNT</strong> ต่องวดให้ตรงกับที่แบงก์ตัดจริงได้ (REMAINING จะคำนวณใหม่ให้) · กด ↺ เพื่อกลับค่าที่ระบบคำนวณ · งวดที่ลงบัญชีแล้วแก้ไม่ได้
+            </p>
+            {(() => {
+              const adj = form.fee_schedule_adj ?? {};
+              const clearable = Object.keys(adj).some((k) => !postedFeePeriods?.has(Number(k)));
+              return (
+                <button type="button" disabled={viewOnly || !clearable} onClick={clearAllFeeAdj}
+                  className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                  title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                  ล้างค่าที่แก้ทั้งหมด
+                </button>
+              );
+            })()}
+          </div>
           {feeSchedule.length === 0 ? (
             <div className="bg-soft border border-line rounded p-6 text-center text-muted text-sm">
               <div className="text-3xl text-gray-400 mb-2">📭</div>
@@ -1243,8 +1415,32 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                         <td>{r.startDate ? fmtDate(r.startDate) : '—'}</td>
                         <td>{r.endDate ? fmtDate(r.endDate) : '—'}</td>
                         <td className="text-right tabular-nums">{r.days ?? '—'}</td>
-                        <td className="text-right tabular-nums">{fmtMoney(r.feeAmount)}</td>
-                        <td className="text-right tabular-nums text-muted">{fmtMoney(r.remaining)}</td>
+                        <td className="text-right tabular-nums">
+                          {r.period === 0 || je || viewOnly ? (
+                            <>
+                              {fmtMoney(r.feeAmount)}
+                              {r.period > 0 && (form.fee_schedule_adj?.[String(r.period)] != null) && (
+                                <span className="ml-1 text-[9px] text-danger" title="แก้เอง (ยึดตามแบงก์)">✎</span>
+                              )}
+                            </>
+                          ) : (
+                            <div className="flex items-center justify-end gap-1">
+                              <div className="w-28"><NumInput value={r.feeAmount} onChange={(v) => setFeeAdj(r.period, v)} className="text-right tabular-nums" /></div>
+                              {form.fee_schedule_adj?.[String(r.period)] != null && (
+                                <button type="button" className="text-[10px] text-brand underline" title="กลับไปใช้ค่าที่ระบบคำนวณ"
+                                  onClick={() => setFeeAdj(r.period, null)}>↺</button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="text-right tabular-nums text-muted">
+                          {r.period === 0 || je || viewOnly ? (
+                            fmtMoney(r.remaining)
+                          ) : (
+                            // แก้ REMAINING ได้ → ถอดกลับเป็น FEE AMOUNT งวดนั้น (FEE = คงเหลือก่อนหน้า − คงเหลือใหม่)
+                            <div className="w-28 ml-auto"><NumInput value={r.remaining} onChange={(v) => setFeeAdj(r.period, Math.round(((r.remaining + r.feeAmount) - v) * 100) / 100)} className="text-right tabular-nums" /></div>
+                          )}
+                        </td>
                         {id && (
                           <td className="text-center">
                             {r.period === 0 ? '—' : je ? (
@@ -1256,7 +1452,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                disabled={postFeeRecogJE.isPending || !can('lc', 'edit') || form.status !== 'Active'}
+                                disabled={postFeeRecogJE.isPending || !can('lc', 'approve') || form.status !== 'Active'}
                                 title={
                                   form.status === 'Draft' ? 'ต้อง Approve + Post Fee Upfront ก่อน' :
                                   form.status === 'Approved' ? 'ต้อง Post Fee JE Upfront ก่อน (ที่ Fee tab → Status → Active)' :
@@ -1274,6 +1470,14 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="font-semibold bg-soft border-t border-line">
+                    <td colSpan={5} className="text-right px-2 py-1 text-red-600">Total — เพิ่มใหม่</td>
+                    <td className="text-right tabular-nums px-2 py-1">{fmtMoney(feeSchedule.filter((r) => r.period > 0).reduce((s, r) => s + r.feeAmount, 0))}</td>
+                    <td className="text-right tabular-nums text-muted px-2 py-1">—</td>
+                    {id && <td />}
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -1281,36 +1485,21 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       ),
     },
     {
-      key: 'chassis',
-      label: 'Chassis',
-      render: () => (
-        <ChassisSubTab
-          chassis={chassis}
-          onChange={(n) => { setChassis(n); }}
-          module="LC"
-          parentId={id}
-          currentBank={form.finance_institution}
-          capPct={100}
-          allowPoImport
-          excludeTable="letters_of_credit"
-          excludeId={id}
-        />
-      ),
-    },
-    {
       key: 'references',
       label: 'References',
       render: () => (
         <div className="space-y-3 text-sm max-w-3xl">
+          {/* ── MoM 30Sep2026 #8 — 1 LC ผูก FX ได้หลายรายการ (ยุบเป็นช่องเดียว · ตัด dropdown เดี่ยวเดิมออก) ── */}
           <div className="border border-danger/40 rounded p-3 bg-danger/5">
             <FieldLabel className="text-danger">FX FORWARD (ผูก FX — รองรับหลายรายการ)</FieldLabel>
             <p className="text-[11px] text-danger mt-0.5 mb-2 italic">
               เลือกว่า L/C ใบนี้ผูกกับ FX สัญญาไหนบ้าง (ผูกได้หลายตัว) — อัตราดึงจากสัญญา FX เอง ไม่ต้องกรอก ·
-              กรอก “จำนวนที่จะใช้” ต่อ FX ได้เลย (ระบบดึงไปเป็นค่าตั้งต้นตอนปิด L/C) · ปรับได้อีกตอน Pay &amp; Close
+              กรอก “จำนวนที่จะใช้” ต่อ FX ได้เลย (ระบบจะดึงไปเป็นค่าตั้งต้นตอนปิด L/C) · ปรับได้อีกตอน Pay &amp; Close · เพิ่มตาม MoM · รอ Reconfirm
             </p>
             {parentLcId && (
               <p className="text-[11px] text-danger mb-2 font-semibold">
-                🔴 สัญญาย่อย (sub-LC) — เลือก FX ได้เฉพาะชุดที่อยู่ในสัญญาแม่เท่านั้น
+                🔴 สัญญาย่อย (sub-LC) — เลือก FX ได้เฉพาะชุดที่อยู่ในสัญญาแม่เท่านั้น · ตอนปิด/จ่ายทำที่ sub ตัวนี้
+                (MoM: ปิดจากตัวลูก ไม่ใช่ตัวแม่) · รอ Reconfirm
               </p>
             )}
             {fxLinks.length === 0 && <p className="text-[11px] text-muted mb-2">ยังไม่ผูก FX — กด “+ เพิ่ม FX” เพื่อเลือก</p>}
@@ -1390,6 +1579,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               </div>
             </div>
           )}
+
           <div>
             <label className="flex items-center gap-2">
               {/* TR-73: หลัง convert (Converted/Pending Conversion) ล็อก — ให้ค่าถูก sync จากฝั่ง T/R เท่านั้น */}
@@ -1430,6 +1620,39 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           <AcctCards accounts={acctCards} onChange={setAcctCards} types={['CASH / BANK ACCOUNT', 'FEE EXPENSE ACCOUNT', 'PREPAID ACCOUNT', 'AP CAR ACCOUNT', 'FX GAIN ACCOUNT', 'FX LOSS ACCOUNT']} />
           <p className="text-[11px] text-muted">💡 ค่าเริ่มต้น: Prepaid Fee {LC_GL.prepaidFee.code} · Fee Expense {LC_GL.feeExpense.code} · Bank Payable {LC_GL.bankPayable.code} · Off-Balance {LC_GL.contingent.code}/{LC_GL.contingentContra.code}</p>
         </div>
+      ),
+    },
+    {
+      // MoM 30Sep2026 — LC ต้องมีแท็บ Chassis (ตัวหลักประกันเหมือน FP/PN/Loan) · "ต้องมี ต้องมีด้วย"
+      //   ตอน Convert → T/R ระบบยก chassis ไปที่ tr_chassis ให้อัตโนมัติ
+      key: 'chassis',
+      label: 'Chassis 🔴',
+      render: () => (
+        <div className="space-y-3">
+          <div className="border border-danger/40 rounded p-2.5 bg-danger/5">
+            <p className="text-[11px] text-danger italic">
+              🔴 ฟีเจอร์ใหม่ตาม MoM 30 Sep 2026 — <strong>รอ Reconfirm กับลูกค้า</strong> ·
+              LC ต้องมีแท็บ Chassis (ตัวหลักประกันเหมือน FP/PN/Loan) · ตอน Convert → T/R ระบบยก Chassis ไปให้อัตโนมัติ
+            </p>
+          </div>
+          <ChassisSubTab chassis={chassis} onChange={setChassis} module="LC" parentId={id} currentBank={form.finance_institution} capPct={100} allowPoImport excludeTable="letters_of_credit" excludeId={id} />
+        </div>
+      ),
+    },
+    {
+      // MoM 30Sep2026 #8 — เพิ่มแท็บ Imported Goods (วางหลัง Accounting · แสดงเหมือนหน้า T/R ทุกอย่าง)
+      //   ตอน Convert → T/R ระบบยกรายการไปที่ tr_imported_goods ให้อัตโนมัติ
+      key: 'goods',
+      label: 'Imported Goods',
+      render: () => (
+        <ImportedGoodsTab
+          goods={goods}
+          onChange={setGoods}
+          currency={form.currency}
+          table="lc_imported_goods"
+          parentField="lc_id"
+          parentId={id}
+        />
       ),
     },
     {
@@ -1490,7 +1713,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
   //   We additionally verify a real Upfront JE exists.
   // Pay & Close: same gate.
   const canConvert = !!id && form.status === 'Active' && !!hasUpfrontJE;
-  const canSettle = !!id && form.status === 'Active' && !!hasUpfrontJE;
+  // MoM 30Sep2026 — ตัวแม่ที่มีสัญญาย่อยปิดตรง ๆ ไม่ได้ (ปิดที่ลูก · แม่ปิด auto เมื่อลูกครบ)
+  const canSettle = !!id && form.status === 'Active' && !!hasUpfrontJE && !hasSubs;
 
   // Unrecognised prepaid fee — used to warn before early-close
   const lcRecognisedFee = useMemo(() => {
@@ -1525,6 +1749,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             !id ? 'Save ก่อน' :
             form.status === 'Closed' ? 'L/C ปิดแล้ว' :
             form.status === 'Converted' ? 'แปลงเป็น TR แล้ว (ใช้ Repay ที่ TR แทน)' :
+            hasSubs ? 'สัญญานี้มีสัญญาย่อย — ปิด/จ่ายที่สัญญาย่อยแต่ละตัว · ตัวแม่จะปิดอัตโนมัติเมื่อลูกครบทุกตัว' :
             form.status === 'Expired' ? 'L/C หมดอายุแล้ว' :
             form.status === 'Draft' ? 'ต้อง Approve + Post Fee JE Upfront ก่อน (Status → Active)' :
             form.status === 'Approved' ? 'ต้อง Post Fee JE Upfront ก่อน (ที่ Fee tab → Status → Active)' :
@@ -1535,8 +1760,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               : 'จ่ายตรงจาก Bank → ปิด L/C'
           }
           onClick={() => {
-            setSettleDate(today); setSettleFxRate(form.conversion_rate ?? 0);
-            // ตั้งต้นยอดจัดสรรต่อ FX จาก "จำนวนที่จะใช้" (allocated_amount) ที่กรอกตอนผูก · ไม่ได้กรอก → notional เต็มตามยอดที่เหลือ (MoM 30Sep ไฟล์ 13_44 บรรทัด 1367/1455)
+            setSettleDate(today);
+            setSettleFxRate(form.conversion_rate ?? 0);
+            setSettleSpotRate(form.conversion_rate ?? 0);
+            // auto-fill ยอด USD ต่อ FX · ตั้งต้นจาก "จำนวนที่จะใช้" (allocated_amount) ที่กรอกไว้ตอนผูก (MoM 30Sep ไฟล์ 13_44 บรรทัด 1367/1455)
+            //   ถ้าแถวไหนไม่ได้กรอก → fallback เติม notional เต็มตามยอดที่เหลือเหมือนเดิม · ทุกค่าตัดไม่เกิน notional และไม่เกินยอด L/C
             const initAlloc: Record<string, number> = {};
             let remain = form.amount_foreign ?? 0;
             for (const l of fxLinks) {
@@ -1629,12 +1857,12 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               {/* เลือกวงเงินแล้วธนาคารตามมาให้เอง แต่ยังแก้เองได้ตามที่เอกสารข้อกำหนดระบุ
                   (ระบุ read-only ไว้เฉพาะชั้นวงเงินเท่านั้น ไม่ใช่ชั้นรายการธุรกรรม) */}
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
-              <SearchableSelect value={form.finance_institution} onChange={(e) => set('finance_institution', e.target.value)}>
+              <SearchableSelect value={form.finance_institution} onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions, e.target.value, f.ca_id) }))}>
                 <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((f) => <option key={f}>{f}</option>)}
               </SearchableSelect>
             </div>
-            <div><FieldLabel required tipKey="L/C NO" className="text-red-600">L/C NO</FieldLabel><Input value={form.lc_no} onChange={(e) => set('lc_no', e.target.value)} placeholder="MGC-LC-2026-001" /></div>
+            <div><FieldLabel required tipKey="L/C NO">L/C NO</FieldLabel><Input value={form.lc_no} onChange={(e) => set('lc_no', e.target.value)} placeholder="MGC-LC-2026-001" /></div>
             <BankReferenceField value={form.bank_ref} onChange={(v) => set('bank_ref', v)} />
             <div><FieldLabel>NAME (auto)</FieldLabel><Input readOnly value={form.name ?? ''} placeholder="auto — running no. (สร้างเมื่อ Save)" className="bg-gray-50 text-muted" /></div>
             <div>
@@ -1675,7 +1903,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             <div>
               <FieldLabel required>CURRENCY</FieldLabel>
               <SearchableSelect value={form.currency} onChange={(e) => {
-                // เปลี่ยนสกุลเงิน → reset อัตราแลกเปลี่ยน: THB = 1 · ต่างชาติ = 0 (ให้ดึงเรทใหม่) · กันค่า 1 ของ THB ค้างมา
+                // เปลี่ยนสกุลเงิน → reset อัตราแลกเปลี่ยน: THB = 1 · ต่างชาติ = 0 (ให้ดึงเรทใหม่ของสกุลนั้น)
+                //   กันค่า 1 ของ THB ค้างมาเมื่อสลับไป USD
                 const cur = e.target.value;
                 setForm((f) => ({ ...f, currency: cur, conversion_rate: cur === 'THB' ? 1 : 0 }));
               }}>
@@ -1683,7 +1912,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               </SearchableSelect>
             </div>
             <div><FieldLabel required>{form.currency === 'THB' ? 'AMOUNT (THB)' : 'AMOUNT (FOREIGN)'}</FieldLabel><NumInput value={form.amount_foreign ?? 0} onChange={(v) => set('amount_foreign', v)} /></div>
-            {/* FX RATE — ซ่อนเมื่อสกุลเป็น THB (ไม่มีการแปลงค่าเงิน · เบื้องหลัง rate = 1) · คงช่องว่างให้ layout ไม่เลื่อน */}
+            {/* FX RATE — ซ่อนเมื่อสกุลเงินเป็น THB (ไม่มีการแปลงค่าเงิน) · เบื้องหลัง conversion_rate = 1 · คงช่องว่างไว้ให้ layout ไม่เลื่อน */}
             {form.currency === 'THB' ? (
               <div />
             ) : (
@@ -1691,7 +1920,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <FieldLabel required className="text-danger" tip="MoM 30Sep2026: อัตราแลกเปลี่ยนต้องอิงจาก NetSuite ตามสกุลเงิน + แบงก์ของสัญญา (เหมือนอัตราดอกเบี้ย) · รอ Reconfirm ว่าใช้เรทฝั่งไหน">FX RATE → THB 🔴</FieldLabel>
                 <div className="flex gap-2 items-center">
                   <div className="flex-1"><NumInput value={form.conversion_rate ?? 0} onChange={(v) => set('conversion_rate', v)} /></div>
-                  <Button type="button" size="sm" variant="outline" disabled={pullingFx} onClick={pullFxRate}>
+                  <Button type="button" size="sm" variant="outline" disabled={pullingFx || viewOnly} onClick={pullFxRate}>
                     {pullingFx ? 'กำลังดึง...' : '⬇ NetSuite'}
                   </Button>
                 </div>
@@ -1700,7 +1929,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 </p>
               </div>
             )}
-            {/* AMOUNT (THB EQUIV.) — ระบบคำนวณให้ · ซ่อนเมื่อ THB (ซ้ำกับ AMOUNT (THB) ด้านบน) */}
+            {/* ช่องนี้ระบบคำนวณให้เอง — เดิมแก้ได้ แต่พอเปิดรายการขึ้นมาใหม่จะถูกคำนวณทับเงียบๆ */}
+            {/* AMOUNT (THB EQUIV.) — ซ่อนเมื่อสกุลเป็น THB (ซ้ำกับ AMOUNT (THB) ด้านบน · rate=1) · คงช่องว่างไว้ให้ layout ไม่เลื่อน */}
             {form.currency === 'THB' ? <div /> : (
               <div><FieldLabel>AMOUNT (THB EQUIV.)</FieldLabel><NumInput value={form.amount ?? 0} onChange={() => {}} readOnly /><p className="text-[10px] text-muted mt-0.5 italic">ระบบคำนวณให้ = จำนวนเงินสกุลต่างประเทศ × อัตราแลกเปลี่ยน (แก้เองไม่ได้)</p></div>
             )}
@@ -1786,6 +2016,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
               </SearchableSelect>
               <p className="text-[10px] text-danger mt-0.5 italic">เลือกฐานการนับวัน (คิดอายุ/ดอกเบี้ย) — นับจากวันเปิด หรือวันเรือออก (เพิ่มตาม MoM · รอ Reconfirm)</p>
             </div>
+            {/* DEAL OF LENDING (DAYS) — เปิดให้กรอก (เดิมซ่อน) ใช้คำนวณ Expiry ของ sub-LC · เพิ่มใหม่ รอ Reconfirm */}
             <div>
               <FieldLabel className="text-red-600" tip="Deal of Lending (supplier credit) — คุม Maturity · Maturity = ฐาน(Departure/Issue) + DOL · แยกจาก Term (ที่คุม Expiry) · default 60 · MoM ไฟล์ 53 · รอ Reconfirm">DEAL OF LENDING (DAYS) 🔴</FieldLabel>
               <NumInput
@@ -1898,6 +2129,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 
             {splitOpen && (
               <div className="mt-3 rounded border border-brand/40 bg-brand/5 p-3 space-y-3">
+                {/* เลือกรถที่รับมอบใน lot นี้ (จากรถของสัญญาแม่) — ยอด lot = Σ ราคารถที่เลือก */}
                 <div>
                   <FieldLabel>เลือกรถที่รับมอบใน Lot นี้ *</FieldLabel>
                   {chassis.length === 0 ? (
@@ -1908,7 +2140,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                         <thead><tr><th className="w-8"></th><th>Chassis</th><th>Model</th><th>Sub model</th><th className="text-right">ราคา (THB)</th></tr></thead>
                         <tbody>
                           {chassis.map((c) => (
-                            <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSplitChassisIds((pp) => pp.includes(c.id) ? pp.filter((x) => x !== c.id) : [...pp, c.id])}>
+                            <tr key={c.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSplitChassisIds((p) => p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id])}>
                               <td className="text-center"><input type="checkbox" checked={splitChassisIds.includes(c.id)} readOnly /></td>
                               <td>{c.chassis_no || '—'}</td>
                               <td>{c.model || '—'}</td>
@@ -2038,7 +2270,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         {(() => {
           const foreign = form.amount_foreign ?? 0;
           const issueRate = form.conversion_rate ?? 0;
-          const settleRate = settleAlloc.avg || settleFxRate || issueRate;
+          // MoM ข้อ 5 — ยอดปิดมาจากการจัดสรรหลาย FX (เฉลี่ยถ่วงน้ำหนัก)
+          const settleRate = settleAlloc.avg || issueRate;
           const thbAtIssue = Math.round(foreign * issueRate * 100) / 100;
           const thbAtSettle = settleAlloc.totalThb || Math.round(foreign * settleRate * 100) / 100;
           const fxDiff = Math.round((thbAtSettle - thbAtIssue) * 100) / 100;
@@ -2069,7 +2302,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 </tbody>
               </table>
               <div><FieldLabel>SETTLEMENT DATE</FieldLabel><Input type="date" value={settleDate} onChange={(e) => setSettleDate(e.target.value)} /></div>
-              {/* MoM 30Sep2026 #8 ข้อ 5 — จัดสรรหลาย FX ตอนปิด */}
+
+              {/* MoM 30Sep2026 #8 ข้อ 5 — จัดสรรหลาย FX ตอนปิด (สีแดง) */}
               <div className="border border-danger/40 rounded p-3 bg-danger/5 space-y-2">
                 <div className="text-xs font-semibold text-danger">จัดสรรอัตราแลกเปลี่ยน (ใช้ตอนปิด LC) — ผูก FX ได้หลายสัญญา</div>
                 <div className="text-[11px] text-danger">ยอด {form.currency} ดึงจาก notional ของแต่ละ FX ให้อัตโนมัติ (แก้ได้) · ส่วนที่เหลือใช้ Spot · ระบบคิดอัตราเฉลี่ยถ่วงน้ำหนัก</div>
@@ -2137,8 +2371,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 }
 
 // แปลง "เศษส่วน" เช่น 3/4 เป็นตัวเลข · รองรับทศนิยมปกติด้วย (1.48) · คืน null ถ้าพาร์สไม่ได้
-function parseFractionPct(str: string): number | null {
-  const t = str.trim();
+function parseFractionPct(s: string): number | null {
+  const t = s.trim();
   if (t === '' || t === '-') return 0;
   const m = t.match(/^(-?\d*\.?\d+)\s*\/\s*(\d*\.?\d+)$/);
   if (m) {
@@ -2163,7 +2397,7 @@ function RateFracInput({ value, onChange }: { value: number; onChange: (n: numbe
       onFocus={(e) => { setFocused(true); setRaw(String(value ?? 0)); e.currentTarget.select(); }}
       onChange={(e) => {
         const next = e.target.value;
-        if (!/^[-\d./\s]*$/.test(next)) return;
+        if (!/^[-\d./\s]*$/.test(next)) return; // อนุญาตเฉพาะตัวเลข จุด ทับ
         setRaw(next);
         const p = parseFractionPct(next);
         if (p != null) onChange(p);
