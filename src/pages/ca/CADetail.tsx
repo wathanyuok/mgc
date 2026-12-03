@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { assertCanUseSubsidiary } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -210,6 +210,24 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
       })));
     }
   }, [existing]);
+
+  // Auto-expire: CA สถานะ Approved + เลยวันสิ้นสุด (end_date < วันนี้) → เปลี่ยนเป็น Expired อัตโนมัติ
+  //   (เหมือน MA · ไม่ cascade ถึงธุรกรรม — ธุรกรรมที่ยัง active ยังจัดการแยกได้)
+  const didCaAutoExpire = useRef(false);
+  useEffect(() => {
+    if (didCaAutoExpire.current || !existing?.main || !id) return;
+    const today = fmtDateISO(new Date());
+    if ((existing.main as any).status === 'Approved' && (existing.main as any).end_date && (existing.main as any).end_date < today) {
+      didCaAutoExpire.current = true;
+      (async () => {
+        const { error } = await supabase.from('credit_agreements').update({ status: 'Expired' }).eq('id', id);
+        if (!error) {
+          toast.success(`CA ครบกำหนด (วันสิ้นสุด ${fmtDate((existing.main as any).end_date)}) → Status → Expired อัตโนมัติ`);
+          qc.invalidateQueries({ queryKey: ['ca', id] });
+        }
+      })();
+    }
+  }, [existing, id]);
 
   // ---------- โควตาวงเงินที่สัญญาหลักจัดสรรให้แต่ละบริษัทย่อย ----------
   //
