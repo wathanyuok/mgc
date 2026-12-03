@@ -107,6 +107,7 @@ type Line = {
   contract_label: string;
   category: LineCategory;
   amount: number;
+  period?: number | null;   // งวดที่ดึงยอดมาจาก Schedule Calculate (ว่าง = กรอกเอง)
 };
 
 const newLine = (): Line => ({
@@ -115,7 +116,16 @@ const newLine = (): Line => ({
   contract_label: '',
   category: 'Interest',
   amount: 0,
+  period: null,
 });
+
+// ยอดของงวดตาม category (ดึงจากตารางผ่อน installment_schedules)
+function amtForCategory(r: { principal?: number; interest?: number; fee?: number }, cat: LineCategory): number {
+  if (cat === 'Principal') return r.principal ?? 0;
+  if (cat === 'Interest') return r.interest ?? 0;
+  if (cat === 'Fee') return r.fee ?? 0;
+  return 0; // Penalty — ไม่มีในตารางงวด กรอกเอง
+}
 
 type PickedBankLine = {
   id: string;
@@ -481,8 +491,13 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (!table) return [] as { id: string; code: string; label: string }[];
       // HP/Lease share `leases` table but filter by mode column
       const needsLeaseFilter = header.facility_type === 'HP' || header.facility_type === 'Lease';
-      const selectCols = needsLeaseFilter ? `id, ${labelCol}, status, mode` : `id, ${labelCol}, status`;
-      let query = supabase.from(table).select(selectCols).order(labelCol);
+      // P/N: เลขสัญญาของระบบอยู่ที่ name (running no.) · pn_number = เลขอ้างอิงแบงก์ (optional)
+      //      ดึงทั้งคู่มา coalesce กัน — กันโชว์ UUID เมื่อช่องใดช่องหนึ่งว่าง
+      const isPN = header.facility_type === 'PN';
+      const selectCols = needsLeaseFilter ? `id, ${labelCol}, status, mode`
+        : isPN ? 'id, name, pn_number, status'
+        : `id, ${labelCol}, status`;
+      let query = supabase.from(table).select(selectCols).order(isPN ? 'name' : labelCol);
       // 'Lease' ครอบทั้ง Leasing และ Leasing Other — ถ้ากรองแค่ 'other' ชนิดใหม่จะหายจากตัวเลือก
       if (header.facility_type === 'HP') query = query.eq('mode', 'hp');
       else if (header.facility_type === 'Lease') query = query.in('mode', ['lease', 'other']);
@@ -499,9 +514,32 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       return (data ?? [])
         .filter((r: any) => !CLOSED_STATUSES.includes(r.status))
         .map((r: any) => {
-          const code = String(r[labelCol] ?? r.id);
+          // P/N: name → pn_number → id สั้น · อื่นๆ: เลขสัญญา → id สั้น (ไม่โชว์ UUID ยาว)
+          const code = isPN
+            ? (String(r.name ?? '').trim() || String(r.pn_number ?? '').trim() || `PN-${String(r.id).slice(0, 8)}`)
+            : (String(r[labelCol] ?? '').trim() || String(r.id).slice(0, 8));
           return { id: r.id, code, label: `${code}${r.status ? ` · ${r.status}` : ''}` };
         });
+    },
+  });
+
+  // ── ดึงตารางงวด (Schedule Calculate) ของสัญญาที่เลือก — เพื่อเติมยอด Default รายงวด (MoM บ.351/383) ──
+  const lineFacilityIds = useMemo(
+    () => [...new Set(lines.map((l) => l.facility_id).filter(Boolean))],
+    [lines],
+  );
+  const { data: schedByFacility = {} } = useQuery<Record<string, any[]>>({
+    queryKey: ['rp-sched-by-facility', lineFacilityIds],
+    enabled: lineFacilityIds.length > 0,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('installment_schedules')
+        .select('facility_id, period, principal, interest, fee, payment, paid')
+        .in('facility_id', lineFacilityIds)
+        .order('period');
+      const map: Record<string, any[]> = {};
+      (data ?? []).forEach((r: any) => { (map[r.facility_id] ??= []).push(r); });
+      return map;
     },
   });
 
@@ -643,12 +681,13 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
   /**
    * ยอดดอกเบี้ยค้างจ่ายที่ "ล้าง 2197109 ได้จริง" ของสัญญาที่จัดสรรในใบนี้
    *
-   * กฎ: ล้าง 2197109 ได้ไม่เกินยอดคงค้างจริงในบัญชี 2197109 ส่วนเกินลงดอกเบี้ยจ่าย (5512110)
+   * กฎ (ตาม Prototype รอบแก้): ล้าง 2197109 ได้ไม่เกินยอดคงค้างจริงในบัญชี 2197109
    * ต้องอ่านจาก "ยอดจริงในบัญชี" (บรรทัด JE) ไม่ใช่จาก schedule เพราะระบบคิด accrued
    * ตามวันจริง (เช่น 9/30/31 วัน) ซึ่งไม่เท่ากับดอกเบี้ยคงที่ใน schedule
    *
    *   clearable = Σ(Cr − Dr) บัญชี 2197109 จากใบ Accrued ของสัญญา  (ใบกลับ Dr คืน หักออกเอง)
    *             − Σ(Dr) บัญชี 2197109 จากใบตัดชำระก่อนหน้าของสัญญา   (ที่เคยล้างไปแล้ว)
+   * ส่วนดอกเบี้ยที่จ่ายเกินยอดนี้ → ลงดอกเบี้ยจ่าย 5512110 แทน
    */
   const clearableAccruedFor = async (facilityIds: string[]): Promise<number> => {
     const accruedType = accruedSourceTypeFor(header.facility_type);
@@ -1502,6 +1541,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
               <tr>
                 <th>Contract ({header.facility_type})</th>
                 <th>Payment Category</th>
+                <th><span className="text-red-600">งวด (ดึงจากตาราง)</span></th>
                 <th className="text-right">Amount</th>
                 <th className="text-right">—</th>
               </tr>
@@ -1527,11 +1567,38 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
                     </SearchableSelect>
                   </td>
                   <td>
-                    <SearchableSelect value={l.category} onChange={(e) => updateLine(l.key, { category: e.target.value as LineCategory })}>
+                    <SearchableSelect value={l.category} onChange={(e) => {
+                      const cat = e.target.value as LineCategory;
+                      // เปลี่ยนประเภท แล้วถ้ามีงวดที่ดึงไว้ → เติมยอดใหม่ตามประเภท
+                      const rows = schedByFacility[l.facility_id] ?? [];
+                      const sr = l.period != null ? rows.find((r) => r.period === l.period) : null;
+                      updateLine(l.key, { category: cat, ...(sr ? { amount: round2(amtForCategory(sr, cat)) } : {}) });
+                    }}>
                       {LINE_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
                     </SearchableSelect>
                   </td>
+                  {/* งวด — เลือกแล้วดึงยอด Default จาก Schedule Calculate มาเติม Amount (แก้ทับได้) */}
+                  <td>
+                    <SearchableSelect
+                      value={l.period != null ? String(l.period) : ''}
+                      disabled={!l.facility_id || (schedByFacility[l.facility_id] ?? []).length === 0}
+                      onChange={(e) => {
+                        const rows = schedByFacility[l.facility_id] ?? [];
+                        const period = e.target.value ? Number(e.target.value) : null;
+                        const sr = period != null ? rows.find((r) => r.period === period) : null;
+                        updateLine(l.key, { period, ...(sr ? { amount: round2(amtForCategory(sr, l.category)) } : {}) });
+                      }}
+                    >
+                      <option value="">— กรอกเอง —</option>
+                      {(schedByFacility[l.facility_id] ?? []).map((r) => (
+                        <option key={r.period} value={r.period}>
+                          งวด {r.period}{r.paid ? ' (จ่ายแล้ว)' : ''} · ต้น {fmtMoney(r.principal)} · ดอก {fmtMoney(r.interest)}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                  </td>
                   <td className="text-right">
+                    {/* ค่าที่ดึงมาแก้ได้ (พิมพ์ทับ) — MoM บ.367/383 */}
                     <NumInput value={l.amount} onChange={(v) => updateLine(l.key, { amount: v })} decimals={2} className="text-right" />
                   </td>
                   <td className="text-right">
@@ -1549,7 +1616,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             </tbody>
             <tfoot>
               <tr className="bg-soft font-bold border-t-2 border-line">
-                <td colSpan={2} className="text-right">รวม</td>
+                <td colSpan={3} className="text-right">รวม</td>
                 <td className="text-right tabular-nums">{fmtMoney(totals.total)}</td>
                 <td />
               </tr>
