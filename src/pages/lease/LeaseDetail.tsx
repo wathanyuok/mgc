@@ -634,9 +634,15 @@ export function LeaseDetail({
     if (i >= 0) list[i] = { period, field, value }; else list.push({ period, field, value });
     setValue('schedule_overrides' as any, list, { shouldDirty: true });
   };
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (ต้อง Reverse JE ก่อน)
+  const clearManualOverrides = () => {
+    const kept = schedOverrides.filter((o) => !!postedPayPeriods?.get(o.period));
+    setValue('schedule_overrides' as any, kept, { shouldDirty: true });
+  };
+  const hasClearableOverrides = schedOverrides.some((o) => !postedPayPeriods?.get(o.period));
   // cell ที่พิมพ์ทับได้ — โหมดแก้ตารางเองแสดง NumInput (แดง = ถูกแก้) · ปกติแสดงตัวเลข
   const edCell = (period: number, field: string, computed: number, viewCls = '') =>
-    scheduleManual ? (
+    scheduleManual && !postedPayPeriods?.get(period) ? (
       <td className="text-right tabular-nums bg-amber-50">
         <div className="w-24 ml-auto">
           <NumInput
@@ -2622,9 +2628,16 @@ export function LeaseDetail({
                   <span className="text-red-600 font-medium">แก้ตารางเอง (ทุกคอลัมน์) — ให้ตรงใบธนาคาร</span>
                 </label>
                 {scheduleManual && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2 max-w-3xl">
-                    พิมพ์ทับค่ารายงวดได้ทุกช่อง (ค่างวด · VAT · ดอกเบี้ย · ตัดต้น · ยอดคงเหลือ ฯลฯ) · ค่าที่แก้แสดงเป็นสีแดง · ยอดรวม/ใบสำคัญ (JE)/ตารางที่บันทึก จะใช้ค่าหลังพิมพ์ทับทั้งหมด
-                  </p>
+                  <div className="flex items-start gap-2 mb-2">
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
+                      พิมพ์ทับค่ารายงวดได้ทุกช่อง (ค่างวด · VAT · ดอกเบี้ย · ตัดต้น · ยอดคงเหลือ ฯลฯ) · ค่าที่แก้แสดงเป็นสีแดง · ยอดรวม/ใบสำคัญ (JE)/ตารางที่บันทึก จะใช้ค่าหลังพิมพ์ทับทั้งหมด · งวดที่ลง JE แล้วล็อก
+                    </p>
+                    <button type="button" disabled={viewOnly || !savedLock.canEditFields || !hasClearableOverrides} onClick={clearManualOverrides}
+                      className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                      title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                      ล้างค่าที่แก้ทั้งหมด
+                    </button>
+                  </div>
                 )}
                 {isHP ? (
                   !hpSchedule || hpSchedule.rows.length === 0 ? (

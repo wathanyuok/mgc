@@ -508,6 +508,15 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // Save
   const userLabel = useCurrentUserLabel();
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE/ชำระดอกแล้วไว้ (ต้อง Reverse JE ก่อน)
+  const clearManualOverrides = () => {
+    setForm((f) => {
+      const kept = (((f as any).schedule_overrides ?? []) as any[]).filter(
+        (o) => !!postedAccruedPeriods?.get(o.period) || !!paidIntPeriods?.has(o.period),
+      );
+      return { ...f, schedule_overrides: kept } as any;
+    });
+  };
   const viewOnly = useReadOnly();
   // Fetch inherited segments (Subsidiary, RPT, Class) จาก parent CA → MA
   const [inheritedSeg, setInheritedSeg] = useState<InheritedSegments>({});
@@ -1487,9 +1496,21 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
             <span className="text-red-600 font-medium">แก้ตารางเอง (Installment / Principal / Interest)</span>
           </label>
           {scheduleManual && (
-            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2 max-w-3xl">
-              พิมพ์ทับค่างวด/ต้น/ดอกได้ · ค่างวด = ต้น + ดอก (auto) · ยอดคงเหลือไหลต่อเนื่อง
-            </p>
+            <div className="flex items-start gap-2 mb-2 max-w-3xl">
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
+                พิมพ์ทับค่างวด/ต้น/ดอกได้ · ค่างวด = ต้น + ดอก (auto) · ยอดคงเหลือไหลต่อเนื่อง
+              </p>
+              {(() => {
+                const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !(postedAccruedPeriods?.get(o.period) || paidIntPeriods?.has(o.period)));
+                return (
+                  <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
+                    className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                    ล้างค่าที่แก้ทั้งหมด
+                  </button>
+                );
+              })()}
+            </div>
           )}
           {scheduleManual && Math.abs(manualResidual) > 0.01 && (
             <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded p-2 mb-2 max-w-3xl">
@@ -1556,6 +1577,8 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <td className="text-right text-muted">–</td>
                   </tr>
                   {schedule.map((r, idx) => {
+                    // งวดที่ลง JE (accrued) หรือชำระดอกแล้ว → ล็อก ห้ามแก้ (Reverse JE ก่อน)
+                    const loanPosted = !!postedAccruedPeriods?.get(r.period) || !!paidIntPeriods?.has(r.period);
                     const eomDate = (() => {
                       const d = new Date(r.endDate);
                       return fmtDateISO(new Date(d.getFullYear(), d.getMonth() + 1, 0));
@@ -1579,7 +1602,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                         <td>{fmtDate(r.startDate)}</td>
                         <td>{fmtDate(r.endDate)}</td>
                         <td className="text-right tabular-nums">{r.days || '—'}</td>
-                        {scheduleManual && r.period > 0 ? (
+                        {scheduleManual && r.period > 0 && !loanPosted ? (
                           <>
                             <td className="text-right tabular-nums font-medium"><NumInput className={SCHED_EDIT_CLS} value={round2(r.installment)} decimals={2} onChange={(v: number) => setOverride(r.period, 'principal', round2(v - r.interest))} /></td>
                             <td className="text-right tabular-nums text-emerald-700"><NumInput className={SCHED_EDIT_CLS} value={round2(r.principal)} decimals={2} onChange={(v: number) => setOverride(r.period, 'principal', v)} /></td>

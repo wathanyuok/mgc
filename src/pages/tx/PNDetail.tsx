@@ -186,6 +186,13 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { ...f, schedule_overrides: list } as any;
     });
   };
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (ต้อง Reverse JE ก่อน)
+  const clearManualOverrides = () => {
+    setForm((f) => {
+      const kept = (((f as any).schedule_overrides ?? []) as any[]).filter((o) => !!pnAccruedPeriods?.get(o.period));
+      return { ...f, schedule_overrides: kept } as any;
+    });
+  };
 
   const schedule = useMemo(
     () => buildPNSchedule(form.amount, form.rate_cards as RateCard[], form.transaction_date, form.maturity_date ?? form.transaction_date, scheduleManual ? ((form as any).schedule_overrides ?? []) : undefined),
@@ -667,9 +674,21 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
             <span className="text-red-600 font-medium">แก้ตารางเอง (Interest Paid / Principal Bal. / Interest Bal.)</span>
           </label>
           {scheduleManual && (
-            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2">
-              พิมพ์ทับได้: ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
-            </p>
+            <div className="flex items-start gap-2 mb-2">
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
+                พิมพ์ทับได้: ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
+              </p>
+              {(() => {
+                const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !pnAccruedPeriods?.get(o.period));
+                return (
+                  <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
+                    className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                    ล้างค่าที่แก้ทั้งหมด
+                  </button>
+                );
+              })()}
+            </div>
           )}
           <div className="overflow-x-auto">
           <table className="table-base">
@@ -696,7 +715,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <td>{p.period === 0 ? fmtDate(p.endDate) : fmtDate(p.endDate)}</td>
                   <td className="text-right tabular-nums">{p.days || '—'}</td>
                   <td className="text-right tabular-nums">{p.rate ? p.rate.toFixed(2) : '—'}</td>
-                  {scheduleManual && p.period > 0 ? (
+                  {scheduleManual && p.period > 0 && !pnAccruedPeriods?.get(p.period) ? (
                     <>
                       <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(p.interestPaid)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', v)} /></td>
                       <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(p.principalBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'principalBalance', v)} /></td>

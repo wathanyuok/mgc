@@ -330,6 +330,14 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { ...f, schedule_overrides: list } as any;
     });
   };
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (accrued/curtail) ต้อง Reverse JE ก่อน
+  const periodPosted = (period: number) => !!postedPeriods?.get(`FP_ACCRUED:${period}`) || !!postedPeriods?.get(`FP_CURTAIL:${period}`);
+  const clearManualOverrides = () => {
+    setForm((f) => {
+      const kept = (((f as any).schedule_overrides ?? []) as any[]).filter((o) => periodPosted(o.period));
+      return { ...f, schedule_overrides: kept } as any;
+    });
+  };
 
   const schedule = useMemo<FPSchedulePeriod[]>(
     () =>
@@ -1155,9 +1163,21 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
             <span className="text-red-600 font-medium">แก้ตารางเอง (Curtailment / Interest / Principal Bal. / Interest Bal.)</span>
           </label>
           {scheduleManual && (
-            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2 max-w-3xl">
-              พิมพ์ทับได้: ยอดลดต้น (Curtailment) · ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดที่ลงบัญชีแล้วแก้ไม่ได้ · งวดสุดท้ายระบบปิดยอดให้
-            </p>
+            <div className="flex items-start gap-2 mb-2">
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
+                พิมพ์ทับได้: ยอดลดต้น (Curtailment) · ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดที่ลงบัญชีแล้วแก้ไม่ได้ · งวดสุดท้ายระบบปิดยอดให้
+              </p>
+              {(() => {
+                const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !periodPosted(o.period));
+                return (
+                  <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
+                    className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                    ล้างค่าที่แก้ทั้งหมด
+                  </button>
+                );
+              })()}
+            </div>
           )}
           {schedule.length === 0 ? (
             <div className="bg-soft border border-line rounded p-6 text-center text-muted text-sm">
