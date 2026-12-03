@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { removalBlockedReason } from '@/lib/ma-allocation';
 import { assertCanUseSubsidiary } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
@@ -175,6 +175,24 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
       setGuarRemark((existing.ma as any).guarantee_remark ?? '');
     }
   }, [existing]);
+
+  // Auto-expire: MA สถานะ Approved + เลยวันสิ้นสุด (end_date < วันนี้) → เปลี่ยนเป็น Expired อัตโนมัติ
+  //   (MA ไม่มีภาระผูกพันนอกงบ จึงแค่ flip สถานะ · ไม่ cascade ถึง CA — CA มี auto-expire ของตัวเอง)
+  const didAutoExpire = useRef(false);
+  useEffect(() => {
+    if (didAutoExpire.current || !existing?.ma || !id) return;
+    const today = fmtDateISO(new Date());
+    if ((existing.ma as any).status === 'Approved' && (existing.ma as any).end_date && (existing.ma as any).end_date < today) {
+      didAutoExpire.current = true;
+      (async () => {
+        const { error } = await supabase.from('master_agreements').update({ status: 'Expired' }).eq('id', id);
+        if (!error) {
+          toast.success(`MA ครบกำหนด (วันสิ้นสุด ${fmtDate((existing.ma as any).end_date)}) → Status → Expired อัตโนมัติ`);
+          qc.invalidateQueries({ queryKey: ['ma', id] });
+        }
+      })();
+    }
+  }, [existing, id]);
 
   // ยอดใช้วงเงินรายบริษัทย่อย — รวมจากวงเงินจริงที่อยู่ใต้สัญญาหลักนี้ ไม่ใช่ตัวเลขที่คนพิมพ์
   // เดิมเป็นช่องให้พิมพ์เอง ยอดใช้วงเงินของสัญญาหลักจึงเป็นค่าที่คนกรอก ไม่ใช่ยอดที่ธุรกรรมใช้จริง
