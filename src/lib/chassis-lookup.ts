@@ -203,7 +203,8 @@ export async function checkChassisConflict(
     const { data, error } = await supabase
       .from('loan_chassis')
       .select('chassis_no, loan_id')
-      .eq('chassis_no', chassisNo);
+      .eq('chassis_no', chassisNo)
+      .neq('status', 'Returned');   // รถปิดแล้ว (ขายออก) → ปล่อยว่าง ใช้สัญญาอื่นได้
     if (error) {
       console.warn('[Chassis Conflict — Loan] table missing or RLS:', error.message);
     } else if (data && data.length > 0) {
@@ -231,7 +232,8 @@ export async function checkChassisConflict(
     const { data, error } = await supabase
       .from('fp_chassis')
       .select('chassis_no, fp_id')
-      .eq('chassis_no', chassisNo);
+      .eq('chassis_no', chassisNo)
+      .neq('status', 'Returned');   // รถปิดแล้ว (ขายออก) → ปล่อยว่าง ใช้สัญญาอื่นได้
     if (error) {
       console.warn('[Chassis Conflict — FP] table missing or RLS:', error.message);
     } else if (data && data.length > 0) {
@@ -264,7 +266,7 @@ export async function checkChassisConflict(
       if (excludeContractId && pn.id === excludeContractId) return;
       if (!isChassisHolderOpen(pn.status)) return;
       const list = Array.isArray(pn.chassis_list) ? pn.chassis_list : [];
-      const found = list.some((c: any) => c && c.chassis_no === chassisNo);
+      const found = list.some((c: any) => c && c.chassis_no === chassisNo && c.status !== 'Returned');   // รถปิดแล้วใน PN → ปล่อยว่าง
       if (found) {
         const bank = (pn.finance_institution as string | undefined) ?? '';
         conflicts.push({
@@ -280,7 +282,8 @@ export async function checkChassisConflict(
     const { data, error } = await supabase
       .from('lc_chassis')
       .select('chassis_no, lc_id')
-      .eq('chassis_no', chassisNo);
+      .eq('chassis_no', chassisNo)
+      .neq('status', 'Returned');   // รถปิดแล้ว (ขายออก) → ปล่อยว่าง ใช้สัญญาอื่นได้
     if (error) {
       console.warn('[Chassis Conflict — LC] table missing or RLS:', error.message);
     } else if (data && data.length > 0) {
@@ -308,7 +311,8 @@ export async function checkChassisConflict(
     const { data, error } = await supabase
       .from('tr_chassis')
       .select('chassis_no, tr_id')
-      .eq('chassis_no', chassisNo);
+      .eq('chassis_no', chassisNo)
+      .neq('status', 'Returned');   // รถปิดแล้ว (ขายออก) → ปล่อยว่าง ใช้สัญญาอื่นได้
     if (error) {
       console.warn('[Chassis Conflict — TR] table missing or RLS:', error.message);
     } else if (data && data.length > 0) {
