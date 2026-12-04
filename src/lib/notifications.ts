@@ -661,7 +661,8 @@ async function getChassisSoldNotifications(): Promise<NotiPart> {
   const { data: sold, error } = await supabase
     .from('fp_chassis')
     .select('id, fp_id, chassis_no, sold_date, amount')
-    .not('sold_date', 'is', null);
+    .not('sold_date', 'is', null)
+    .neq('status', 'Returned');   // ปิดรถแล้ว (Returned) → ไม่นับเป็น "ขายแล้วยังไม่ปิด" อีก · แจ้งเตือนหาย
   if (error) return { items, errors: [`ดึงข้อมูลรถที่ขายแล้วไม่สำเร็จ (${error.message})`] };
   const rows = (sold ?? []) as any[];
   if (rows.length === 0) return { items, errors };
