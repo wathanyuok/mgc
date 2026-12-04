@@ -1438,16 +1438,11 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
               </div>
               <div>
                 <FieldLabel>สถานะเช็ค</FieldLabel>
-                <SearchableSelect
-                  value={chequeInfo.cheque_status}
-                  onChange={(e) => editCheque((c) => ({ ...c, cheque_status: e.target.value as ChequeInfo['cheque_status'] }))}
-                >
-                  <option value="Pending">Pending</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Issued">Issued</option>
-                  <option value="Cleared">Cleared</option>
-                  <option value="Cancelled">Cancelled</option>
-                </SearchableSelect>
+                {/* สถานะเช็คเป็น lifecycle ฝั่ง AP/NetSuite (Pending→Approved→Issued→Cleared) — sync มาจาก NetSuite · L&L แก้ไม่ได้ */}
+                <div className="h-9 px-3 flex items-center rounded border border-line bg-gray-50 text-sm text-ink">
+                  {chequeInfo.cheque_status}
+                </div>
+                <p className="text-[10px] text-muted italic mt-0.5">อัปเดตจาก NetSuite (AP) · ฝั่ง L&L แก้ไม่ได้</p>
               </div>
             </div>
             {/* เดิมข้อความชี้ไปที่แท็บซึ่งไม่มีอยู่จริงในระบบ */}
