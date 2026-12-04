@@ -5,9 +5,9 @@
 //       → user กด "ยืนยันนำเข้า" ค่อย onImport ทับฟอร์ม · กัน PO ผิดคันทับข้อมูลเดิมเงียบๆ
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { CloudDownload, Loader2, Check } from 'lucide-react';
+import { CloudDownload, Loader2, Check, Search } from 'lucide-react';
 import { FieldLabel, Modal, Button } from '@/components/ui';
-import { fetchNetSuitePO, type NetSuitePO } from '@/lib/netsuite-po';
+import { fetchNetSuitePO, fetchNetSuitePOList, type NetSuitePO } from '@/lib/netsuite-po';
 import { cn } from '@/lib/cn';
 
 const fmtNum = (n: number) => n.toLocaleString('en-US');
@@ -39,6 +39,30 @@ export function PORefImport({
   const [loading, setLoading] = useState(false);
   const [imported, setImported] = useState<NetSuitePO | null>(null);
   const [preview, setPreview] = useState<NetSuitePO | null>(null);
+  // Lookup PO (Pull-all) — modal เลือก PO จากรายการ NetSuite (ไม่ต้องพิมพ์เลข)
+  const [showLookup, setShowLookup] = useState(false);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [poList, setPoList] = useState<NetSuitePO[]>([]);
+
+  const openLookup = async () => {
+    setShowLookup(true); setLookupLoading(true); setLookupQuery('');
+    try {
+      setPoList(await fetchNetSuitePOList());
+    } catch (e: any) {
+      toast.error(e.message ?? 'ดึงรายการ PO ไม่สำเร็จ');
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+  // เลือก PO จาก modal → เปิด preview (ใช้ flow ยืนยันเดิม)
+  const pickPO = (po: NetSuitePO) => { setShowLookup(false); onChange(po.po_no); setPreview(po); setImported(null); };
+  const lookupFiltered = poList.filter((p) => {
+    const q = lookupQuery.trim().toLowerCase();
+    if (!q) return true;
+    return p.po_no.toLowerCase().includes(q) || p.vendor.toLowerCase().includes(q)
+      || p.chassis.some((c) => c.chassis_no.toLowerCase().includes(q) || (c.model ?? '').toLowerCase().includes(q));
+  });
 
   // ขั้นที่ 1 — ดึง PO มาเปิด preview (ยังไม่ทับฟอร์ม)
   const doFetch = async () => {
@@ -110,6 +134,19 @@ export function PORefImport({
 
         <button
           type="button"
+          onClick={openLookup}
+          disabled={locked}
+          title="เปิดรายการ PO จาก NetSuite แล้วเลือก — ไม่ต้องพิมพ์เลข"
+          className={cn(
+            'flex shrink-0 items-center gap-1.5 whitespace-nowrap border-l border-gray-200 px-3 text-[13px] font-medium text-brand transition hover:bg-brand-light',
+            locked && 'cursor-not-allowed opacity-50 hover:bg-transparent',
+          )}
+        >
+          <Search size={14} /> เลือกจากรายการ
+        </button>
+
+        <button
+          type="button"
           onClick={doFetch}
           disabled={locked}
           title="ดึงข้อมูล vendor · เลขตัวถัง · ยอดเงิน จาก NetSuite มาแสดงตรวจก่อนนำเข้า"
@@ -144,6 +181,62 @@ export function PORefImport({
             : 'เว้นว่าง = คีย์ข้อมูลเองตามปกติ · PO 1 เลขใช้สร้างได้ 1 รายการ'}
         </p>
       )}
+
+      {/* ── Lookup PO (Pull-all) — เลือกจากรายการ NetSuite ── */}
+      <Modal
+        open={showLookup}
+        onClose={() => setShowLookup(false)}
+        title="เลือก PO จาก NetSuite"
+        size="lg"
+        footer={<Button variant="ghost" onClick={() => setShowLookup(false)}>ปิด</Button>}
+      >
+        <div className="space-y-3">
+          <input
+            autoFocus
+            value={lookupQuery}
+            onChange={(e) => setLookupQuery(e.target.value)}
+            placeholder="ค้นหา เลข PO / vendor / รุ่นรถ / เลขตัวถัง"
+            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-brand"
+          />
+          {lookupLoading ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-gray-400">
+              <Loader2 size={16} className="animate-spin" /> กำลังดึงรายการ PO...
+            </div>
+          ) : lookupFiltered.length === 0 ? (
+            <div className="py-8 text-center text-sm text-gray-400">ไม่พบ PO ตรงตามคำค้น</div>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-gray-200">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-[12px] text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">PO No.</th>
+                    <th className="px-3 py-2 text-left font-medium">Vendor</th>
+                    <th className="px-3 py-2 text-right font-medium">จำนวนคัน</th>
+                    <th className="px-3 py-2 text-right font-medium">ยอดรวม</th>
+                    <th className="px-3 py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {lookupFiltered.map((p) => (
+                    <tr key={p.po_no} className="border-t border-gray-100 hover:bg-brand-light/40">
+                      <td className="px-3 py-2 font-mono text-[12.5px]">{p.po_no}</td>
+                      <td className="px-3 py-2">{p.vendor}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{p.chassis.length}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.amount)}</td>
+                      <td className="px-3 py-2 text-right">
+                        <Button variant="primary" size="sm" onClick={() => pickPO(p)}>เลือก</Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="text-[11px] text-gray-400">
+            เลือก PO → เปิดหน้าตรวจก่อนนำเข้า (ตรวจ vendor · รถ · ยอด แล้วยืนยัน) · ไม่ต้องพิมพ์เลข PO เอง
+          </p>
+        </div>
+      </Modal>
 
       {/* ── หน้าตรวจก่อนนำเข้า (Preview) ── */}
       <Modal

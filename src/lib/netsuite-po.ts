@@ -76,6 +76,24 @@ export async function fetchNetSuitePO(poNo: string): Promise<NetSuitePO> {
   throw err;
 }
 
+/**
+ * ดึง "รายการ PO" จาก NetSuite (โหมด List · Pull-all) — ใช้กับปุ่ม "เลือก PO จาก NetSuite" (modal)
+ * STUB: ตอนนี้คืน MOCK_POS · Production: GET /purchaseorder?status=open → map รายการ
+ *   excludePoRefs = po_ref ที่นำเข้าแล้ว (หน้าแม่ส่งมากรองออก) → เหลือเฉพาะใบที่ยังไม่ทำ
+ */
+export async function fetchNetSuitePOList(opts?: { query?: string; excludePoRefs?: string[] }): Promise<NetSuitePO[]> {
+  await new Promise((r) => setTimeout(r, 300)); // จำลอง network latency
+  const ex = new Set((opts?.excludePoRefs ?? []).map((s) => s.trim().toLowerCase()));
+  const q = (opts?.query ?? '').trim().toLowerCase();
+  return MOCK_POS.filter((p) => {
+    if (ex.has(p.po_no.toLowerCase())) return false;
+    if (!q) return true;
+    return p.po_no.toLowerCase().includes(q)
+      || p.vendor.toLowerCase().includes(q)
+      || p.chassis.some((c) => c.chassis_no.toLowerCase().includes(q) || (c.model ?? '').toLowerCase().includes(q));
+  });
+}
+
 /** @deprecated ยกเลิกแล้ว — ตาม MoM (PO lot) "PO ซ้ำในแบงก์เดียวกันได้" · ไม่ต้องเรียกตัวนี้อีก
  *  (เดิม BR-PN-024 ห้าม PO ซ้ำ · unique index ถูก drop ใน migration 0151) */
 export async function assertPORefUnique(poNo: string, excludeTable?: string, excludeId?: string | null) {
