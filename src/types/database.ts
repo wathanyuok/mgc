@@ -345,6 +345,12 @@ export interface FloorPlan {
   vendor: string | null;
   curtail_type: string | null;
   schedule_mode: 'bmw' | 'other';
+  // ยอดลดต้นต่อคันต่องวดที่แก้เอง (override) — ว่าง = ใช้ค่าตั้งต้น (ยอดเบิกคัน × %)
+  curtail_chassis?: { period: number; chassis_no: string; amount: number }[];
+  // บันทึกการลงบัญชี (JE) ลดต้นรายคัน — งวดไหน คันไหน posted แล้ว + เลข JE
+  curtail_chassis_posted?: { period: number; chassis_no: string; je_id: string }[];
+  schedule_manual?: boolean;    // แก้ตารางรายงวดเอง (แบบ Loan/PN) · migration 0132
+  schedule_overrides?: { period: number; interest?: number; curtailAmount?: number; principalBalance?: number }[];
   start_date: string;
   end_date: string | null;
   transaction_date: string | null;

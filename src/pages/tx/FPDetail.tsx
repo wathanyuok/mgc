@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
 import { filterCaOptions } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Plus, RefreshCw, Repeat2, Save, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
@@ -25,7 +25,6 @@ import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-
 import { assertWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
-import { LookupChassisModal } from '@/components/shared/LookupChassisModal';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { Section } from '@/components/tx/Section';
@@ -114,7 +113,7 @@ async function buildAndPostDrawdownJE(
   return je;
 }
 
-type Form = Omit<FloorPlan, 'id' | 'created_at' | 'updated_at'> & { schedule_manual?: boolean; schedule_overrides?: any[] };
+type Form = Omit<FloorPlan, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
   fp_no: '',
@@ -122,9 +121,10 @@ const blank: Form = {
   ca_id: null,
   finance_institution: '',
   vendor: null,
-  curtail_type: null,
   schedule_mode: 'bmw',
-  schedule_manual: false, schedule_overrides: [],
+  curtail_type: null,
+  curtail_chassis: [],
+  curtail_chassis_posted: [],
   start_date: fmtDateISO(new Date()),
   end_date: null,
   transaction_date: fmtDateISO(new Date()),
@@ -144,6 +144,8 @@ const blank: Form = {
   acct_cards: [],
   cap_pct: 80,
   bank_ref: null,
+  schedule_manual: false,
+  schedule_overrides: [],
 };
 
 const statusVariant: Record<string, any> = {
@@ -230,7 +232,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from('credit_agreements')
-        .select('id, ca_name, contract_number, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
+        .select('id, ca_name, contract_number, finance_institution, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
         .order('ca_name');
       if (error) {
         console.error('FP CA options query error:', error);
@@ -317,9 +319,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     [chassis],
   );
 
-  // Schedule — ใช้ chassisSum เป็นฐานต้นเงิน (Drawdown amount) ตาม MoM
-  // แก้ตารางเอง — Curtailment/ดอก/เงินต้นคงเหลือ รายงวด ให้ตรงใบธนาคาร (migration 0132)
-  const round2 = (n: number) => Math.round(n * 100) / 100;
+  // แก้ตารางเอง (แบบ Loan/PN) — ดอก/ลดต้น/เงินต้นคงเหลือ รายงวด ให้ตรงใบธนาคาร
   const scheduleManual = !!(form as any).schedule_manual;
   const setOverride = (period: number, field: 'interest' | 'curtailAmount' | 'principalBalance', v: number) => {
     setForm((f) => {
@@ -339,19 +339,72 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     });
   };
 
-  const schedule = useMemo<FPSchedulePeriod[]>(
-    () =>
-      buildFPSchedule(
-        chassisSum,
-        form.rate_cards as RateCard[],
-        form.transaction_date ?? form.start_date,
-        form.maturity_date ?? form.end_date ?? '',
-        form.schedule_mode,
-        milestones,
-        scheduleManual ? ((form as any).schedule_overrides ?? []) : undefined,
-      ),
-    [chassisSum, form.rate_cards, form.transaction_date, form.start_date, form.maturity_date, form.end_date, form.schedule_mode, milestones, scheduleManual, (form as any).schedule_overrides],
-  );
+  // รถที่ยังเป็นหลักประกัน (ไม่นับ Returned) — ใช้แตก Curtailment รายคัน
+  const activeChassis = useMemo(() => chassis.filter((c) => c.status !== 'Returned'), [chassis]);
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  // ยอดลดต้นของคัน c ในงวด period: ใช้ค่าที่แก้เอง (override) ถ้ามี · ไม่งั้น = ยอดเบิกคัน × %
+  const getChassisCurtail = (period: number, chassisNo: string, amount: number, pct: number): number => {
+    const ov = ((form as any).curtail_chassis as any[] ?? []).find((o) => o.period === period && o.chassis_no === chassisNo);
+    return ov ? Number(ov.amount) : round2((amount * pct) / 100);
+  };
+  // ── ลงบัญชีลดต้นรายคัน (MoM "มาเป็นอันๆ" บ.593) ──
+  const curtailPostedList = (): { period: number; chassis_no: string; je_id: string }[] =>
+    ((form as any).curtail_chassis_posted ?? []) as any[];
+  const chassisCurtailPosted = (period: number, chassisNo: string) =>
+    curtailPostedList().find((p) => p.period === period && p.chassis_no === chassisNo);
+  const anyChassisCurtailPosted = (period: number) =>
+    curtailPostedList().some((p) => p.period === period);
+
+  // แก้ยอดลดต้นรายคัน (ตัดบางส่วนได้ · MoM บ.1699)
+  const setChassisCurtail = (period: number, chassisNo: string, amount: number) => {
+    setForm((f) => {
+      const list = [...(((f as any).curtail_chassis ?? []) as any[])];
+      const i = list.findIndex((o) => o.period === period && o.chassis_no === chassisNo);
+      if (i >= 0) list[i] = { ...list[i], amount };
+      else list.push({ period, chassis_no: chassisNo, amount });
+      return { ...f, curtail_chassis: list } as any;
+    });
+  };
+
+  // Schedule — 2 pass: (1) base หา %/งวดลดต้น (2) รวมยอดลดต้นรายคันต่องวด → override ยอดงวด
+  const schedule = useMemo<FPSchedulePeriod[]>(() => {
+    const base = buildFPSchedule(
+      chassisSum,
+      form.rate_cards as RateCard[],
+      form.transaction_date ?? form.start_date,
+      form.maturity_date ?? form.end_date ?? '',
+      form.schedule_mode,
+      milestones,
+    );
+    // ยอดลดต้นต่องวด = Σ รายคัน (override ?? ยอดเบิก×%) — ให้ "ตัดรายคัน" ไหลเข้าเงินต้นรวม
+    const curtailOv = base
+      .filter((r) => r.curtailPct > 0)
+      .map((r) => ({
+        period: r.period,
+        curtailAmount: round2(activeChassis.reduce((s, c) => s + getChassisCurtail(r.period, c.chassis_no, c.amount ?? 0, r.curtailPct), 0)),
+      }));
+    // รวมกับ override ที่ผู้ใช้แก้เอง (ดอก/เงินต้น) เฉพาะโหมดแก้ตารางเอง
+    const manualOv = scheduleManual ? ((form as any).schedule_overrides ?? []) : [];
+    const merged = new Map<number, any>();
+    for (const o of [...curtailOv, ...manualOv]) merged.set(o.period, { ...(merged.get(o.period) ?? { period: o.period }), ...o });
+    return buildFPSchedule(
+      chassisSum,
+      form.rate_cards as RateCard[],
+      form.transaction_date ?? form.start_date,
+      form.maturity_date ?? form.end_date ?? '',
+      form.schedule_mode,
+      milestones,
+      [...merged.values()],
+    );
+  }, [chassisSum, form.rate_cards, form.transaction_date, form.start_date, form.maturity_date, form.end_date, form.schedule_mode, milestones, scheduleManual, (form as any).schedule_overrides, (form as any).curtail_chassis, activeChassis]);
+  // งวดที่กดดู "รายคัน" อยู่ (แตกใต้แถวในตาราง Schedule)
+  const [curtailExpanded, setCurtailExpanded] = useState<Set<number>>(new Set());
+  const toggleCurtailRow = (period: number) => setCurtailExpanded((s) => {
+    const n = new Set(s);
+    if (n.has(period)) n.delete(period); else n.add(period);
+    return n;
+  });
 
   const totalInt = useMemo(() => fpTotalInterest(schedule), [schedule]);
   const totalCurtail = useMemo(() => fpTotalCurtailment(schedule), [schedule]);
@@ -392,16 +445,19 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`FP สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('FP', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      await assertCaDateCoverage(form.ca_id, form.transaction_date);
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
       // B2: form.amount = เพดาน Facility, chassisSum = Drawdown ปัจจุบัน
       if (!form.amount || form.amount <= 0) throw new Error('กรอก AMOUNT (เพดาน Facility) ก่อน Save');
       // ใส่ 0 แล้วช่องจะเก็บเป็นค่าว่าง — เดิมบันทึกผ่านไปได้ ทำให้ไม่มีวันครบกำหนดและไม่มีตารางงวด
       if (!form.term_days || form.term_days <= 0) throw new Error('จำนวนวันตามเทอม (TERM) ต้องมากกว่า 0');
+      if (chassisSum > form.amount) {
+        throw new Error(`ผลรวมราคารถ (${chassisSum.toLocaleString()}) เกินเพดาน AMOUNT (${form.amount.toLocaleString()}) — ลด chassis หรือเพิ่มเพดาน`);
+      }
       // บังคับเลือกประเภทรถ (Curtailment Type) เมื่อผู้จำหน่ายมีให้เลือก — ไม่ auto ชุดล่าสุด
       if (form.schedule_mode === 'bmw' && availableCurtailTypes.length > 0 && !((form as any).curtail_type ?? '').trim()) {
         throw new Error('เลือกประเภทรถ (Curtailment Type) ก่อน — ผู้จำหน่ายรายนี้มีตารางลดต้นหลายชุด');
-      }
-      if (chassisSum > form.amount) {
-        throw new Error(`ผลรวมราคารถ (${chassisSum.toLocaleString()}) เกินเพดาน AMOUNT (${form.amount.toLocaleString()}) — ลด chassis หรือเพิ่มเพดาน`);
       }
 
       // A5 (MoM §12.1) — Past Deals = ห้ามแก้ schedule_mode / transaction_date / start_date
@@ -478,11 +534,11 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (fpPlaceholders.length > 0) {
         toast.info(`📝 ใส่ chassis '000' ให้ ${fpPlaceholders.length} แถว · กลับมาแก้ภายหลังเมื่อรถมาถึง`, { duration: 5000 });
       }
-      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'floor_plans', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'floor_plans', id });
       const payload: any = { ...toDbPayload(form), used_amount: chassisSum, total_amount: form.amount, updated_by: userLabel };
+      // แก้ตารางเอง: ส่ง column ใหม่เฉพาะเมื่อเปิดใช้ (กันพังก่อนรัน migration 0132)
       if (!(form as any).schedule_manual) { delete payload.schedule_manual; delete payload.schedule_overrides; }
       let fpId = id;
       if (mode === 'new') {
@@ -498,19 +554,21 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       // Replace chassis
       await supabase.from('fp_chassis').delete().eq('fp_id', fpId!);
       if (chassis.length > 0) {
+        // Multi-PO / VAT: ใส่ column ใหม่เฉพาะเมื่อมีข้อมูล (กันก่อนรัน migration ไม่พึ่ง column)
+        const hasPoRef = chassis.some((c) => c.po_ref);
+        const hasVat = chassis.some((c) => c.price_ex_vat != null || c.vat_amount != null);
         const rows = chassis.map((c, i) => ({
           fp_id: fpId!,
           chassis_no: c.chassis_no,
           invoice: c.invoice ?? null,
-          po_ref: c.po_ref ?? null,
+          ...(hasPoRef ? { po_ref: c.po_ref ?? null } : {}),
+          ...(hasVat ? { price_ex_vat: c.price_ex_vat ?? null, vat_amount: c.vat_amount ?? null } : {}),
           engine_no: c.engine_no,
           model: c.model,
           receive_date: c.receive_date,
           amount: c.amount,
           // A6 — snapshot ราคารถตอน Lookup; fallback = amount เพื่อ backward compat
           chassis_price: c.chassis_price ?? c.amount,
-          price_ex_vat: c.price_ex_vat ?? null,
-          vat_amount: c.vat_amount ?? null,
           curtail_id: c.curtail_id,
           status: c.status,
           sort_order: i,
@@ -578,7 +636,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('journal_entries')
-        .select('id, je_number, status, is_reversal, reversed_by_je_id, total_dr, total_cr, je_date, description')
+        .select('id, je_number, status, is_reversal, total_dr, total_cr, je_date, description')
         .eq('source_type', 'FP_DRAWDOWN')
         .eq('source_id', id!)
         .order('created_at', { ascending: false });
@@ -587,10 +645,8 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
   });
 
   // ── Has active (Posted, non-reversal) JE? ──
-  // ใบที่ "ยังมีผลจริง" = Posted · ไม่ใช่ใบกลับรายการ · และยังไม่ถูกกลับรายการ (reversed_by_je_id ว่าง)
-  // ใบเดิมที่ regenerate ไปแล้ว (คง Posted พร้อม link) จึงไม่นับเป็น active อีก
   const hasActiveJE = useMemo(
-    () => (fpJEs ?? []).some((j: any) => j.status === 'Posted' && !j.is_reversal && !j.reversed_by_je_id),
+    () => (fpJEs ?? []).some((j: any) => j.status === 'Posted' && !j.is_reversal),
     [fpJEs],
   );
 
@@ -609,15 +665,14 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       const totalAp = totalInv;
       if (totalAp <= 0) throw new Error('Chassis ต้องมียอดทุนมากกว่า 0');
 
-      // Race-safe: re-check at mutation time — นับเฉพาะใบที่ยังมีผลจริง (ยังไม่ถูกกลับรายการ)
+      // Race-safe: re-check at mutation time
       const { data: existing } = await supabase
         .from('journal_entries')
         .select('id, je_number')
         .eq('source_type', 'FP_DRAWDOWN')
         .eq('source_id', id)
         .eq('status', 'Posted')
-        .eq('is_reversal', false)
-        .is('reversed_by_je_id', null);
+        .eq('is_reversal', false);
       if (existing && existing.length > 0) {
         throw new Error(`JE มีอยู่แล้ว: ${existing[0].je_number} — กด Regenerate ถ้าจะแทนที่`);
       }
@@ -651,19 +706,15 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       const totalAp = totalInv;
       if (totalAp <= 0) throw new Error('Chassis ต้องมียอดทุนมากกว่า 0');
 
-      // เลือกเฉพาะใบที่ "ยังไม่ถูกกลับรายการ" (reversed_by_je_id ว่าง) — กันใบเดิมที่ regenerate
-      // ไปแล้ว (คง Posted พร้อม link) ถูกเลือกมากลับรายการซ้ำในรอบถัดไป
       const { data: actives } = await supabase
         .from('journal_entries')
         .select('id')
         .eq('source_type', 'FP_DRAWDOWN')
         .eq('source_id', id)
         .eq('status', 'Posted')
-        .eq('is_reversal', false)
-        .is('reversed_by_je_id', null);
+        .eq('is_reversal', false);
       for (const je of actives ?? []) {
-        // ใบที่ส่ง NetSuite แล้วให้คงเป็น Posted + ออกใบกลับรายการแยก (ตรงกับ NetSuite)
-        await reverseJE(je.id, 'user', { keepOriginalPosted: true });
+        await reverseJE(je.id, 'user');
       }
 
       await buildAndPostDrawdownJE(id, form, totalInv, totalAp);
@@ -696,6 +747,13 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
+  // ล็อกการเปลี่ยนชุด Curtailment (type) เมื่อ: เลยงวดลดต้นแล้ว หรือ ลงบัญชีลดต้นไปแล้ว (รวม/รายคัน)
+  const curtailTypeLocked = useMemo(() => {
+    if (hasPassedMilestone) return true;
+    if ((((form as any).curtail_chassis_posted ?? []) as any[]).length > 0) return true;
+    return postedPeriods ? [...postedPeriods.keys()].some((k) => k.startsWith('FP_CURTAIL:')) : false;
+  }, [hasPassedMilestone, (form as any).curtail_chassis_posted, postedPeriods]);
+
   // ยอดที่ตัดชำระจริงผ่านเมนูรับชำระ — โหมด "ไม่มีการลดต้น" ชำระเงินต้นทางนี้ทั้งก้อน
   // เดิมช่องยอดที่ชำระแล้วนับเฉพาะใบสำคัญลดต้น เลข 0 จึงค้างตลอด ทั้งที่ข้อความบอกให้ไปตัดชำระที่เมนูรับชำระ
   const { data: repaidTotals } = useQuery({
@@ -723,6 +781,39 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryKey: bankConfirmedQueryKey('FP', id),
     enabled: !!id,
     queryFn: () => fetchBankConfirmed('FP', id!),
+  });
+
+  // ลงบัญชีลดต้น "รายคัน" — JE แยกใบต่อคัน (MoM "มาเป็นอันๆ" บ.593) · tracking ใน curtail_chassis_posted
+  const postChassisCurtail = useMutation({
+    mutationFn: async ({ period, idx, chassisNo, model, amount, pct }: { period: number; idx: number; chassisNo: string; model: string | null; amount: number; pct: number }) => {
+      if (!id) throw new Error('Save Floor Plan ก่อน Post JE');
+      if (!hasActiveJE) throw new Error('ต้อง Post Drawdown JE ก่อน (ที่แท็บ Chassis)');
+      if (chassisCurtailPosted(period, chassisNo)) throw new Error('คันนี้ลงบัญชีงวดนี้ไปแล้ว');
+      const jeDate = (schedule.find((x) => x.period === period)?.endDate) ?? form.transaction_date ?? form.start_date;
+      const fpNotePay = glFrom(form.acct_cards, 'AP CAR ACCOUNT', '2142101 Note Payable - Floor Plan');
+      const fpCash = glFrom(form.acct_cards, 'CASH / BANK ACCOUNT', '1001201 Cash - Bank');
+      const je = await createJE({
+        source_type: 'FP_CURTAIL_CHS',
+        source_id: id,
+        // encode รายคัน (period×1000+idx) — กันชน unique index (source_type+source_id+period)
+        source_period: period * 1000 + idx,
+        je_date: jeDate,
+        description: `${form.name ?? form.fp_no} — งวด ${period} Curtailment ${pct}% — ${chassisNo}`,
+        remark: `Curtailment รายคัน ${chassisNo}${model ? ` (${model})` : ''} · งวด ${period}`,
+        lines: [
+          { account_code: fpNotePay.code, account_name: fpNotePay.name, dr: amount, description: `Curtailment ${pct}% — ${chassisNo}` },
+          { account_code: fpCash.code, account_name: fpCash.name, cr: amount, description: `Cash out — ${chassisNo}` },
+        ],
+      });
+      await postJE(je.id, 'user');
+      // บันทึก posted + persist
+      const next = [...curtailPostedList(), { period, chassis_no: chassisNo, je_id: je.id }];
+      await supabase.from('floor_plans').update({ curtail_chassis_posted: next }).eq('id', id);
+      setForm((f) => ({ ...f, curtail_chassis_posted: next } as any));
+      return je;
+    },
+    onSuccess: (je) => { toast.success(`ลงบัญชีรายคันแล้ว · ${je.je_number}`); qc.invalidateQueries(); },
+    onError: (e: any) => toast.error(e.message ?? 'ลงบัญชีรายคันไม่สำเร็จ'),
   });
 
   const postPeriodJE = useMutation({
@@ -792,24 +883,47 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
           description: 'Accrued interest payable',
         },
       ];
-      const curtailLines = [
-        {
+      // Curtailment — ผูกกับ Chassis + ตัดยอดรายคัน (MoM บ.1679/1681/1703):
+      //   Dr Note Payable แยก "บรรทัดต่อคัน" (ยอดเบิกคันนั้น × %) · อ้างถึงเลขตัวถัง
+      //   Cr Cash รวมก้อนเดียว (JE เดียว มี line รายคัน · MoM บ.579/593 "line แล้วกดรวบ")
+      let curtailDrLines: any[];
+      if (activeChassis.length > 0) {
+        let acc = 0;
+        curtailDrLines = activeChassis.map((c, idx) => {
+          // ยอดตัดรายคัน: ใช้ค่าที่แก้เอง (override) ถ้ามี · คันสุดท้ายซับเศษให้ผลรวม = ยอดงวด
+          const raw = getChassisCurtail(r.period, c.chassis_no, c.amount ?? 0, r.curtailPct);
+          const amt = idx === activeChassis.length - 1 ? round2(r.curtailAmount - acc) : raw;
+          acc = round2(acc + amt);
+          return {
+            account_code: fpNotePay.code,
+            account_name: fpNotePay.name,
+            dr: amt,
+            description: `Curtailment ${r.curtailPct}% — ${c.chassis_no}${c.model ? ` (${c.model})` : ''}`,
+            chassis_no: c.chassis_no,
+          };
+        });
+      } else {
+        curtailDrLines = [{
           account_code: fpNotePay.code,
           account_name: fpNotePay.name,
           dr: r.curtailAmount,
           description: `Curtailment ${r.curtailPct}% (day ${r.days})`,
-        },
+        }];
+      }
+      const curtailLines = [
+        ...curtailDrLines,
         {
           account_code: fpCash.code,
           account_name: fpCash.name,
           cr: r.curtailAmount,
-          description: 'Cash out for curtailment',
+          description: `Cash out for curtailment ${r.curtailPct}% (day ${r.days})`,
         },
       ];
 
       // Decide which JEs to create: milestone periods with interest get BOTH; others get one.
       const hasInterest = r.interest > 0.005;
-      const hasCurtail = isCurtail && r.curtailAmount > 0.005;
+      // ถ้าลดต้นงวดนี้ถูกลงบัญชีรายคันไปแล้ว (แยกใบ) → ปุ่มรวมไม่ต้องลงซ้ำ
+      const hasCurtail = isCurtail && r.curtailAmount > 0.005 && !anyChassisCurtailPosted(r.period);
       const createdJEs: any[] = [];
       let amountSummary = 0;
 
@@ -952,7 +1066,8 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
         start_date: today,
         maturity_date: newMaturity,
         term_days: rolloverNew.new_term_days,
-        // สถานะ Approved เลิกใช้แล้วและไม่มีในช่องให้เลือก — ตั้งเป็น Active ให้ตรงกับที่ปุ่มอนุมัติทำ
+        // FP = Active ทันทีตอน rollover (ข้อยกเว้นที่ตั้งใจ) — สินเชื่อสต็อกรถหมุนเร็ว ต่อแล้วใช้ได้เลย
+        // ปุ่มต่อสัญญาให้เฉพาะผู้มีสิทธิ์อนุมัติ + กรอบ rollover คุมโดย CA (max_times/max_days/วงเงิน) อยู่แล้ว
         status: 'Active' as FPStatus,
         rollover_parent_id: id,
         // ให้เห็นได้จากตัวสัญญาเองว่าต่อมาจากฉบับไหน
@@ -1004,9 +1119,11 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
     const fpNo = (form.fp_no ?? '').trim();
     if (!fpNo) throw new Error('กรอกเลขที่สัญญาก่อนแนบไฟล์');
     const name = (form.name ?? '').trim() || await nextRunningNo(RUNNING_PREFIX.fp);
+    const draftPayload: any = { ...toDbPayload(form), fp_no: fpNo, name, status: 'Draft', created_by: userLabel };
+    if (!(form as any).schedule_manual) { delete draftPayload.schedule_manual; delete draftPayload.schedule_overrides; }
     const { data, error } = await supabase
       .from('floor_plans')
-      .insert({ ...(() => { const pl: any = toDbPayload(form); delete pl.schedule_manual; delete pl.schedule_overrides; return pl; })(), fp_no: fpNo, name, status: 'Draft', created_by: userLabel })
+      .insert(draftPayload)
       .select()
       .single();
     if (error) throw new Error(friendlySaveError(error));
@@ -1135,6 +1252,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               )}
             </span>
           </div>
+          {/* (dropdown ประเภทรถ (Type) ย้ายไปอยู่ใต้ช่อง VENDOR ใน Primary Information แล้ว) */}
           {/* ผู้จำหน่ายรายเดียวอาจมีตารางลดต้นหลายชุด (คนละประเภทรถ / คนละช่วงวันที่)
               เดิมระบบหยิบชุดใหม่สุดชุดเดียวแล้วบอกว่า "ดึงจากทะเบียนแล้ว" โดยไม่บอกว่าชุดไหน */}
           {form.schedule_mode === 'bmw' && curtailmentMatches.length > 1 && (
@@ -1157,15 +1275,20 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               </div>
             </div>
           )}
+          {/* แก้ตารางเอง (แบบ Loan/PN) — ปรับดอก/ลดต้น/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร */}
           <label className="flex items-center gap-2 text-sm mb-3 w-fit">
-            <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
-            <span className="text-red-600 font-medium">แก้ตารางเอง (Curtailment / Interest / Principal Bal. / Interest Bal.)</span>
+            <input
+              type="checkbox"
+              checked={scheduleManual}
+              disabled={viewOnly}
+              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))}
+            />
+            <span className="text-red-600 font-medium">แก้ตารางเอง (Curtailment / Interest / Principal Bal. / Interest Bal.) — เพิ่มใหม่</span>
           </label>
           {scheduleManual && (
             <div className="flex items-start gap-2 mb-2">
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
-                พิมพ์ทับได้: ยอดลดต้น (Curtailment) · ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดที่ลงบัญชีแล้วแก้ไม่ได้ · งวดสุดท้ายระบบปิดยอดให้
+                พิมพ์ทับได้: ยอดลดต้น (Curtailment) · ดอกต่องวด · เงินต้นคงเหลือ (ไหลต่อเนื่อง) · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดที่ลงบัญชีแล้วแก้ไม่ได้
               </p>
               {(() => {
                 const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !periodPosted(o.period));
@@ -1219,11 +1342,14 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                     const statusOk = form.status === 'Approved' || form.status === 'Active' || form.status === 'Repaid';
                     // Block period JE until Drawdown JE is Posted (hasActiveJE = any FP_DRAWDOWN Posted, non-reversal)
                     const canPost = r.period > 0 && !posted && !!id && statusOk && hasActiveJE && (hasInterest || hasCurtail);
+                    const showChassisBreak = form.schedule_mode === 'bmw' && r.curtailAmount > 0 && curtailExpanded.has(r.period) && activeChassis.length > 0;
                     return (
-                      <tr key={r.period} className={isCurtail ? (r.curtailPct >= 50 ? 'bg-red-50' : 'bg-amber-50') : ''}>
+                      <Fragment key={r.period}>
+                      <tr className={isCurtail ? (r.curtailPct >= 50 ? 'bg-red-50' : 'bg-amber-50') : ''}>
                         <td className="text-right tabular-nums">{r.period}</td>
                         <td>{r.startDate ? fmtDate(r.startDate) : '—'}</td>
-                        <td>{r.endDate ? fmtDate(r.endDate) : '—'}</td>
+                        {/* MoM 30Sep2026: End Date = ขอบงวด − 1 วัน (เริ่ม 15 → สิ้นสุด 14) · แดง = ปรับใหม่ */}
+                        <td className={r.period === 0 ? '' : 'text-red-600'}>{r.period === 0 ? (r.endDate ? fmtDate(r.endDate) : '—') : (r.coverageEndDate ? fmtDate(r.coverageEndDate) : '—')}</td>
                         <td className="text-right tabular-nums">{r.days || '—'}</td>
                         {form.schedule_mode === 'bmw' && (
                           <td className="text-right tabular-nums">
@@ -1231,20 +1357,36 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                           </td>
                         )}
                         {form.schedule_mode === 'bmw' && (
-                          scheduleManual && r.period > 0 && !posted ? (
-                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.curtailAmount)} decimals={2} onChange={(v: number) => setOverride(r.period, 'curtailAmount', v)} /></td>
+                          // แก้ยอดงวดตรงๆ ได้เฉพาะตอนไม่มีรถ (ถ้ามีรถ → แก้ที่ "รายคัน" แล้วรวมเป็นยอดงวดให้)
+                          scheduleManual && r.period > 0 && !posted && activeChassis.length === 0 ? (
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.curtailAmount * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'curtailAmount', v)} /></td>
                           ) : (
                             <td className="text-right tabular-nums">
-                              {r.curtailAmount > 0 ? <strong className={r.curtailPct >= 50 ? 'text-danger' : 'text-amber-700'}>{fmtMoney(r.curtailAmount)}</strong> : '—'}
+                              {r.curtailAmount > 0 ? (
+                                <span className="inline-flex items-center gap-1 justify-end">
+                                  <strong className={r.curtailPct >= 50 ? 'text-danger' : 'text-amber-700'}>{fmtMoney(r.curtailAmount)}</strong>
+                                  {activeChassis.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleCurtailRow(r.period)}
+                                      className="text-[10px] text-brand hover:underline"
+                                      title="ดูแยกรายคัน"
+                                    >
+                                      {curtailExpanded.has(r.period) ? '▾ รายคัน' : '▸ รายคัน'}
+                                    </button>
+                                  )}
+                                </span>
+                              ) : '—'}
                             </td>
                           )
                         )}
                         <td className="text-right tabular-nums">{r.rate.toFixed(4)}%</td>
                         {scheduleManual && r.period > 0 && !posted ? (
                           <>
-                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.interest)} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', v)} /></td>
-                            <td className="text-right tabular-nums font-medium"><NumInput className={SCHED_EDIT_CLS} value={round2(r.principalBalance)} decimals={2} onChange={(v: number) => setOverride(r.period, 'principalBalance', v)} /></td>
-                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.interestBalance)} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', round2((r.interestBalance + r.interest) - v))} /></td>
+                            {/* แก้ตารางเอง: ดอก / เงินต้นคงเหลือ (ไหลต่อเนื่อง) / ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) */}
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.interest * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', v)} /></td>
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.principalBalance * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'principalBalance', v)} /></td>
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.interestBalance * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', Math.round(((r.interestBalance + r.interest) - v) * 100) / 100)} /></td>
                           </>
                         ) : (
                           <>
@@ -1281,6 +1423,47 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                           )}
                         </td>
                       </tr>
+                      {/* แตกรายคันใต้งวด (MoM บ.1679/1699/1703) — ยอดลดต้นรายคัน แก้เองได้ (ตัดบางส่วน) */}
+                      {showChassisBreak && activeChassis.map((c, ci) => {
+                        const amt = getChassisCurtail(r.period, c.chassis_no, c.amount ?? 0, r.curtailPct);
+                        const cutSoFar = schedule
+                          .filter((x) => x.curtailPct > 0 && x.period <= r.period)
+                          .reduce((s, x) => s + getChassisCurtail(x.period, c.chassis_no, c.amount ?? 0, x.curtailPct), 0);
+                        const outstanding = (c.amount ?? 0) - cutSoFar;
+                        const editable = scheduleManual && !posted;
+                        return (
+                        <tr key={`${r.period}-${c.id}`} className="bg-white text-xs text-muted">
+                          <td></td>
+                          <td colSpan={3} className="pl-4">↳ {c.chassis_no} <span className="text-[10px]">({c.model ?? '—'})</span></td>
+                          <td className="text-right tabular-nums">{r.curtailPct}%</td>
+                          <td className="text-right tabular-nums text-red-600">
+                            {editable
+                              ? <div className="w-28 ml-auto"><NumInput value={round2(amt)} decimals={2} onChange={(v: number) => setChassisCurtail(r.period, c.chassis_no, v)} /></div>
+                              : fmtMoney(amt)}
+                          </td>
+                          <td colSpan={2}></td>
+                          <td className="text-right tabular-nums" title="ยอดคงเหลือของคันนี้หลังงวดนี้">{fmtMoney(outstanding < 0.005 ? 0 : outstanding)}</td>
+                          <td></td>
+                          <td className="text-xs whitespace-nowrap">
+                            {(() => {
+                              const cp = chassisCurtailPosted(r.period, c.chassis_no);
+                              if (cp) return <a href={`/je/${cp.je_id}`} className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline">✓ ลงบัญชีแล้ว</a>;
+                              if (curtailPosted) return <span className="text-muted">ลงรวมแล้ว</span>;
+                              if (statusOk && hasActiveJE && !!id) return (
+                                <button
+                                  onClick={() => postChassisCurtail.mutate({ period: r.period, idx: ci, chassisNo: c.chassis_no, model: c.model, amount: round2(amt), pct: r.curtailPct })}
+                                  disabled={postChassisCurtail.isPending || viewOnly}
+                                  className="text-brand hover:underline font-medium"
+                                  title={`ลงบัญชีลดต้นเฉพาะคัน ${c.chassis_no}`}
+                                >📋 ลงบัญชี</button>
+                              );
+                              return <span className="text-muted">—</span>;
+                            })()}
+                          </td>
+                        </tr>
+                        );
+                      })}
+                      </Fragment>
                     );
                   })}
                   <tr className="bg-soft font-bold border-t-2 border-line">
@@ -1307,6 +1490,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               </table>
             </div>
           )}
+
         </div>
       ),
     },
@@ -1545,7 +1729,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
               <SearchableSelect
                 value={form.finance_institution}
-                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions ?? [], e.target.value, f.ca_id) }))}
               >
                 <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => (
@@ -1593,7 +1777,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                 placeholder="MCL 11 หลัก (SCB) · หรือเลขที่ธนาคารให้"
               />
             </div>
-            {/* PO ย้ายไปอยู่ในแท็บ Chassis (นำเข้า PO ต่อคัน) — ไม่แสดงซ้ำที่ Primary */}
+            {/* PO ย้ายไปอยู่ที่แท็บ Chassis แล้ว (Multi-PO · MoM 30 ก.ย. บ.1517) — ไม่มี PO เดี่ยวใน Primary อีก */}
             <div>
               <FieldLabel required tipKey="TRANSACTION DATE">TRANSACTION DATE</FieldLabel>
               <Input
@@ -1705,7 +1889,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                 value={form.vendor ?? ''}
                 onChange={(e) => setForm((f) => ({ ...f, vendor: e.target.value || null }))}
               >
-                <option value="">— โปรดระบุ —</option>
+                <option value="">— เลือกผู้จำหน่าย —</option>
                 {vendorNames.map((x) => (
                   <option key={x}>{x}</option>
                 ))}
@@ -1728,6 +1912,8 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <SearchableSelect
                     value={(form as any).curtail_type ?? ''}
                     onChange={(e) => setForm((f) => ({ ...f, curtail_type: e.target.value || null } as any))}
+                    disabled={curtailTypeLocked}
+                    title={curtailTypeLocked ? 'เปลี่ยนชุดไม่ได้ — เลยงวดลดต้น หรือ ลงบัญชี Curtailment ไปแล้ว (Reverse JE ก่อน)' : ''}
                   >
                     <option value="">— เลือก —</option>
                     {availableCurtailTypes.map((t) => (
@@ -2392,7 +2578,7 @@ function RentalUnitSubTab({ chassis, rateCards, effRate, startDate, maturityDate
   );
 }
 
-// ====== Chassis sub-tab (lookup-based + Current Location editable) ======
+
 // ====== Roll Over History ======
 function RolloverHistory({ currentId }: { currentId: string }) {
   const { data: chain } = useQuery({
