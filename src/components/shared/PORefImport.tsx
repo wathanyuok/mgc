@@ -3,9 +3,9 @@
 //
 // Flow: กดปุ่ม → ดึง PO → เปิด "หน้าตรวจก่อนนำเข้า" (preview) ให้ดู vendor · รถ · ยอด ก่อน
 //       → user กด "ยืนยันนำเข้า" ค่อย onImport ทับฟอร์ม · กัน PO ผิดคันทับข้อมูลเดิมเงียบๆ
-import { useState } from 'react';
+import { useState, Fragment } from 'react';
 import { toast } from 'sonner';
-import { Loader2, Search } from 'lucide-react';
+import { Loader2, Search, ChevronDown, ChevronRight } from 'lucide-react';
 import { FieldLabel, Modal, Button } from '@/components/ui';
 import { fetchNetSuitePO, fetchNetSuitePOList, type NetSuitePO } from '@/lib/netsuite-po';
 import { cn } from '@/lib/cn';
@@ -44,6 +44,7 @@ export function PORefImport({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupQuery, setLookupQuery] = useState('');
   const [poList, setPoList] = useState<NetSuitePO[]>([]);
+  const [expandedPo, setExpandedPo] = useState<string | null>(null); // PO ที่กางดูรายคัน
 
   const openLookup = async () => {
     setShowLookup(true); setLookupLoading(true); setLookupQuery('');
@@ -150,6 +151,7 @@ export function PORefImport({
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 text-[12px] text-gray-500">
                   <tr>
+                    <th className="px-3 py-2 w-8" />
                     <th className="px-3 py-2 text-left font-medium">PO No.</th>
                     <th className="px-3 py-2 text-left font-medium">Vendor</th>
                     <th className="px-3 py-2 text-left font-medium">รุ่นรถ</th>
@@ -162,17 +164,42 @@ export function PORefImport({
                   {lookupFiltered.map((p) => {
                     const models = [...new Set(p.chassis.map((c) => c.model).filter(Boolean))];
                     const modelLabel = models.length === 0 ? '—' : models[0] + (models.length > 1 ? ` +${models.length - 1}` : '');
+                    const isExp = expandedPo === p.po_no;
                     return (
-                    <tr key={p.po_no} className="border-t border-gray-100 hover:bg-brand-light/40">
+                    <Fragment key={p.po_no}>
+                    <tr className="border-t border-gray-100 hover:bg-brand-light/40 cursor-pointer" onClick={() => setExpandedPo(isExp ? null : p.po_no)}>
+                      <td className="px-3 py-2 text-gray-400">{isExp ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</td>
                       <td className="px-3 py-2 font-mono text-[12.5px]">{p.po_no}</td>
                       <td className="px-3 py-2">{p.vendor}</td>
                       <td className="px-3 py-2 text-[12.5px] text-gray-600">{modelLabel}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{p.chassis.length}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.amount)}</td>
                       <td className="px-3 py-2 text-right">
-                        <Button variant="primary" size="sm" onClick={() => pickPO(p)}>เลือก</Button>
+                        <Button variant="primary" size="sm" onClick={(e: any) => { e.stopPropagation(); pickPO(p); }}>เลือก</Button>
                       </td>
                     </tr>
+                    {isExp && (
+                      <tr className="bg-gray-50/60">
+                        <td className="px-3 pb-2" colSpan={7}>
+                          <table className="w-full text-[12.5px]">
+                            <thead className="text-[11px] text-gray-400">
+                              <tr><th className="px-2 py-1 text-left font-medium">เลขตัวถัง</th><th className="px-2 py-1 text-left font-medium">เลขเครื่อง</th><th className="px-2 py-1 text-left font-medium">รุ่นรถ</th><th className="px-2 py-1 text-right font-medium">ราคา</th></tr>
+                            </thead>
+                            <tbody>
+                              {p.chassis.map((c, i) => (
+                                <tr key={i}>
+                                  <td className="px-2 py-1 font-mono">{c.chassis_no}</td>
+                                  <td className="px-2 py-1">{c.engine_no ?? '—'}</td>
+                                  <td className="px-2 py-1">{c.model ?? '—'}</td>
+                                  <td className="px-2 py-1 text-right tabular-nums">{fmtNum(c.price)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                     );
                   })}
                 </tbody>
