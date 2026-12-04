@@ -213,23 +213,29 @@ export function PORefImport({
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">PO No.</th>
                     <th className="px-3 py-2 text-left font-medium">Vendor</th>
+                    <th className="px-3 py-2 text-left font-medium">รุ่นรถ</th>
                     <th className="px-3 py-2 text-right font-medium">จำนวนคัน</th>
                     <th className="px-3 py-2 text-right font-medium">ยอดรวม</th>
                     <th className="px-3 py-2" />
                   </tr>
                 </thead>
                 <tbody>
-                  {lookupFiltered.map((p) => (
+                  {lookupFiltered.map((p) => {
+                    const models = [...new Set(p.chassis.map((c) => c.model).filter(Boolean))];
+                    const modelLabel = models.length === 0 ? '—' : models[0] + (models.length > 1 ? ` +${models.length - 1}` : '');
+                    return (
                     <tr key={p.po_no} className="border-t border-gray-100 hover:bg-brand-light/40">
                       <td className="px-3 py-2 font-mono text-[12.5px]">{p.po_no}</td>
                       <td className="px-3 py-2">{p.vendor}</td>
+                      <td className="px-3 py-2 text-[12.5px] text-gray-600">{modelLabel}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{p.chassis.length}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtNum(p.amount)}</td>
                       <td className="px-3 py-2 text-right">
                         <Button variant="primary" size="sm" onClick={() => pickPO(p)}>เลือก</Button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
