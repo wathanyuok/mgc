@@ -108,6 +108,21 @@ export function PORefImport({
         {appendMode ? 'เพิ่ม PO (นำเข้าได้หลายใบ)' : 'PO REF (NETSUITE)'}
       </FieldLabel>
 
+      {/* ปุ่มหลัก — เลือก PO จากรายการ (Pull-all · ไม่ต้องพิมพ์เลข) */}
+      <button
+        type="button"
+        onClick={openLookup}
+        disabled={locked}
+        className={cn(
+          'mb-2 flex w-full items-center justify-center gap-2 rounded-lg border border-brand bg-brand-light/50 px-3 py-2 text-sm font-medium text-brand transition hover:bg-brand-light',
+          locked && 'cursor-not-allowed opacity-50 hover:bg-brand-light/50',
+        )}
+      >
+        <Search size={16} /> เลือก PO จาก NetSuite
+      </button>
+
+      <div className="mb-1 text-[11px] text-gray-400">หรือพิมพ์เลข PO เอง:</div>
+
       {/* input + ปุ่ม เชื่อมเป็นกล่องเดียว — กรอบ active ตอน focus · เขียวเมื่อนำเข้าสำเร็จ */}
       <div
         className={cn(
@@ -131,19 +146,6 @@ export function PORefImport({
             <Check size={16} strokeWidth={2.5} />
           </span>
         )}
-
-        <button
-          type="button"
-          onClick={openLookup}
-          disabled={locked}
-          title="เปิดรายการ PO จาก NetSuite แล้วเลือก — ไม่ต้องพิมพ์เลข"
-          className={cn(
-            'flex shrink-0 items-center gap-1.5 whitespace-nowrap border-l border-gray-200 px-3 text-[13px] font-medium text-brand transition hover:bg-brand-light',
-            locked && 'cursor-not-allowed opacity-50 hover:bg-transparent',
-          )}
-        >
-          <Search size={14} /> เลือกจากรายการ
-        </button>
 
         <button
           type="button"
