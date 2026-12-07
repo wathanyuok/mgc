@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, ExternalLink, Plus, Save, Trash2, FileText, Landmark } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Plus, Save, Trash2, FileText, Landmark, Send } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput } from '@/components/ui';
 import { fmtMoney, fmtDateISO} from '@/lib/format';
@@ -921,20 +921,10 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         const ins = await supabase.from('ap_cheque_requests').insert(payload).select('id').single();
         chequeId = ins.data?.id ?? null;
       }
-      // Gap 1 (MoM Interface §4) — Auto-push to NetSuite AP when channel = AP
-      // 2-Level: channel='AP' AND payment_type='Cheque' → ส่ง AP Bill ออกเช็ค
-      // ถ้า sync แล้ว (existing.sync_status === 'synced') → skip ป้องกัน duplicate
-      if (chequeId && header.channel === 'AP' && header.payment_type === 'Cheque' && existing?.sync_status !== 'synced') {
-        try {
-          const res = await pushCheckRequestToNetSuite(chequeId);
-          // ยังต่อระบบบัญชีปลายทางไม่ได้จริง — ตัวส่งเป็นตัวจำลอง
-          // เดิมขึ้นว่า "ส่งแล้ว" ผู้ใช้จึงเข้าใจว่าเอกสารไปถึงระบบบัญชีแล้ว
-          toast.success(`บันทึกคำขอจ่ายเช็คแล้ว (ตัวจำลอง · ยังไม่ได้ส่งออกจริง) · เลขอ้างอิง: ${res.netsuite_ap_id}`);
-        } catch (e: any) {
-          // ไม่ throw — การบันทึกใบตัดชำระยังสำเร็จ แค่ส่งคำขอจ่ายไม่ผ่าน ลองใหม่ได้
-          toast.error(`ส่งคำขอจ่าย (ตัวจำลอง) ไม่สำเร็จ: ${friendlySaveError(e)}`, { duration: 8000 });
-        }
-      }
+      // หมายเหตุ: Save แค่บันทึกรายการ AP (ตั้งหนี้) ลง ap_cheque_requests เท่านั้น — ไม่ push ไป NetSuite
+      // การส่งตั้งหนี้ไป NetSuite AP (Vendor Bill) เป็น action แยก = ปุ่ม "ส่งตั้งหนี้ AP" (pushAP)
+      // เพื่อไม่ให้ยิงตั้งแต่ Draft หรือยิงซ้ำทุกครั้งที่ Save · void เพื่อกัน unused
+      void chequeId;
     }
 
     // reverse แล้วแก้+save → badge บนจอเปลี่ยนเป็น Draft ให้ตรงกับที่บันทึกลง DB
@@ -1226,6 +1216,48 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       // If user clicked Create Journal directly from "new" route (skipping Save),
       // navigate to the edit URL so subsequent actions use UPDATE not INSERT.
       if (mode === 'new' && rid) navigate(`/tx/repayment/${rid}`, { replace: true });
+    },
+    onError: (e: any) => toast.error(friendlySaveError(e)),
+  });
+
+  // สถานะ sync ของรายการ AP (Vendor Bill) — ใช้คุมปุ่ม "ส่งตั้งหนี้ AP"
+  const { data: apSync } = useQuery({
+    queryKey: ['rep-apsync', id],
+    enabled: mode === 'edit' && !!id,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('ap_cheque_requests')
+        .select('id, sync_status')
+        .eq('repayment_id', id!)
+        .maybeSingle();
+      return (data ?? null) as { id: string; sync_status: string | null } | null;
+    },
+  });
+  const apSynced = apSync?.sync_status === 'synced';
+
+  // ส่งรายการตั้งหนี้ไป NetSuite AP (Vendor Bill) — เส้น F7 · แยกจาก Create Journal (GL/F4)
+  // ครอบคลุมทุก method ที่จ่ายผ่าน AP (เช็ค / direct debit) ตาม MoM §AP — method = เช็คจึงจะ track status ต่อ
+  const pushAP = useMutation({
+    mutationFn: () => runOnce(async () => {
+      if (!canEdit) throw new Error('ไม่มีสิทธิ์ส่งตั้งหนี้ AP');
+      if (header.channel !== 'AP') throw new Error('ช่องทางนี้ไม่ใช่ AP — ไม่ต้องส่งตั้งหนี้');
+      const rid = await persist();   // บันทึกก่อน เพื่อให้รายการ AP เป็นปัจจุบัน
+      const { data: req } = await supabase
+        .from('ap_cheque_requests')
+        .select('id, sync_status')
+        .eq('repayment_id', rid)
+        .maybeSingle();
+      if (!req) throw new Error('ยังไม่มีรายการ AP — กรอกข้อมูลวิธีจ่าย/เช็คแล้วบันทึกก่อน');
+      if (req.sync_status === 'synced') return { already: true, rid };
+      const res = await pushCheckRequestToNetSuite(req.id);
+      return { already: false, apId: res.netsuite_ap_id, rid };
+    }),
+    onSuccess: (r: any) => {
+      qc.invalidateQueries({ queryKey: ['rep-apsync', id] });
+      qc.invalidateQueries({ queryKey: ['rep', id] });
+      if (r.already) toast.info('ส่งตั้งหนี้ AP ไปแล้ว — ไม่ส่งซ้ำ');
+      else toast.success(`ส่งตั้งหนี้ AP แล้ว (ตัวจำลอง · ยังไม่ได้ส่งออกจริง) · เลขอ้างอิง: ${r.apId}`);
+      if (mode === 'new' && r.rid) navigate(`/tx/repayment/${r.rid}`, { replace: true });
     },
     onError: (e: any) => toast.error(friendlySaveError(e)),
   });
@@ -1644,6 +1676,20 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             >
               <FileText className="w-4 h-4" /> {createJournal.isPending ? 'กำลังลงบัญชี...' : 'Create Journal'}
             </Button>
+            {header.channel === 'AP' && (
+              <Button
+                variant="outline"
+                disabled={pushAP.isPending || !canEdit || viewOnly || loadFailed || apSynced}
+                onClick={() => pushAP.mutate()}
+                title={
+                  !canEdit ? 'ไม่มีสิทธิ์ส่งตั้งหนี้ AP'
+                    : apSynced ? 'ส่งตั้งหนี้ AP ไปแล้ว — ไม่ส่งซ้ำ'
+                      : 'ส่งรายการตั้งหนี้ไป NetSuite AP (Vendor Bill) — ครอบคลุมทุกวิธีจ่ายผ่าน AP'
+                }
+              >
+                <Send className="w-4 h-4" /> {pushAP.isPending ? 'กำลังส่ง...' : apSynced ? '✓ ส่งตั้งหนี้ AP แล้ว' : 'ส่งตั้งหนี้ AP (Vendor Bill)'}
+              </Button>
+            )}
             <span className="text-xs text-muted">
               {locked ? '✓ ลงบัญชีแล้ว' : 'บันทึกและลงบัญชีตามรายการด้านล่าง'}
             </span>
