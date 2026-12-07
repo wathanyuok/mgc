@@ -44,6 +44,28 @@ function facilityKind(sourceTypeUpper: string): string {
  * Per MoM §6 (GL Setup): "ตั้งตาม vendor (NetSuite ไม่มี concept สัญญา) ·
  * track ได้ในระดับ vendor / บริษัทที่ใช้วงเงิน ไม่ลงถึงระดับสัญญา"
  */
+/**
+ * Resolve vendor (netsuite_vendor_id + type) จาก legacy finance_institution text.
+ * MA/CA เก็บผู้ให้กู้เป็น text สั้น (เช่น "BBL") ไม่ใช่ FK · Vendor Master ใช้ code ที่มี prefix ("BANK-BBL")
+ * → ลอง match code ทั้งแบบตรง และเติม prefix ตามชนิด vendor · เลือกตัวที่มี netsuite_vendor_id ก่อน
+ * ชั่วคราวจนกว่าจะมี vendor_id FK ครบทุก facility (ตอนนี้มีแค่ loans/leases/ap_cheque_requests)
+ */
+async function resolveVendorByFI(
+  fi: string | null,
+): Promise<{ vendor_id: string | null; vendor_type: string | null }> {
+  if (!fi) return { vendor_id: null, vendor_type: null };
+  const candidates = [fi, `BANK-${fi}`, `LESSOR-${fi}`, `SUP-${fi}`];
+  const { data } = await supabase
+    .from('vendors')
+    .select('code, netsuite_vendor_id, vendor_type')
+    .in('code', candidates);
+  if (!data || data.length === 0) return { vendor_id: null, vendor_type: null };
+  const exact = data.find((v: any) => v.code === fi);
+  const withId = data.find((v: any) => v.netsuite_vendor_id);
+  const pick: any = exact ?? withId ?? data[0];
+  return { vendor_id: pick.netsuite_vendor_id ?? null, vendor_type: pick.vendor_type ?? null };
+}
+
 async function resolveEntityFromSource(
   source_type: string | null,
   source_id: string | null,
@@ -93,21 +115,21 @@ async function resolveEntityFromSource(
     if (t === 'LEASE' || t === 'HP') {
       const { data: l } = await supabase
         .from('leases')
-        .select('lease_no, chassis_no, department_id, location_id, class_id_override, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type, netsuite_vendor_id))')
+        .select('lease_no, chassis_no, department_id, location_id, class_id_override, ma_id, master_agreements!inner(subsidiary_id, finance_institution)')
         .eq('id', source_id)
         .maybeSingle();
       if (l) {
         const ma: any = (l as any).master_agreements;
+        const v = await resolveVendorByFI(ma?.finance_institution ?? null);
         return {
           subsidiary_id: ma?.subsidiary_id ?? null,
-          // vendor_id ที่ส่ง NetSuite = internal id ของ vendor (netsuite_vendor_id) ไม่ใช่ FK local
-          vendor_id: ma?.vendors?.netsuite_vendor_id ?? null,
+          vendor_id: v.vendor_id,   // netsuite_vendor_id resolve จาก finance_institution text
           chassis_no: (l as any).chassis_no ?? null,
           facility_no: (l as any).lease_no ?? null,
           department_id: (l as any).department_id ?? null,
           location_id: (l as any).location_id ?? null,
           class_id: (l as any).class_id_override ?? null,
-          vendor_type: ma?.vendors?.vendor_type ?? null,
+          vendor_type: v.vendor_type,
         };
       }
       return empty;
@@ -127,7 +149,7 @@ async function resolveEntityFromSource(
     };
     const m = tableMap[t];
     if (!m) return empty;
-    const cols = `id, ${m.noCol}${m.chassisCol ? `, ${m.chassisCol}` : ''}, department_id, location_id, class_id_override, ca_id, credit_agreements!inner(class_id, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type, netsuite_vendor_id)))`;
+    const cols = `id, ${m.noCol}${m.chassisCol ? `, ${m.chassisCol}` : ''}, department_id, location_id, class_id_override, ca_id, credit_agreements!inner(class_id, finance_institution, ma_id, master_agreements!inner(subsidiary_id, finance_institution))`;
     const { data: row } = await supabase
       .from(m.table)
       .select(cols as any)
@@ -136,17 +158,17 @@ async function resolveEntityFromSource(
     if (!row) return empty;
     const ca: any = (row as any).credit_agreements;
     const ma: any = ca?.master_agreements;
+    const v = await resolveVendorByFI(ma?.finance_institution ?? ca?.finance_institution ?? null);
     return {
       subsidiary_id: ma?.subsidiary_id ?? null,
-      // vendor_id ที่ส่ง NetSuite = internal id ของ vendor (netsuite_vendor_id) ไม่ใช่ FK local
-      vendor_id: ma?.vendors?.netsuite_vendor_id ?? null,
+      vendor_id: v.vendor_id,   // netsuite_vendor_id resolve จาก finance_institution text
       chassis_no: m.chassisCol ? ((row as any)[m.chassisCol] ?? null) : null,
       facility_no: (row as any)[m.noCol] ?? null,
       department_id: (row as any).department_id ?? null,
       location_id: (row as any).location_id ?? null,
       // class: Transaction override → CA default
       class_id: (row as any).class_id_override ?? ca?.class_id ?? null,
-      vendor_type: ma?.vendors?.vendor_type ?? null,
+      vendor_type: v.vendor_type,
     };
   } catch (e) {
     console.warn('[resolveEntity] dereference failed:', e);
