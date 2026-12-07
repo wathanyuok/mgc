@@ -93,14 +93,15 @@ async function resolveEntityFromSource(
     if (t === 'LEASE' || t === 'HP') {
       const { data: l } = await supabase
         .from('leases')
-        .select('lease_no, chassis_no, department_id, location_id, class_id_override, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type))')
+        .select('lease_no, chassis_no, department_id, location_id, class_id_override, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type, netsuite_vendor_id))')
         .eq('id', source_id)
         .maybeSingle();
       if (l) {
         const ma: any = (l as any).master_agreements;
         return {
           subsidiary_id: ma?.subsidiary_id ?? null,
-          vendor_id: ma?.finance_institution_id ?? null,
+          // vendor_id ที่ส่ง NetSuite = internal id ของ vendor (netsuite_vendor_id) ไม่ใช่ FK local
+          vendor_id: ma?.vendors?.netsuite_vendor_id ?? null,
           chassis_no: (l as any).chassis_no ?? null,
           facility_no: (l as any).lease_no ?? null,
           department_id: (l as any).department_id ?? null,
@@ -126,7 +127,7 @@ async function resolveEntityFromSource(
     };
     const m = tableMap[t];
     if (!m) return empty;
-    const cols = `id, ${m.noCol}${m.chassisCol ? `, ${m.chassisCol}` : ''}, department_id, location_id, class_id_override, ca_id, credit_agreements!inner(class_id, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type)))`;
+    const cols = `id, ${m.noCol}${m.chassisCol ? `, ${m.chassisCol}` : ''}, department_id, location_id, class_id_override, ca_id, credit_agreements!inner(class_id, ma_id, master_agreements!inner(subsidiary_id, finance_institution_id, vendors(vendor_type, netsuite_vendor_id)))`;
     const { data: row } = await supabase
       .from(m.table)
       .select(cols as any)
@@ -137,7 +138,8 @@ async function resolveEntityFromSource(
     const ma: any = ca?.master_agreements;
     return {
       subsidiary_id: ma?.subsidiary_id ?? null,
-      vendor_id: ma?.finance_institution_id ?? null,
+      // vendor_id ที่ส่ง NetSuite = internal id ของ vendor (netsuite_vendor_id) ไม่ใช่ FK local
+      vendor_id: ma?.vendors?.netsuite_vendor_id ?? null,
       chassis_no: m.chassisCol ? ((row as any)[m.chassisCol] ?? null) : null,
       facility_no: (row as any)[m.noCol] ?? null,
       department_id: (row as any).department_id ?? null,
