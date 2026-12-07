@@ -904,7 +904,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (isAP && (isCheque ? chequeTouched : true)) {
       const { data: existing } = await supabase
         .from('ap_cheque_requests')
-        .select('id, sync_status')
+        .select('id, sync_status, amount, cheque_no, issued_date, memo')
         .eq('repayment_id', rid!)
         .maybeSingle();
       const payload = {
@@ -921,18 +921,23 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         status: isCheque ? chequeInfo.cheque_status : 'Pending',
         gl_account: '2121106',  // AP-channel payments → เจ้าหนี้การค้าในประเทศ-Non RPT (มีจริงใน COA)
       };
-      let chequeId: string | null = null;
       if (existing) {
-        await supabase.from('ap_cheque_requests').update(payload).eq('id', existing.id);
-        chequeId = existing.id;
+        // ส่ง NetSuite ไปแล้ว (synced) แต่ข้อมูลที่จะส่งเปลี่ยน → reset sync_status = pending
+        // เพื่อปลดล็อกปุ่มให้กดส่งใหม่ได้ · ส่งซ้ำด้วย externalid เดิม NetSuite upsert ใบเดิม ไม่สร้างซ้ำ
+        const apChanged =
+          round2((existing.amount as number) ?? 0) !== payload.amount ||
+          ((existing.cheque_no as string | null) ?? null) !== payload.cheque_no ||
+          ((existing.issued_date as string | null) ?? null) !== payload.issued_date ||
+          ((existing.memo as string | null) ?? null) !== payload.memo;
+        const updatePayload = (existing.sync_status === 'synced' && apChanged)
+          ? { ...payload, sync_status: 'pending', sync_error: null }
+          : payload;
+        await supabase.from('ap_cheque_requests').update(updatePayload).eq('id', existing.id);
       } else {
-        const ins = await supabase.from('ap_cheque_requests').insert(payload).select('id').single();
-        chequeId = ins.data?.id ?? null;
+        await supabase.from('ap_cheque_requests').insert(payload);
       }
-      // หมายเหตุ: Save แค่บันทึกรายการ AP (ตั้งหนี้) ลง ap_cheque_requests เท่านั้น — ไม่ push ไป NetSuite
+      // หมายเหตุ: Save แค่บันทึก/อัปเดตรายการ AP ลง ap_cheque_requests — ไม่ push ไป NetSuite
       // การส่งตั้งหนี้ไป NetSuite AP (Vendor Bill) เป็น action แยก = ปุ่ม "ส่งตั้งหนี้ AP" (pushAP)
-      // เพื่อไม่ให้ยิงตั้งแต่ Draft หรือยิงซ้ำทุกครั้งที่ Save · void เพื่อกัน unused
-      void chequeId;
     }
 
     // reverse แล้วแก้+save → badge บนจอเปลี่ยนเป็น Draft ให้ตรงกับที่บันทึกลง DB
@@ -960,6 +965,8 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       logSave('repayments', rid ?? id, header.repayment_no, mode === 'new');
       qc.invalidateQueries({ queryKey: ['rep-list'] });
       qc.invalidateQueries({ queryKey: ['rep', rid] });
+      // แก้ใบหลัง synced → sync_status อาจถูก reset เป็น pending → refetch ให้ปุ่มส่ง AP ปลดล็อก
+      qc.invalidateQueries({ queryKey: ['rep-apsync', id] });
       toast.success('บันทึกใบตัดชำระแล้ว');
       if (mode === 'new') navigate(`/tx/repayment/${rid}`);
     },
