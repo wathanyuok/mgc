@@ -1073,6 +1073,7 @@ export interface GLAccount {
   account_category: string | null;
   parent_code: string | null;
   parent_name: string | null;
+  netsuite_account_id: string | null;   // Internal ID ฝั่ง NetSuite — sync มา · ใช้ตอน push JE (F4) · Migration 0155
   inactive: boolean;
   created_at: string;
 }

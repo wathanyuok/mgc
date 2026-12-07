@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, RefreshCw } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, Input, Select, Badge, usePaged, Pagination } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { useReadOnly } from '@/lib/readonly';
+import { syncAccountsFromNetSuite } from '@/lib/account-sync';
 import type { GLAccount } from '@/types/database';
 
 /**
@@ -87,6 +88,16 @@ export function CoaList() {
   const viewOnly = useReadOnly();
   const canEdit = !viewOnly && can('master_coa', 'edit');
 
+  // Sync Account Internal ID จาก NetSuite (ล้อ Financial Segment) — ตอนนี้ stub
+  const sync = useMutation({
+    mutationFn: async () => syncAccountsFromNetSuite(),
+    onSuccess: (r) => {
+      toast.success(`Sync สำเร็จ · เพิ่ม ${r.inserted} · อัปเดต ${r.updated} · ยังไม่มี NetSuite ID ${r.unmapped} บัญชี (stub — รอ NetSuite account master)`);
+      qc.invalidateQueries({ queryKey: ['coa-list'] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? 'Sync ไม่สำเร็จ'),
+  });
+
   const pg = usePaged(data);   // แบ่งหน้ารายการ
   return (
     <div className="max-w-[1400px] mx-auto">
@@ -98,6 +109,10 @@ export function CoaList() {
       <div className="mb-4 flex items-center gap-2">
         <Button variant="primary" disabled={!canEdit} title={canEdit ? '' : 'ไม่มีสิทธิ์แก้ไข'} onClick={() => navigate('/master/coa/new')}>
           <Plus className="w-4 h-4" /> New Account
+        </Button>
+        <Button variant="outline" disabled={!canEdit || sync.isPending} onClick={() => sync.mutate()}
+          title="ดึง Internal ID ของบัญชีจาก NetSuite มาเก็บ (ใช้ตอน push JE) — ตอนนี้ยัง stub">
+          <RefreshCw className={`w-4 h-4 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing...' : 'Sync จาก NetSuite'}
         </Button>
       </div>
 
@@ -160,6 +175,7 @@ export function CoaList() {
                     <th>Company</th>
                     <th>Code</th>
                     <th>Account Name</th>
+                    <th>NetSuite ID</th>
                     <th>Category</th>
                     <th>FS No.</th>
                     <th>FS Group</th>
@@ -184,6 +200,7 @@ export function CoaList() {
                       <td>{r.company}</td>
                       <td className="tabular-nums font-medium">{r.code}</td>
                       <td>{r.name}</td>
+                      <td className="tabular-nums text-muted">{r.netsuite_account_id ?? <span className="text-gray-300">—</span>}</td>
                       <td>{r.account_category ? <Badge variant="default">{r.account_category}</Badge> : <span className="text-gray-300">—</span>}</td>
                       <td className="text-muted">{r.fs_no}</td>
                       <td className="text-muted">{r.fs_group}</td>
