@@ -79,7 +79,9 @@ const FACILITY_TYPE_LABEL: Record<string, string> = {
 // MoM §5: ช่องทางชำระ 2 แบบ = Direct Debit (Bank Statement) + Cheque (AP)
 // Cash ตัดออก · MoM ไม่ระบุเป็น channel
 const CHANNELS = ['Bank Statement', 'AP'];
-const PAYMENT_TYPES = ['Cheque'] as const; // Phase 1: เฉพาะ Cheque · Phase 2: ['Cheque', 'Wire', 'EFT', 'CreditCard']
+// ช่องทาง AP มี 2 วิธีจ่าย: Cheque (NetSuite ออกเช็ค · มี check status) · Direct Debit (NetSuite โอน/หักบัญชี · ไม่มี check status)
+// ทั้งคู่ตั้งหนี้ Cr เจ้าหนี้ + ส่ง vendor bill ไป AP · ต่างจาก channel 'Bank Statement' ที่แบงก์หักเอง (Cr ธนาคาร ไม่ผ่าน AP)
+const PAYMENT_TYPES = ['Cheque', 'Direct Debit'] as const;
 type PaymentType = (typeof PAYMENT_TYPES)[number];
 
 // บัญชีฝั่งเดบิตตอนตัดชำระ · ฝั่งเครดิตคือเงินสด/เจ้าหนี้ตามช่องทางที่เลือก
@@ -887,14 +889,19 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
     // Upsert AP cheque tracking when channel = AP (per MoM Interface §3.2 + §4 · Migration 0047)
     // 2-Level design: channel='AP' AND payment_type='Cheque' → auto-push to NetSuite AP Bill
     // Phase 2 future payment_types (Wire/EFT/CreditCard) will route to different NetSuite endpoints
-    const needsCheque = header.channel === 'AP' && header.payment_type === 'Cheque';
+    // channel = AP → ตั้งหนี้ Vendor Bill (ทั้ง Cheque และ Direct Debit) · NetSuite เป็นคนจ่าย
+    //   Cheque      → NetSuite ออกเช็ค (มีเลขเช็ค + ติดตาม check status)
+    //   Direct Debit → NetSuite โอน/หักบัญชี (ไม่มีข้อมูลเช็ค)
+    // channel = Bank Statement → แบงก์หักเอง (Cr ธนาคาร) ไม่ผ่าน AP → ไม่สร้างรายการนี้
+    const isAP = header.channel === 'AP';
+    const isCheque = isAP && header.payment_type === 'Cheque';
     const chequeTouched = !!(chequeInfo.cheque_no || chequeInfo.issued_date || chequeInfo.cheque_status !== 'Pending');
-    // เดิมถ้าเลือกจ่ายด้วยเช็คแล้วไม่กรอกอะไรเลย ระบบข้ามการสร้างรายการเช็คแบบเงียบๆ
-    // ผู้ใช้เข้าใจว่าบันทึกครบแล้ว แต่ทีมการเงินไม่เห็นรายการเช็คใบนี้เลย
-    if (needsCheque && !chequeTouched) {
+    // เลือกจ่ายด้วยเช็คแต่ยังไม่กรอกข้อมูลเช็คเลย → เตือน (direct debit ไม่ต้องกรอก)
+    if (isCheque && !chequeTouched) {
       toast.warning('ยังไม่ได้กรอกข้อมูลเช็ค — ระบบยังไม่สร้างรายการเช็คให้ กรอกเลขที่เช็คหรือวันที่ออกเช็คแล้วบันทึกอีกครั้ง', { duration: 8000 });
     }
-    if (needsCheque && chequeTouched) {
+    // สร้าง/อัปเดตรายการ AP: cheque → เมื่อกรอกข้อมูลเช็คแล้ว · direct debit → สร้างได้เลย
+    if (isAP && (isCheque ? chequeTouched : true)) {
       const { data: existing } = await supabase
         .from('ap_cheque_requests')
         .select('id, sync_status')
@@ -908,9 +915,10 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         amount: round2(totals.total),
         currency: 'THB',
         memo: header.remark ?? `Repayment ${repNo}`,
-        cheque_no: chequeInfo.cheque_no || null,
-        issued_date: chequeInfo.issued_date || null,
-        status: chequeInfo.cheque_status,
+        // ข้อมูลเช็คเฉพาะ method = Cheque · direct debit ไม่มีเลขเช็ค/วันที่ออกเช็ค
+        cheque_no: isCheque ? (chequeInfo.cheque_no || null) : null,
+        issued_date: isCheque ? (chequeInfo.issued_date || null) : null,
+        status: isCheque ? chequeInfo.cheque_status : 'Pending',
         gl_account: '2121106',  // AP-channel payments → เจ้าหนี้การค้าในประเทศ-Non RPT (มีจริงใน COA)
       };
       let chequeId: string | null = null;
@@ -1393,7 +1401,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             <p className="text-[10px] text-muted mt-0.5 italic">
               {sourceBankLineId
                 ? '🔒 ล็อก — มาจากใบแจ้งยอดธนาคาร'
-                : 'จ่ายชำระ 2 ช่องทาง: ตัดผ่านบัญชีธนาคาร / ตั้งเบิกจ่ายด้วยเช็ค'}
+                : 'Bank Statement = แบงก์หักเอง (reconcile) · AP = ให้ NetSuite จ่าย (เช็ค/Direct Debit)'}
             </p>
           </div>
           {/* วิธีจ่าย — แสดงเฉพาะช่องทางตั้งเบิกจ่าย */}
@@ -1407,7 +1415,9 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
                 {PAYMENT_TYPES.map((p) => <option key={p}>{p}</option>)}
               </SearchableSelect>
               <p className="text-[10px] text-muted mt-0.5 italic">
-                ปัจจุบันรองรับเฉพาะเช็ค · จะเพิ่มวิธีอื่นในอนาคต
+                {header.payment_type === 'Direct Debit'
+                  ? 'NetSuite โอน/หักบัญชีจ่ายให้ · ตั้งหนี้ Vendor Bill (ไม่มีติดตามเช็ค)'
+                  : 'NetSuite ออกเช็คจ่ายให้ · ตั้งหนี้ Vendor Bill + ติดตามสถานะเช็ค'}
               </p>
             </div>
           )}
