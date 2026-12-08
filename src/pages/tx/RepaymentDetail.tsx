@@ -1366,12 +1366,12 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             </h4>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <div>
-                <FieldLabel>รหัสธนาคาร (3)</FieldLabel>
+                <FieldLabel>รหัสธนาคาร</FieldLabel>
                 <Input placeholder="002" value={chequeInfo.bank_code}
                   onChange={(e) => editCheque((c) => ({ ...c, bank_code: e.target.value.replace(/\D/g, '').slice(0, 3) }))} />
               </div>
               <div>
-                <FieldLabel>รหัสสาขา (4)</FieldLabel>
+                <FieldLabel>รหัสสาขา</FieldLabel>
                 <Input placeholder="0181" value={chequeInfo.branch_code}
                   onChange={(e) => editCheque((c) => ({ ...c, branch_code: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
               </div>
