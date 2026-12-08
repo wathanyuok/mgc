@@ -249,35 +249,38 @@ export function CollateralCards({
                   <div key={f.key}>
                     <FieldLabel required={f.req}>{f.label}</FieldLabel>
                     {f.type === 'num' ? (
+                      // Input/Select เป็น MUI (width:100% ภายใน) → คุมความกว้างด้วย div ห่อ ไม่ใช่ className บน control
                       <div className="flex items-center gap-1">
-                        <NumInput
-                          className="flex-1 min-w-0"
-                          value={Number(c.fields[f.key] ?? 0)}
-                          onChange={(n) =>
-                            onChange(
-                              items.map((x, j) =>
-                                j === i ? { ...x, fields: { ...x.fields, [f.key]: n } } : x,
-                              ),
-                            )
-                          }
-                        />
-                        {f.suffix && <span className="text-sm text-muted shrink-0">{f.suffix}</span>}
-                        {f.units && f.unitKey && (
-                          <Select
-                            className="w-24 shrink-0"
-                            value={c.fields[f.unitKey] ?? f.units[0]}
-                            onChange={(e) =>
+                        <div className="flex-1 min-w-0">
+                          <NumInput
+                            value={Number(c.fields[f.key] ?? 0)}
+                            onChange={(n) =>
                               onChange(
                                 items.map((x, j) =>
-                                  j === i ? { ...x, fields: { ...x.fields, [f.unitKey!]: e.target.value } } : x,
+                                  j === i ? { ...x, fields: { ...x.fields, [f.key]: n } } : x,
                                 ),
                               )
                             }
-                          >
-                            {f.units.map((u) => (
-                              <option key={u} value={u}>{u}</option>
-                            ))}
-                          </Select>
+                          />
+                        </div>
+                        {f.suffix && <span className="text-sm text-muted shrink-0">{f.suffix}</span>}
+                        {f.units && f.unitKey && (
+                          <div className="w-24 shrink-0">
+                            <Select
+                              value={c.fields[f.unitKey] ?? f.units[0]}
+                              onChange={(e) =>
+                                onChange(
+                                  items.map((x, j) =>
+                                    j === i ? { ...x, fields: { ...x.fields, [f.unitKey!]: e.target.value } } : x,
+                                  ),
+                                )
+                              }
+                            >
+                              {f.units.map((u) => (
+                                <option key={u} value={u}>{u}</option>
+                              ))}
+                            </Select>
+                          </div>
                         )}
                       </div>
                     ) : f.type === 'date' ? (
