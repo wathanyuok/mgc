@@ -5,7 +5,6 @@
 // ยอดอิงตารางผ่อน · payment_method มาจากสัญญา (ตั้งไว้ตอนทำ transaction)
 // =====================================================================
 import { supabase } from './supabase';
-import { nextRunningNo } from './running-no';
 
 // facility code → ตารางสัญญา (เฉพาะโมดูลที่มีตารางผ่อน · OD เป็น revolving ไม่มีงวด)
 const CODE_TABLE: Record<string, string> = {
@@ -85,7 +84,8 @@ export async function sweepDueSchedules(from: string, to: string): Promise<Vendo
     }));
 }
 
-/** สร้างใบตั้งหนี้ (draft) จากรายการที่กวาดมา + stamp งวดใน installment_schedules กัน gen ซ้ำ */
+/** สร้างใบตั้งหนี้ (draft) จากรายการที่กวาดมา + stamp งวดใน installment_schedules กัน gen ซ้ำ
+ *  Bulk ทั้งหมด (3 query) — เลี่ยง loop ต่อแถว (เดิมช้ามากเพราะ RPC+insert+update ต่อแถว) */
 export async function generateVendorBills(
   rows: VendorBillRow[],
   from: string,
@@ -93,45 +93,52 @@ export async function generateVendorBills(
   actor: string,
 ): Promise<{ created: number; skipped: number }> {
   if (rows.length === 0) return { created: 0, skipped: 0 };
-  let created = 0;
-  let skipped = 0;
-  for (const r of rows) {
-    const billNo = await nextRunningNo('AVB');
-    const { data, error } = await supabase
-      .from('ap_vendor_bills')
-      .insert({
-        bill_no: billNo,
-        facility_type_id: r.facility_type_id,
-        facility_id: r.facility_id,
-        facility_code: r.facility_code,
-        contract_no: r.contract_no,
-        period: r.period,
-        due_date: r.due_date,
-        schedule_id: r.schedule_id,
-        amount: r.amount,
-        principal: r.principal,
-        interest: r.interest,
-        fee: r.fee,
-        vat: r.vat,
-        payment_method: r.payment_method,
-        status: 'draft',
-        gen_from: from,
-        gen_to: to,
-        created_by: actor,
-      })
-      .select('id')
-      .maybeSingle();
-    // ซ้ำ (unique งวด) → ข้าม
-    if (error) { skipped++; continue; }
-    const id = data?.id;
-    if (id) {
-      await supabase.from('installment_schedules')
-        .update({ ap_billed: true, ap_vendor_bill_id: id })
-        .eq('id', r.schedule_id);
-      created++;
-    }
+
+  // running number — นับฐานครั้งเดียวแล้ว +index (ไม่เรียก RPC ต่อแถว)
+  const { count } = await supabase
+    .from('ap_vendor_bills')
+    .select('*', { count: 'exact', head: true });
+  let n = count ?? 0;
+
+  const payloads = rows.map((r) => {
+    n += 1;
+    return {
+      bill_no: `AVB${String(n).padStart(5, '0')}`,
+      facility_type_id: r.facility_type_id,
+      facility_id: r.facility_id,
+      facility_code: r.facility_code,
+      contract_no: r.contract_no,
+      period: r.period,
+      due_date: r.due_date,
+      schedule_id: r.schedule_id,
+      amount: r.amount,
+      principal: r.principal,
+      interest: r.interest,
+      fee: r.fee,
+      vat: r.vat,
+      payment_method: r.payment_method,
+      status: 'draft',
+      gen_from: from,
+      gen_to: to,
+      created_by: actor,
+    };
+  });
+
+  // bulk upsert — รายการที่ซ้ำ (unique สัญญา+งวด) ถูกข้ามอัตโนมัติ
+  const { data, error } = await supabase
+    .from('ap_vendor_bills')
+    .upsert(payloads, { onConflict: 'facility_type_id,facility_id,period', ignoreDuplicates: true })
+    .select('id, schedule_id');
+  if (error) throw error;
+  const inserted = (data ?? []) as { id: string; schedule_id: string | null }[];
+
+  // stamp งวดที่สร้างใบแล้ว (bulk ครั้งเดียว)
+  const schedIds = inserted.map((d) => d.schedule_id).filter((x): x is string => !!x);
+  if (schedIds.length > 0) {
+    await supabase.from('installment_schedules').update({ ap_billed: true }).in('id', schedIds);
   }
-  return { created, skipped };
+
+  return { created: inserted.length, skipped: rows.length - inserted.length };
 }
 
 /**
