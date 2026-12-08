@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, Fragment } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import { FileBarChart, Download } from 'lucide-react';
@@ -1085,77 +1085,133 @@ function GuarantorReport() {
   );
 }
 
+const LEASE_LEGS = ['bb', 'add', 'remeasure', 'termination', 'repayment', 'eb'] as const;
+type LeaseLeg = typeof LEASE_LEGS[number];
+// รวม movement แต่ละ leg จากชุดสัญญา
+function aggLeaseLegs(rows: any[], pick: (r: any) => any) {
+  const o: Record<string, number> = {};
+  for (const k of LEASE_LEGS) o[k] = rows.reduce((x, r) => x + Number(pick(r)[k] || 0), 0);
+  return o;
+}
+
 function LeaseReport() {
   const today = new Date();
-  const [fromDate, setFromDate] = useState<string>(`${today.getFullYear()}-01-01`);
-  const [toDate, setToDate] = useState<string>(today.toISOString().slice(0, 10));
-  const [asOfMonth, setAsOfMonth] = useState('');   // As of รายเดือน (YYYY-MM) — ตั้งช่วง = ต้นเดือน→ปลายเดือน
+  const [asOf, setAsOf] = useState<string>(today.toISOString().slice(0, 10));
+  const [asOfMonth, setAsOfMonth] = useState('');   // As of รายเดือน (YYYY-MM)
   const [assetType, setAssetType] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const [q, setQ] = useState('');
 
-  // เลือกเดือน → ตั้งต้นงวด = วันที่ 1 · ปลายงวด = วันสุดท้ายของเดือนนั้น
+  // เลือกเดือน → As of = วันสุดท้ายของเดือนนั้น
   const applyMonth = (ym: string) => {
     setAsOfMonth(ym);
     if (!ym) return;
     const [y, m] = ym.split('-').map(Number);
     const lastDay = new Date(y, m, 0).getDate();
-    setFromDate(`${ym}-01`);
-    setToDate(`${ym}-${String(lastDay).padStart(2, '0')}`);
+    setAsOf(`${ym}-${String(lastDay).padStart(2, '0')}`);
   };
 
-  const { data: raw = [] } = useQuery({
-    queryKey: ['rep-lease-move', fromDate, toDate],
-    queryFn: () => getLeaseMovementSummary(fromDate, toDate),
+  // 2 ช่วงตามฟอร์แมต SUM (TFRS16): ปีก่อน (เต็มปี) → ปีปัจจุบันถึง As of
+  const asOfYear = Number(asOf.slice(0, 4));
+  const priorYear = asOfYear - 1;
+  const p1from = `${priorYear}-01-01`, p1to = `${priorYear}-12-31`;
+  const p2from = `${asOfYear}-01-01`, p2to = asOf;
+
+  const { data: raw1 = [] } = useQuery({
+    queryKey: ['rep-lease-move', p1from, p1to],
+    queryFn: () => getLeaseMovementSummary(p1from, p1to),
   });
-  const assetTypes = [...new Set(raw.map((r) => r.assetType).filter((x) => x && x !== '—'))].sort();
+  const { data: raw2 = [] } = useQuery({
+    queryKey: ['rep-lease-move', p2from, p2to],
+    queryFn: () => getLeaseMovementSummary(p2from, p2to),
+  });
+
+  const assetTypes = [...new Set([...raw1, ...raw2].map((r) => r.assetType).filter((x) => x && x !== '—'))].sort();
   const kw = q.trim().toLowerCase();
-  const data = raw.filter((r) =>
+  const flt = (rows: any[]) => rows.filter((r) =>
     (!assetType || r.assetType === assetType) &&
     (!modeFilter || r.mode === modeFilter) &&
     (!kw || r.ref.toLowerCase().includes(kw)));
+  const data1 = flt(raw1);
+  const data2 = flt(raw2);
 
-  // รวมแต่ละ movement leg
-  const LEGS = ['bb', 'add', 'remeasure', 'termination', 'repayment', 'eb'] as const;
-  const agg = (pick: (r: any) => any) => {
-    const o: any = {}; for (const k of LEGS) o[k] = data.reduce((x, r) => x + Number(pick(r)[k] || 0), 0); return o;
-  };
-  const netA = agg((r) => r.net);
-  const defA = agg((r) => r.deferred);
-  const llA: any = {}; for (const k of LEGS) llA[k] = netA[k] + defA[k];        // LL = Net + ดอกรอตัด
-  const defDisp: any = {}; for (const k of LEGS) defDisp[k] = -defA[k];          // แสดงติดลบ
+  // รายชื่อกลุ่ม (subsidiary) เรียง A→Z · '—' ไว้ท้าย
+  const groups = [...new Set([...data1, ...data2].map((r) => r.subsidiary || '—'))]
+    .sort((a, b) => (a === '—' ? 1 : b === '—' ? -1 : a < b ? -1 : 1));
 
-  const ROWS: { key: typeof LEGS[number]; label: string; bold?: boolean }[] = [
-    { key: 'bb', label: 'ต้นงวด (BB)', bold: true },
-    { key: 'add', label: 'Addition' },
-    { key: 'remeasure', label: 'Remeasurement' },
-    { key: 'termination', label: 'Lease Termination' },
-    { key: 'repayment', label: 'Repayment' },
-    { key: 'eb', label: 'ปลายงวด (EB)', bold: true },
+  // สเปกบรรทัด movement (ซ้อน 2 ช่วง) — src 1 = ปีก่อน · 2 = ปีปัจจุบัน
+  const fmtAsOfLabel = fmtDate(asOf);
+  const lineSpecs: { label: string; leg: LeaseLeg; src: 1 | 2; bold?: boolean }[] = [
+    { label: `BB 1 ม.ค. ${priorYear}`, leg: 'bb', src: 1, bold: true },
+    { label: 'Addition', leg: 'add', src: 1 },
+    { label: 'Remeasurement', leg: 'remeasure', src: 1 },
+    { label: 'Lease Termination', leg: 'termination', src: 1 },
+    { label: 'Repayment', leg: 'repayment', src: 1 },
+    { label: `EB 31 ธ.ค. ${priorYear}`, leg: 'eb', src: 1, bold: true },
+    { label: 'Addition', leg: 'add', src: 2 },
+    { label: 'Remeasurement', leg: 'remeasure', src: 2 },
+    { label: 'Lease Termination', leg: 'termination', src: 2 },
+    { label: 'Repayment', leg: 'repayment', src: 2 },
+    { label: `EB ${fmtAsOfLabel}`, leg: 'eb', src: 2, bold: true },
   ];
 
+  // คำนวณ net/deferred ต่อกลุ่มต่อช่วง
+  const blockFor = (rows1: any[], rows2: any[]) => ({
+    net1: aggLeaseLegs(rows1, (r) => r.net), def1: aggLeaseLegs(rows1, (r) => r.deferred),
+    net2: aggLeaseLegs(rows2, (r) => r.net), def2: aggLeaseLegs(rows2, (r) => r.deferred),
+  });
+  // คืนค่า [LL, Deferred(แสดงติดลบ), Net] ของบรรทัดหนึ่ง
+  const lineVals = (blk: ReturnType<typeof blockFor>, spec: { leg: LeaseLeg; src: 1 | 2 }) => {
+    const net = spec.src === 1 ? blk.net1 : blk.net2;
+    const def = spec.src === 1 ? blk.def1 : blk.def2;
+    return { ll: net[spec.leg] + def[spec.leg], defDisp: -def[spec.leg], net: net[spec.leg] };
+  };
+
+  const hasData = data1.length > 0 || data2.length > 0;
+  const cell = (v: number) => <td className="text-right tabular-nums">{v < 0 ? `(${fmtMoney(-v)})` : fmtMoney(v)}</td>;
+
   const exportExcel = () => {
-    const sum = ROWS.map((row) => ({
-      'Movement': row.label,
-      'LL (หนี้สินตามสัญญาเช่า)': Number(llA[row.key] || 0),
-      'Deferred Interest': Number(defDisp[row.key] || 0),
-      'Net': Number(netA[row.key] || 0),
-    }));
-    const perC = data.map((r) => ({
-      'สัญญา': r.ref, 'ประเภท': r.mode, 'Asset Type': r.assetType,
+    const rows: any[] = [];
+    const push = (group: string, blk: ReturnType<typeof blockFor>) => {
+      for (const spec of lineSpecs) {
+        const v = lineVals(blk, spec);
+        rows.push({ 'กลุ่ม (Subsidiary)': group, 'Movement': spec.label, 'LL': v.ll, 'Deferred Interest': v.defDisp, 'Net': v.net });
+      }
+    };
+    for (const g of groups) push(g, blockFor(data1.filter((r) => (r.subsidiary || '—') === g), data2.filter((r) => (r.subsidiary || '—') === g)));
+    push('รวมทั้งหมด', blockFor(data1, data2));
+    // รายสัญญา (ช่วงปัจจุบัน · Net)
+    const perC = data2.map((r) => ({
+      'กลุ่ม': r.subsidiary || '—', 'สัญญา': r.ref, 'ประเภท': r.mode, 'Asset Type': r.assetType,
       'ต้นงวด (Net)': Number(r.net.bb || 0), 'Addition': Number(r.net.add || 0),
       'Remeasurement': Number(r.net.remeasure || 0), 'Lease Termination': Number(r.net.termination || 0),
       'Repayment': Number(r.net.repayment || 0), 'ปลายงวด (Net)': Number(r.net.eb || 0),
     }));
     const wb = XLSX.utils.book_new();
-    const ws1 = XLSX.utils.json_to_sheet(sum); styleHeaderRow(ws1);
-    XLSX.utils.book_append_sheet(wb, ws1, 'Movement Summary');
+    const ws1 = XLSX.utils.json_to_sheet(rows); styleHeaderRow(ws1);
+    XLSX.utils.book_append_sheet(wb, ws1, 'Movement (SUM)');
     const ws2 = XLSX.utils.json_to_sheet(perC); styleHeaderRow(ws2);
     XLSX.utils.book_append_sheet(wb, ws2, 'By Contract');
-    XLSX.writeFile(wb, `Lease_Movement_${fromDate}_to_${toDate}.xlsx`);
+    XLSX.writeFile(wb, `Lease_Movement_asof_${asOf}.xlsx`);
   };
 
-  const cell = (v: number) => <td className="text-right tabular-nums">{v < 0 ? `(${fmtMoney(-v)})` : fmtMoney(v)}</td>;
+  // บล็อก movement หนึ่งกลุ่ม (ซ้อน 2 ช่วง)
+  const renderBlock = (title: string, blk: ReturnType<typeof blockFor>, isTotal = false) => (
+    <>
+      <tr className={isTotal ? 'bg-brand-light font-bold' : 'bg-soft font-semibold'}>
+        <td colSpan={4}>{isTotal ? '▣ ' : ''}{title}</td>
+      </tr>
+      {lineSpecs.map((spec, i) => {
+        const v = lineVals(blk, spec);
+        return (
+          <tr key={`${title}-${i}`} className={spec.bold ? 'font-semibold border-t border-gray-200' : ''}>
+            <td className="pl-6">{spec.label}</td>
+            {cell(v.ll)}{cell(v.defDisp)}{cell(v.net)}
+          </tr>
+        );
+      })}
+    </>
+  );
 
   return (
     <Card>
@@ -1163,10 +1219,12 @@ function LeaseReport() {
         <div className="space-y-2.5 border-b border-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex-1">
-              <p className="text-sm font-medium text-gray-800">Lease Movement</p>
-              <p className="text-[11px] text-muted">ความเคลื่อนไหวหนี้สินตามสัญญาเช่า ต้นงวด → ปลายงวด (TFRS 16) · LL / Deferred Interest / Net</p>
+              <p className="text-sm font-medium text-gray-800">Lease Movement (TFRS 16)</p>
+              <p className="text-[11px] text-muted">
+                ความเคลื่อนไหวหนี้สินตามสัญญาเช่า แบบ SUM — ปีก่อน (BB→EB) แล้วต่อถึง As of · แยกตามนิติบุคคล (Subsidiary) · LL / Deferred Interest / Net
+              </p>
             </div>
-            <button type="button" onClick={exportExcel} disabled={data.length === 0}
+            <button type="button" onClick={exportExcel} disabled={!hasData}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
                          text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">
               <Download size={14} /> ส่งออก Excel
@@ -1177,11 +1235,8 @@ function LeaseReport() {
               <RField label="As of (รายเดือน)">
                 <input type="month" value={asOfMonth} onChange={(e) => applyMonth(e.target.value)} className={RCTRL + ' w-40'} />
               </RField>
-              <RField label="ต้นงวด (From)">
-                <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setAsOfMonth(''); }} className={RCTRL + ' w-40'} />
-              </RField>
-              <RField label="ปลายงวด / As of">
-                <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setAsOfMonth(''); }} className={RCTRL + ' w-40'} />
+              <RField label="As of (วันที่)">
+                <input type="date" value={asOf} onChange={(e) => { setAsOf(e.target.value); setAsOfMonth(''); }} className={RCTRL + ' w-40'} />
               </RField>
               <RField label="Asset Type">
                 <select value={assetType} onChange={(e) => setAssetType(e.target.value)} className={RCTRL + ' min-w-[140px] cursor-pointer'}>
@@ -1205,13 +1260,13 @@ function LeaseReport() {
                   className="h-9 self-end rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">ล้างตัวกรอง</button>
               )}
             </div>
+            <p className="mt-2 text-[11px] text-muted">
+              ช่วงที่แสดง: <strong>1 ม.ค. {priorYear} → 31 ธ.ค. {priorYear}</strong> แล้วต่อถึง <strong>{fmtAsOfLabel}</strong>
+            </p>
           </div>
         </div>
 
-        {/* สรุป Movement รวม (ตามรูป TFRS16) */}
-        <div className="px-4 pt-3">
-          <p className="mb-1 text-xs font-semibold text-gray-700">สรุปความเคลื่อนไหว (รวมทุกสัญญาที่กรอง)</p>
-        </div>
+        {/* Movement แบบ SUM — แยกกลุ่ม + รวมทั้งหมด */}
         <table className="table-base">
           <thead>
             <tr>
@@ -1222,49 +1277,45 @@ function LeaseReport() {
             </tr>
           </thead>
           <tbody>
-            {ROWS.map((row) => (
-              <tr key={row.key} className={row.bold ? 'bg-soft font-semibold' : ''}>
-                <td>{row.label}</td>
-                {cell(llA[row.key])}{cell(defDisp[row.key])}{cell(netA[row.key])}
-              </tr>
-            ))}
+            {!hasData && <tr><td colSpan={4} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</td></tr>}
+            {hasData && groups.map((g) =>
+              <Fragment key={g}>
+                {renderBlock(g === '—' ? 'ไม่ระบุนิติบุคคล' : g,
+                  blockFor(data1.filter((r) => (r.subsidiary || '—') === g), data2.filter((r) => (r.subsidiary || '—') === g)))}
+              </Fragment>)}
+            {hasData && groups.length > 1 && renderBlock('รวมทั้งหมด', blockFor(data1, data2), true)}
           </tbody>
         </table>
 
-        {/* รายสัญญา (Net) */}
+        {/* รายสัญญา ช่วงปัจจุบัน (Net) */}
         <div className="px-4 pt-4">
-          <p className="mb-1 text-xs font-semibold text-gray-700">แยกรายสัญญา (เงินต้น · Net)</p>
+          <p className="mb-1 text-xs font-semibold text-gray-700">แยกรายสัญญา · ช่วงปัจจุบัน ({asOfYear}) — เงินต้น (Net)</p>
         </div>
         <table className="table-base">
           <thead>
             <tr>
-              <th>สัญญา</th><th>ประเภท</th><th>Asset Type</th>
+              <th>กลุ่ม</th><th>สัญญา</th><th>ประเภท</th><th>Asset Type</th>
               <th className="text-right">ต้นงวด</th><th className="text-right">Addition</th>
               <th className="text-right">Remeasure</th><th className="text-right">Termination</th>
               <th className="text-right">Repayment</th><th className="text-right">ปลายงวด</th>
             </tr>
           </thead>
           <tbody>
-            {data.map((r) => (
+            {data2.map((r) => (
               <tr key={r.id} className="hover:bg-gray-50">
+                <td className="text-xs">{r.subsidiary || '—'}</td>
                 <td className="font-medium">{r.ref}</td>
                 <td><Badge variant={r.mode === 'Hire Purchase' ? 'brand' : 'default'}>{r.mode}</Badge></td>
                 <td className="text-xs">{r.assetType}</td>
                 {cell(r.net.bb)}{cell(r.net.add)}{cell(r.net.remeasure)}{cell(r.net.termination)}{cell(r.net.repayment)}{cell(r.net.eb)}
               </tr>
             ))}
-            {data.length === 0 && <tr><td colSpan={9} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</td></tr>}
+            {data2.length === 0 && <tr><td colSpan={10} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงปัจจุบัน</td></tr>}
           </tbody>
-          {data.length > 0 && (
-            <tfoot><tr className="bg-soft font-semibold">
-              <td colSpan={3}>รวม</td>
-              {cell(netA.bb)}{cell(netA.add)}{cell(netA.remeasure)}{cell(netA.termination)}{cell(netA.repayment)}{cell(netA.eb)}
-            </tr></tfoot>
-          )}
         </table>
         <p className="p-3 text-[11px] italic text-muted">
           LL = หนี้สินตามสัญญาเช่า (gross) · Net = เงินต้นคงเหลือ (PV) · Deferred Interest = ดอกเบี้ยรอตัดบัญชี (แสดงติดลบ) · LL + Deferred = Net ·
-          BB + Addition + Remeasurement − Termination − Repayment = EB · Remeasurement เป็นยอดผลต่างคงเหลือ · รอ Reconfirm
+          BB + Addition + Remeasurement − Termination − Repayment = EB · แยกกลุ่มตามนิติบุคคล (Subsidiary) ตามฟอร์แมต SUM · Remeasurement เป็นยอดผลต่างคงเหลือ · รอ Reconfirm
         </p>
       </CardContent>
     </Card>

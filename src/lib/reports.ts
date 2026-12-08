@@ -327,7 +327,7 @@ export async function getLeaseMovement(asOfDate?: string): Promise<LeaseMovement
 // =====================================================================
 export interface LeaseMoveLeg { bb: number; add: number; remeasure: number; termination: number; repayment: number; eb: number }
 export interface LeaseMoveRow {
-  id: string; ref: string; mode: string; assetType: string;
+  id: string; ref: string; mode: string; assetType: string; subsidiary: string;
   net: LeaseMoveLeg;      // เงินต้น (PV) — Net lease liability
   deferred: LeaseMoveLeg; // ดอกเบี้ยรอตัดบัญชี (เก็บค่าบวก = ยอดคงเหลือ)
 }
@@ -387,6 +387,7 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
       id: l.id, ref: l.lease_no ?? String(l.id).slice(0, 8),
       mode: l.mode === 'hp' ? 'Hire Purchase' : l.mode === 'lease' ? 'Leasing' : 'Leasing Other',
       assetType: l.asset_type ?? '—',
+      subsidiary: l.subsidiary ?? '—',
       net: { bb: netBB, add: netAdd, remeasure: netRem, termination: netTerm, repayment: netRepay, eb: netEB },
       deferred: { bb: defBB, add: defAdd, remeasure: defRem, termination: defTerm, repayment: defRepay, eb: defEB },
     });
