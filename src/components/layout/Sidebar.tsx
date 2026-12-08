@@ -70,7 +70,8 @@ const MASTER: LeafItem[] = [
   { to: '/master/bank-statement', label: 'Bank Statement', key: 'master_bank', icon: ic(Landmark) },
   { to: '/master/coa', label: 'Chart of Accounts', key: 'master_coa', icon: ic(BookOpen) },
   { to: '/master/financial-segment', label: 'Financial Segment', key: 'master_segment', icon: ic(Layers) },
-  { to: '/master/payment-method', label: 'Payment Method', key: 'master_payment', icon: ic(Wallet) },
+  // Payment Method — จัดการ master ใน DB (ตาราง payment_methods) เท่านั้น · ซ่อนเมนู UI
+  // { to: '/master/payment-method', label: 'Payment Method', key: 'master_payment', icon: ic(Wallet) },
 ];
 
 const ACCOUNTING: LeafItem[] = [
