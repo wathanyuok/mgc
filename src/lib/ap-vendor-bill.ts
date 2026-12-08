@@ -52,7 +52,7 @@ export async function sweepDueSchedules(from: string, to: string): Promise<Vendo
   if (error) throw error;
   const rows = (sched ?? []) as any[];
 
-  // payment_method อยู่ที่สัญญา — ดึงแบบ group by table กัน N+1
+  // payment_method + status อยู่ที่สัญญา — ดึงแบบ group by table กัน N+1
   const byTable: Record<string, Set<string>> = {};
   for (const r of rows) {
     const code = r.facility_types?.code;
@@ -60,13 +60,20 @@ export async function sweepDueSchedules(from: string, to: string): Promise<Vendo
     if (table) (byTable[table] ??= new Set()).add(r.facility_id);
   }
   const pmMap = new Map<string, string>();
+  const stMap = new Map<string, string>();
   for (const [table, ids] of Object.entries(byTable)) {
-    const { data } = await supabase.from(table).select('id, payment_method').in('id', [...ids]);
-    for (const f of (data ?? []) as any[]) pmMap.set(f.id, f.payment_method ?? 'bank_statement');
+    const { data } = await supabase.from(table).select('id, payment_method, status').in('id', [...ids]);
+    for (const f of (data ?? []) as any[]) {
+      pmMap.set(f.id, f.payment_method ?? 'bank_statement');
+      stMap.set(f.id, f.status ?? '');
+    }
   }
 
+  // กวาดเฉพาะสัญญาที่ยังมีผล (Active/Approved) — ข้าม Draft/Pending/Rejected/Closed/Reversed/Repaid
+  const OPEN_STATUS = new Set(['Active', 'Approved']);
+
   return rows
-    .filter((r) => CODE_TABLE[r.facility_types?.code])
+    .filter((r) => CODE_TABLE[r.facility_types?.code] && OPEN_STATUS.has(stMap.get(r.facility_id) ?? ''))
     .map((r) => ({
       schedule_id: r.id,
       facility_type_id: r.facility_type_id,
@@ -139,6 +146,55 @@ export async function generateVendorBills(
   }
 
   return { created: inserted.length, skipped: rows.length - inserted.length };
+}
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/**
+ * Sync ใบตั้งหนี้จาก source (installment_schedules) — กรณีแก้ตัวเลขที่ต้นทาง เช่น PN คำนวณตารางผ่อนใหม่
+ * ใบที่ยังแก้ได้ (draft/sent) ถ้ายอดต่างจาก source → อัปเดต (re-snapshot) + reset เป็น draft เพื่อส่งใหม่
+ * (ตาม MoM 56: "ข้อมูลเปลี่ยน → ส่งใหม่ได้" · ตัวก่อนหน้าถือว่าถูกอัปเดตด้วย externalid เดิม)
+ */
+export async function syncVendorBillsFromSource(from: string, to: string): Promise<{ updated: number }> {
+  const { data: bills } = await supabase
+    .from('ap_vendor_bills')
+    .select('id, schedule_id, amount, principal, interest, fee, vat, status')
+    .gte('due_date', from)
+    .lte('due_date', to)
+    .in('status', ['draft', 'sent']);
+  const list = (bills ?? []).filter((b: any) => b.schedule_id) as any[];
+  if (list.length === 0) return { updated: 0 };
+
+  const { data: scheds } = await supabase
+    .from('installment_schedules')
+    .select('id, principal, interest, fee, vat, payment')
+    .in('id', list.map((b) => b.schedule_id));
+  const smap = new Map((scheds ?? []).map((s: any) => [s.id, s]));
+
+  let updated = 0;
+  for (const b of list) {
+    const s: any = smap.get(b.schedule_id);
+    if (!s) continue;
+    const changed =
+      round2(Number(s.payment ?? 0)) !== round2(Number(b.amount ?? 0)) ||
+      round2(Number(s.principal ?? 0)) !== round2(Number(b.principal ?? 0)) ||
+      round2(Number(s.interest ?? 0)) !== round2(Number(b.interest ?? 0)) ||
+      round2(Number(s.fee ?? 0)) !== round2(Number(b.fee ?? 0)) ||
+      round2(Number(s.vat ?? 0)) !== round2(Number(b.vat ?? 0));
+    if (changed) {
+      await supabase.from('ap_vendor_bills').update({
+        amount: Number(s.payment ?? 0),
+        principal: Number(s.principal ?? 0),
+        interest: Number(s.interest ?? 0),
+        fee: Number(s.fee ?? 0),
+        vat: Number(s.vat ?? 0),
+        status: 'draft',   // source เปลี่ยน → กลับเป็น draft ให้ส่งใหม่
+        sync_status: null,
+      }).eq('id', b.id);
+      updated++;
+    }
+  }
+  return { updated };
 }
 
 /**

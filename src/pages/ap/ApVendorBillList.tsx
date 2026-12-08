@@ -7,7 +7,7 @@ import { Button, Card, CardContent, Input, Select, Badge, FieldLabel } from '@/c
 import { fmtMoney, fmtDate } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import {
-  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, type VendorBill,
+  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, type VendorBill,
 } from '@/lib/ap-vendor-bill';
 import { PAYMENT_METHOD_OPTIONS } from '@/components/shared/PaymentMethodSelect';
 
@@ -67,16 +67,21 @@ export function ApVendorBillList() {
   const gen = useMutation({
     mutationFn: async () => {
       const swept = await sweepDueSchedules(from, to);
-      if (swept.length === 0) return { created: 0, skipped: 0, swept: 0 };
       const { data: u } = await supabase.auth.getUser();
       const actor = u?.user?.email ?? 'user';
-      const res = await generateVendorBills(swept, from, to, actor);
-      return { ...res, swept: swept.length };
+      const res = swept.length ? await generateVendorBills(swept, from, to, actor) : { created: 0, skipped: 0 };
+      // sync ใบเดิมจาก source (กรณีแก้ตัวเลขที่ต้นทาง → re-snapshot + กลับเป็น draft)
+      const sync = await syncVendorBillsFromSource(from, to);
+      return { ...res, swept: swept.length, synced: sync.updated };
     },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['avb-list'] });
-      if (r.swept === 0) toast.info('ไม่มีงวดครบกำหนดในช่วงนี้ (ที่ยังไม่จ่าย/ยังไม่ตั้งหนี้)');
-      else toast.success(`กวาดงวด ${r.swept} รายการ · สร้างใบตั้งหนี้ใหม่ ${r.created}${r.skipped ? ` · ข้าม(ซ้ำ) ${r.skipped}` : ''}`);
+      if (r.swept === 0 && r.created === 0 && r.synced === 0) toast.info('ไม่มีงวดครบกำหนดใหม่/ไม่มีอะไรเปลี่ยนในช่วงนี้');
+      else toast.success(
+        `กวาดงวด ${r.swept} · สร้างใหม่ ${r.created}` +
+        `${r.skipped ? ` · ข้าม(ซ้ำ) ${r.skipped}` : ''}` +
+        `${r.synced ? ` · อัปเดตจาก source ${r.synced} (กลับเป็น draft)` : ''}`,
+      );
     },
     onError: (e: any) => toast.error(e?.message ?? 'สร้างรายการไม่สำเร็จ'),
   });
@@ -100,8 +105,11 @@ export function ApVendorBillList() {
     onError: (e: any) => toast.error(e?.message ?? 'ส่งไม่สำเร็จ'),
   });
 
-  const setMethod = async (id: string, v: string) => {
-    await supabase.from('ap_vendor_bills').update({ payment_method: v }).eq('id', id);
+  // แก้วิธีจ่าย — ถ้าใบ sent แล้ว ถือว่าข้อมูลเปลี่ยน → reset กลับ draft ให้ส่งใหม่ได้ (MoM 56)
+  const setMethod = async (b: VendorBill, v: string) => {
+    const patch: Record<string, any> = { payment_method: v };
+    if (b.status === 'sent') { patch.status = 'draft'; patch.sync_status = null; }
+    await supabase.from('ap_vendor_bills').update(patch).eq('id', b.id);
     qc.invalidateQueries({ queryKey: ['avb-list'] });
   };
 
@@ -219,9 +227,10 @@ export function ApVendorBillList() {
                       <td className="text-right tabular-nums">{fmtMoney(b.fee)}</td>
                       <td className="text-right tabular-nums">{fmtMoney(b.vat)}</td>
                       <td>
-                        {b.status === 'draft' ? (
-                          <Select value={b.payment_method} onChange={(e) => setMethod(b.id, e.target.value)} className="min-w-[150px]">
-                            {PAYMENT_METHOD_OPTIONS.map(([k, l]) => <option key={k} value={k}>{k === 'cheque' ? 'Cheque' : 'Bank Statement'}</option>)}
+                        {b.status !== 'cancelled' ? (
+                          <Select value={b.payment_method} onChange={(e) => setMethod(b, e.target.value)} className="min-w-[150px]"
+                            title={b.status === 'sent' ? 'แก้วิธีจ่าย → ใบนี้กลับเป็น draft ให้ส่งใหม่ได้' : ''}>
+                            {PAYMENT_METHOD_OPTIONS.map(([k]) => <option key={k} value={k}>{k === 'cheque' ? 'Cheque' : 'Bank Statement'}</option>)}
                           </Select>
                         ) : (
                           <span className="text-xs">{b.payment_method === 'cheque' ? 'Cheque' : 'Bank Statement'}</span>
