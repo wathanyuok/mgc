@@ -21,7 +21,13 @@ interface FieldDef {
   label: string;
   type: 'text' | 'num' | 'date';
   req?: boolean;
+  suffix?: string;      // ต่อท้ายช่องตัวเลข เช่น '%'
+  unitKey?: string;     // key เก็บหน่วย (dropdown ข้างช่องตัวเลข)
+  units?: string[];     // ตัวเลือกหน่วย เช่น พื้นที่
 }
+
+// หน่วยพื้นที่ (งาน 2 · realestate)
+const AREA_UNITS = ['ตร.ม.', 'ไร่', 'งาน', 'ตร.ว.'];
 
 export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
   none: [],
@@ -34,6 +40,10 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
     { key: 'appraisal', label: 'APPRAISAL VALUE', type: 'num', req: true },
     { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date' },
     { key: 'mortgage_limit', label: 'MORTGAGE LIMIT', type: 'num' },
+    // งาน 2 — ค้ำบางส่วนของที่ดิน (เช่น 10 ไร่ ใช้ค้ำ 5 ไร่ = 50% · มูลค่าค้ำ = VALUE × 50%)
+    { key: 'usage_percent', label: '% ที่ใช้ค้ำ · USAGE PERCENT', type: 'num', suffix: '%' },
+    { key: 'area_total', label: 'พื้นที่ทั้งหมด · AREA TOTAL', type: 'num', unitKey: 'area_total_unit', units: AREA_UNITS },
+    { key: 'area_used', label: 'พื้นที่ที่ใช้ค้ำ · AREA USED', type: 'num', unitKey: 'area_used_unit', units: AREA_UNITS },
   ],
   vehicle: [
     { key: 'asset_no', label: 'NS FA ASSET NO', type: 'text' },
@@ -195,7 +205,7 @@ export function CollateralCards({
               </div>
             )}
 
-            {/* NetSuite FA Lookup — per MoM §5 (realestate/vehicle/business) */}
+            {/* NetSuite FA Lookup — per MoM §5 (realestate/vehicle/business) + "อื่น ๆ" แบบ optional (ลิงก์ได้/พิมพ์เองก็ได้) */}
             {!ro && (c.type === 'realestate' || c.type === 'vehicle' || c.type === 'business' || c.type === 'other') && (
               <div className="mb-3 flex items-center gap-2 flex-wrap">
                 <Button variant="outline" size="sm" onClick={() => setLookupIndex(i)} type="button">
@@ -239,16 +249,36 @@ export function CollateralCards({
                   <div key={f.key}>
                     <FieldLabel required={f.req}>{f.label}</FieldLabel>
                     {f.type === 'num' ? (
-                      <NumInput
-                        value={Number(c.fields[f.key] ?? 0)}
-                        onChange={(n) =>
-                          onChange(
-                            items.map((x, j) =>
-                              j === i ? { ...x, fields: { ...x.fields, [f.key]: n } } : x,
-                            ),
-                          )
-                        }
-                      />
+                      <div className="flex items-center gap-1">
+                        <NumInput
+                          value={Number(c.fields[f.key] ?? 0)}
+                          onChange={(n) =>
+                            onChange(
+                              items.map((x, j) =>
+                                j === i ? { ...x, fields: { ...x.fields, [f.key]: n } } : x,
+                              ),
+                            )
+                          }
+                        />
+                        {f.suffix && <span className="text-sm text-muted shrink-0">{f.suffix}</span>}
+                        {f.units && f.unitKey && (
+                          <Select
+                            className="w-24 shrink-0"
+                            value={c.fields[f.unitKey] ?? f.units[0]}
+                            onChange={(e) =>
+                              onChange(
+                                items.map((x, j) =>
+                                  j === i ? { ...x, fields: { ...x.fields, [f.unitKey!]: e.target.value } } : x,
+                                ),
+                              )
+                            }
+                          >
+                            {f.units.map((u) => (
+                              <option key={u} value={u}>{u}</option>
+                            ))}
+                          </Select>
+                        )}
+                      </div>
                     ) : f.type === 'date' ? (
                       <Input
                         type="date"
@@ -277,6 +307,11 @@ export function CollateralCards({
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+            {c.type === 'realestate' && Number(c.fields.usage_percent ?? 0) > 0 && Number(c.fields.value ?? 0) > 0 && (
+              <div className="mt-2 text-xs text-ink bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                มูลค่าค้ำ = VALUE × {Number(c.fields.usage_percent)}% = <strong>{(Number(c.fields.value) * Number(c.fields.usage_percent) / 100).toLocaleString()}</strong> บาท
               </div>
             )}
           </div>
