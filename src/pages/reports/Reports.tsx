@@ -955,7 +955,7 @@ function GuarantorReport() {
     const rows = shown.map((r: any) => ({
       'ผู้ค้ำประกัน': r.company || r.guarName || '',
       'ประเภท': r.type ?? '',
-      'ผู้มีอำนาจลงนาม': (r.company && r.guarName && r.guarName !== '—') ? r.guarName : '',
+      'ผู้มีอำนาจลงนาม': (r.type || '').includes('นิติบุคคล') && r.guarName && r.guarName !== '—' ? r.guarName : '',
       'เลขบัตร/เลขภาษี': r.idno ?? '',
       'ระดับ': r.level,
       'สัญญาที่ค้ำ': r.contractName ?? '',
@@ -1047,15 +1047,15 @@ function GuarantorReport() {
               const prev = pg.rows[i - 1] as any;
               const firstOfGroup = !prev || keyOf(prev) !== keyOf(r);
               return (
-                <tr key={`${r.level}-${r.contractId}-${i}`} className={firstOfGroup ? 'border-t-2 border-t-gray-200' : ''}>
-                  <td className={firstOfGroup ? 'font-medium' : 'text-muted'}>
-                    {firstOfGroup
-                      ? (r.company || (r.guarName && r.guarName !== '—' ? r.guarName : '—'))
-                      : <span className="text-gray-300">〃</span>}
+                <tr key={`${r.level}-${r.contractId}-${i}`}>
+                  <td className={firstOfGroup ? 'font-medium' : ''}>
+                    {r.company || (r.guarName && r.guarName !== '—' ? r.guarName : '—')}
                   </td>
-                  <td className="text-xs">{firstOfGroup ? r.type : ''}</td>
-                  <td className="text-xs">{(r.company && r.guarName && r.guarName !== '—') ? r.guarName : '—'}</td>
-                  <td className="font-mono text-xs">{firstOfGroup ? (r.idno ?? '—') : ''}</td>
+                  <td className="text-xs">{r.type || '—'}</td>
+                  <td className="text-xs">{(r.type || '').includes('นิติบุคคล')
+                    ? ((r.guarName && r.guarName !== '—') ? r.guarName : '—')
+                    : '—'}</td>
+                  <td className="font-mono text-xs">{r.idno ?? '—'}</td>
                   <td><Badge variant={r.level === 'MA' ? 'default' : 'success'}>{r.level}</Badge></td>
                   <td><Link to={r.route} className="text-brand hover:underline font-medium">{r.contractName}</Link></td>
                   <td className="text-xs">{r.bank}</td>
