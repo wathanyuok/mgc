@@ -769,8 +769,8 @@ function StockIntransitReport() {
       'สกุล': r.currency ?? '',
       'ยอดตาม LC': Number(r.originalForeign ?? 0),
       'รับแล้ว': Number(r.receivedForeign ?? 0),
-      'คงเหลือรอรับ': Number(r.remainingForeign ?? 0),
-      'คงเหลือ (THB)': Number(r.remainingThb ?? 0),
+      'คงเหลือ (สกุล LC)': Number(r.remainingForeign ?? 0),
+      'คงเหลือ (เทียบบาท)': Number(r.remainingThb ?? 0),
       'จำนวน sub ที่ทำแล้ว': r.subCount,
       'สถานะ': r.neverSplit ? 'ยังไม่รับของเลย' : 'รับบางส่วน — ยังไม่ครบ',
     }));
@@ -831,8 +831,8 @@ function StockIntransitReport() {
               <th>วันเปิด LC</th><th className="text-right">ค้างมา</th>
               <th className="text-right">ยอดตาม LC</th>
               <th className="text-right">รับแล้ว</th>
-              <th className="text-right">คงเหลือรอรับ</th>
-              <th className="text-right">คงเหลือ (THB)</th>
+              <th className="text-right">คงเหลือ (สกุล LC)</th>
+              <th className="text-right">คงเหลือ (เทียบบาท)</th>
               <th className="text-right">sub ที่ทำ</th>
               <th>สถานะ</th>
             </tr>
