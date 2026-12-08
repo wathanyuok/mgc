@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, TooltipText, NumInput, HelpDot } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { type PromissoryNote, type ChassisRow, FACILITY_TYPES } from '@/types/database';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
@@ -95,6 +96,7 @@ type Form = Omit<PromissoryNote, 'id' | 'created_at' | 'updated_at'> & {
 };
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   // facility_type_id filled in via useFacilityTypesMap on mount (code 'PN' → UUID)
   name: '', pn_number: null, bank_ref: null, ca_id: null, finance_institution: '', facility_type_id: '',
   transaction_date: fmtDateISO(new Date()),
@@ -1285,6 +1287,7 @@ function PrimaryInfoSection({
             <FieldLabel>FACILITY TYPE</FieldLabel>
             <Input readOnly value="P/N" className="bg-gray-50" />
           </div>
+          <PaymentMethodSelect value={form.payment_method} onChange={(v) => setForm((f) => ({ ...f, payment_method: v }))} />
         </div>
 
         {/* ─── COLUMN 3 ─── */}

@@ -47,6 +47,7 @@ import { AuditFooter } from '@/components/AuditFooter';
 import { computeStatusLock, canSaveStatusChange, isRecordEditLocked } from '@/lib/status-lock';
 import { assertCancelAllowed, skipRequiredForCancel } from '@/lib/cancel-guard';
 import { toDbPayload } from '@/lib/save-payload';
+import { PAYMENT_METHOD_OPTIONS } from '@/components/shared/PaymentMethodSelect';
 import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { ApprovalPanel } from '@/components/tx/ApprovalPanel';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
@@ -187,6 +188,7 @@ const schema = z.object({
   contract_date: z.string().nullable().optional(),
   classification: z.string(),
   payment_frequency: z.string(),
+  payment_method: z.string().optional().default('bank_statement'),  // ช่องทางชำระคืน (MoM) · Migration 0157
   payment_start_date: z.string().nullable().optional(),
   end_date: z.string().nullable().optional(),
   payment_type: z.string(),
@@ -2292,6 +2294,16 @@ export function LeaseDetail({
                 <option>Quarterly</option>
                 <option>Yearly</option>
               </Select>
+            </div>
+            {/* ช่องทางชำระคืน (MoM) — ใช้ตอนตั้งหนี้ AP · bank_statement (Direct Debit) | cheque */}
+            <div>
+              <FieldLabel>PAYMENT METHOD</FieldLabel>
+              <Select {...register('payment_method')}>
+                {PAYMENT_METHOD_OPTIONS.map(([k, labelText]) => (
+                  <option key={k} value={k}>{labelText}</option>
+                ))}
+              </Select>
+              <p className="text-[10px] text-muted mt-0.5 italic">ช่องทางชำระคืนของสัญญานี้ · ใช้ตอนตั้งหนี้ AP (แก้ภายหลังได้)</p>
             </div>
             {/* Leasing Other ใช้อัตราคิดลดช่องเดียวในการหามูลค่าปัจจุบัน ไม่มีอัตราดอกเบี้ยตามสัญญาแยก */}
             {usesCredit && (

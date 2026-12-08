@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Textarea } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO} from '@/lib/format';
 import {
   type Overdraft,
@@ -66,6 +67,7 @@ const NOT_YET_APPROVED: string[] = ['Draft', 'Pending Approval', 'Cancelled'];
 type Form = Omit<Overdraft, 'id' | 'created_at' | 'updated_at'> & { schedule_manual?: boolean; schedule_overrides?: any[] };
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   od_no: '',
   name: null,
   ca_id: null,
@@ -849,6 +851,7 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel>FACILITY TYPE</FieldLabel>
               <Input readOnly value="O/D" className="bg-gray-50" />
             </div>
+            <PaymentMethodSelect value={form.payment_method} onChange={(v) => setForm((f) => ({ ...f, payment_method: v }))} />
             <div>
               <FieldLabel required>AMOUNT</FieldLabel>
               <NumInput

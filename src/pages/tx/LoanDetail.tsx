@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Modal } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp} from '@/lib/format';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import { buildLoanSchedule, type PrepaymentEvent, type ReamortizeMode, type LoanScheduleRow } from '@/lib/loan-schedule';
@@ -141,6 +142,7 @@ function formSnapshot(form: Form, chassis: ChassisRow[]): string {
 type Form = Omit<Loan, 'id' | 'created_at' | 'updated_at'> & { schedule_manual?: boolean; schedule_overrides?: any[] };
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   loan_no: '',
   name: null,
   ca_id: null,
@@ -2103,6 +2105,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel>FACILITY TYPE</FieldLabel>
               <Input readOnly value="Loan" className="bg-gray-50" />
             </div>
+            <PaymentMethodSelect value={form.payment_method} onChange={(v) => setForm((f) => ({ ...f, payment_method: v }))} />
             {/* PO ย้ายไปอยู่ในแท็บ Chassis (นำเข้า PO ต่อคัน) — ไม่แสดงซ้ำที่ Primary */}
             <div>
               <FieldLabel required tipKey="TRANSACTION DATE">TRANSACTION DATE</FieldLabel>

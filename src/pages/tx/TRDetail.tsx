@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, Textarea, HelpDot } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
@@ -68,6 +69,7 @@ const NOT_YET_APPROVED: string[] = ['Draft', 'Pending Approval', 'Cancelled'];
 type Form = Omit<TrustReceipt, 'id' | 'created_at' | 'updated_at'> & { bank_ref: string | null; schedule_manual?: boolean; schedule_overrides?: any[] };
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   tr_no: '',
   bank_ref: null,
   name: null,
@@ -1579,6 +1581,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel>FACILITY TYPE</FieldLabel>
               <Input readOnly value="T/R" className="bg-gray-50" />
             </div>
+            <PaymentMethodSelect value={form.payment_method} onChange={(v) => edit((f) => ({ ...f, payment_method: v }))} />
           </div>
 
           {/* COL 3 */}

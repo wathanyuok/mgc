@@ -10,6 +10,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
 import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
@@ -60,6 +61,7 @@ type Form = Omit<LetterOfCredit, 'id' | 'created_at' | 'updated_at'> & {
 };
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   lc_no: '',
   name: null,
   ca_id: null,
@@ -1891,6 +1893,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
             <div><FieldLabel required>BENEFICIARY (ผู้รับผลประโยชน์)</FieldLabel><Input value={form.beneficiary ?? ''} onChange={(e) => set('beneficiary', e.target.value || null)} placeholder="BYD Auto Co., Ltd." /></div>
             <div><FieldLabel required>APPLICANT (ผู้ขอเปิด)</FieldLabel><Input value={form.applicant ?? ''} onChange={(e) => set('applicant', e.target.value || null)} /></div>
+            <PaymentMethodSelect value={form.payment_method} onChange={(v) => set('payment_method', v)} />
             <div>
               <FieldLabel required>STATUS</FieldLabel>
               {/* ช่องสถานะต้องเปลี่ยนได้เสมอ (เพื่อ revert) แม้ฟอร์มถูกล็อก — ล็อกเฉพาะ view-only */}

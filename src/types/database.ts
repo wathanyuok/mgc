@@ -189,6 +189,7 @@ export interface CACondition {
 }
 
 export interface Lease {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   lease_no: string;
   ca_id: string | null;
@@ -261,6 +262,7 @@ export interface LeaseVersion {
 export type FacilityType = 'PN' | 'LG' | 'BG' | 'FP' | 'OD' | 'TR' | 'FXF' | 'Loan' | 'Lease' | 'HP';
 
 export interface PromissoryNote {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   name: string;
   pn_number: string | null;
@@ -337,6 +339,7 @@ export interface LGFee {
 export type FPStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Roll Over' | 'Repaid' | 'Closed' | 'Cancelled' | 'Rejected';
 
 export interface FloorPlan {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   fp_no: string;
   name: string | null;
@@ -447,6 +450,7 @@ export interface FPArBill {
 export type ODStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Suspended' | 'Closed' | 'Cancelled' | 'Rejected';
 
 export interface Overdraft {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   od_no: string;
   name: string | null;
@@ -521,6 +525,7 @@ export type TRStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'R
 export type LCStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Pending Conversion' | 'Converted' | 'Expired' | 'Closed' | 'Cancelled' | 'Rejected';
 
 export interface LetterOfCredit {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   lc_no: string;
   bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0141)
@@ -580,6 +585,7 @@ export interface LetterOfCredit {
 }
 
 export interface TrustReceipt {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   tr_no: string;
   bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0141)
@@ -736,6 +742,7 @@ export interface FXFFairValue {
 export type LoanStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Closed' | 'Modified' | 'Rejected' | 'Cancelled';
 
 export interface Loan {
+  payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   loan_no: string;
   name: string | null;

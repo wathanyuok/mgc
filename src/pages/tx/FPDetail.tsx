@@ -11,6 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import {
@@ -116,6 +117,7 @@ async function buildAndPostDrawdownJE(
 type Form = Omit<FloorPlan, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
+  payment_method: 'bank_statement',
   fp_no: '',
   name: null,
   ca_id: null,
@@ -1845,6 +1847,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel>FACILITY TYPE</FieldLabel>
               <Input readOnly value="Floor Plan" className="bg-gray-50" />
             </div>
+            <PaymentMethodSelect value={form.payment_method} onChange={(v) => setForm((f) => ({ ...f, payment_method: v }))} />
             <div>
               <FieldLabel required tipKey="CAP %">CAP % (เพดานเบิกต่อรถ)</FieldLabel>
               <NumInput
