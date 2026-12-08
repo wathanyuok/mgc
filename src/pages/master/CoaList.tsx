@@ -107,9 +107,7 @@ export function CoaList() {
       </div>
 
       <div className="mb-4 flex items-center gap-2">
-        <Button variant="primary" disabled={!canEdit} title={canEdit ? '' : 'ไม่มีสิทธิ์แก้ไข'} onClick={() => navigate('/master/coa/new')}>
-          <Plus className="w-4 h-4" /> New Account
-        </Button>
+        {/* ซ่อนปุ่ม New Account — COA เป็นข้อมูลจาก NetSuite (sync ลงมา) ไม่เพิ่มเอง */}
         <Button variant="outline" disabled={!canEdit || sync.isPending} onClick={() => sync.mutate()}
           title="ดึง Internal ID ของบัญชีจาก NetSuite มาเก็บ (ใช้ตอน push JE) — ตอนนี้ยัง stub">
           <RefreshCw className={`w-4 h-4 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing...' : 'Sync จาก NetSuite'}
@@ -177,9 +175,6 @@ export function CoaList() {
                     <th>Account Name</th>
                     <th>NetSuite ID</th>
                     <th>Category</th>
-                    <th>FS No.</th>
-                    <th>FS Group</th>
-                    <th>NFS Group</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -202,9 +197,6 @@ export function CoaList() {
                       <td>{r.name}</td>
                       <td className="tabular-nums text-muted">{r.netsuite_account_id ?? <span className="text-gray-300">—</span>}</td>
                       <td>{r.account_category ? <Badge variant="default">{r.account_category}</Badge> : <span className="text-gray-300">—</span>}</td>
-                      <td className="text-muted">{r.fs_no}</td>
-                      <td className="text-muted">{r.fs_group}</td>
-                      <td className="text-muted">{r.nfs_group}</td>
                       <td>
                         <Badge variant={r.inactive ? 'default' : 'success'}>
                           {r.inactive ? 'Inactive' : 'Active'}
