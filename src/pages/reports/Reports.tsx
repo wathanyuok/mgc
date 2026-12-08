@@ -845,9 +845,9 @@ function StockIntransitReport() {
                   </span>
                 </td>
                 <td className="text-right tabular-nums">{fmtMoney(r.originalForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
-                <td className="text-right tabular-nums">{fmtMoney(r.receivedForeign)}</td>
-                <td className="text-right tabular-nums font-medium">{fmtMoney(r.remainingForeign)}</td>
-                <td className="text-right tabular-nums">{fmtMoney(r.amount)}</td>
+                <td className="text-right tabular-nums">{fmtMoney(r.receivedForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
+                <td className="text-right tabular-nums font-medium">{fmtMoney(r.remainingForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
+                <td className="text-right tabular-nums">{fmtMoney(r.amount)} <span className="text-[10px] text-muted">THB</span></td>
                 <td className="text-right tabular-nums">{r.subCount}</td>
                 <td>
                   {r.neverSplit
