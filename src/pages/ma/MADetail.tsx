@@ -152,6 +152,11 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
             ...(c.reg_limit      != null && { reg_limit: c.reg_limit }),
             ...(c.desc_          != null && { desc: c.desc_ }),                  // column desc_ → UI key desc
             ...(c.secured_limit  != null && { secured_limit: c.secured_limit }),
+            ...(c.usage_percent   != null && { usage_percent: c.usage_percent }),
+            ...(c.area_total      != null && { area_total: c.area_total }),
+            ...(c.area_total_unit != null && { area_total_unit: c.area_total_unit }),
+            ...(c.area_used       != null && { area_used: c.area_used }),
+            ...(c.area_used_unit  != null && { area_used_unit: c.area_used_unit }),
             ...(c.source         != null && { _source: c.source }),              // column source → UI key _source
           },
         })),
@@ -435,6 +440,12 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
               reg_limit:      asNum(f.reg_limit),
               desc_:          f.desc            ?? null,   // UI key desc → column desc_
               secured_limit:  asNum(f.secured_limit),
+              // งาน 2 — ค้ำบางส่วนของที่ดิน (realestate)
+              usage_percent:    asNum(f.usage_percent),
+              area_total:       asNum(f.area_total),
+              area_total_unit:  f.area_total_unit ?? null,
+              area_used:        asNum(f.area_used),
+              area_used_unit:   f.area_used_unit  ?? null,
               source:         f._source         ?? 'manual',
               fields: c.fields,                              // legacy JSONB — safe fallback
               sort_order: i,
