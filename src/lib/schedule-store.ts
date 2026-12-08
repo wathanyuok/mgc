@@ -153,8 +153,9 @@ export function pnRows(
   rateOrCards: any,
   txDate: string,
   maturity: string,
+  overrides?: any[],
 ): ScheduleRow[] {
-  const periods = buildPNSchedule(principal, rateOrCards, txDate, maturity);
+  const periods = buildPNSchedule(principal, rateOrCards, txDate, maturity, overrides);
   const last = periods.length - 1;
   return periods
     .filter((p) => p.period > 0)
@@ -323,22 +324,24 @@ export async function syncScheduleFor(code: FacilityCode, facilityId: string): P
 
     if (code === 'PN') {
       const { data } = await supabase.from('promissory_notes')
-        .select('id, pn_number, name, amount, rate_cards, effective_rate, transaction_date, maturity_date')
+        .select('id, pn_number, name, amount, rate_cards, effective_rate, transaction_date, maturity_date, schedule_manual, schedule_overrides')
         .eq('id', facilityId).maybeSingle();
       if (!data) return 0;
       const r: any = data;
-      const rows = pnRows(Number(r.amount ?? 0), rateOf(r), r.transaction_date, r.maturity_date);
+      const ov = r.schedule_manual ? (r.schedule_overrides ?? undefined) : undefined;
+      const rows = pnRows(Number(r.amount ?? 0), rateOf(r), r.transaction_date, r.maturity_date, ov);
       return (await saveSchedule('PN', facilityId, r.pn_number ?? r.name, rows)).saved;
     }
 
     if (code === 'TR') {
       const { data } = await supabase.from('trust_receipts')
-        .select('id, tr_no, name, amount, rate_cards, effective_rate, transaction_date, maturity_date, due_date')
+        .select('id, tr_no, name, amount, rate_cards, effective_rate, transaction_date, maturity_date, due_date, schedule_manual, schedule_overrides')
         .eq('id', facilityId).maybeSingle();
       if (!data) return 0;
       const r: any = data;
+      const ov = r.schedule_manual ? (r.schedule_overrides ?? undefined) : undefined;
       const rows = pnRows(
-        Number(r.amount ?? 0), rateOf(r), r.transaction_date, r.maturity_date ?? r.due_date,
+        Number(r.amount ?? 0), rateOf(r), r.transaction_date, r.maturity_date ?? r.due_date, ov,
       );
       return (await saveSchedule('TR', facilityId, r.tr_no ?? r.name, rows)).saved;
     }
