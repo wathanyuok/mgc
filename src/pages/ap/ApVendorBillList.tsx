@@ -105,10 +105,16 @@ export function ApVendorBillList() {
     onError: (e: any) => toast.error(e?.message ?? 'ส่งไม่สำเร็จ'),
   });
 
-  // แก้วิธีจ่าย — ถ้าใบ sent แล้ว ถือว่าข้อมูลเปลี่ยน → reset กลับ draft ให้ส่งใหม่ได้ (MoM 56)
+  // แก้วิธีจ่าย — เทียบกับค่าที่ "ส่งไปจริง" (netsuite_payload.payment_method) ตาม MoM 56
+  //   เปลี่ยนจากที่ส่ง → draft (ต้องส่งใหม่) · แก้กลับเท่าเดิม → กลับเป็น sent (ไม่ต้องส่งซ้ำ)
   const setMethod = async (b: VendorBill, v: string) => {
+    const sentPm = (b as any).netsuite_payload?.payment_method as string | undefined;
+    const wasSent = !!b.netsuite_ap_id;   // เคยส่งไปแล้ว
     const patch: Record<string, any> = { payment_method: v };
-    if (b.status === 'sent') { patch.status = 'draft'; patch.sync_status = null; }
+    if (wasSent && sentPm !== undefined) {
+      if (v === sentPm) { patch.status = 'sent'; patch.sync_status = 'synced'; }   // เท่าที่ส่งไป → sent
+      else { patch.status = 'draft'; patch.sync_status = null; }                   // ต่างจากที่ส่ง → draft
+    }
     await supabase.from('ap_vendor_bills').update(patch).eq('id', b.id);
     qc.invalidateQueries({ queryKey: ['avb-list'] });
   };
