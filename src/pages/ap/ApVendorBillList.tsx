@@ -32,6 +32,10 @@ export function ApVendorBillList() {
   const [from, setFrom] = useState(def.from);
   const [to, setTo] = useState(def.to);
   const [statusFilter, setStatusFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 20;
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const { data: bills = [], isLoading } = useQuery({
@@ -47,10 +51,17 @@ export function ApVendorBillList() {
     },
   });
 
-  const rows = useMemo(
-    () => bills.filter((b) => !statusFilter || b.status === statusFilter),
-    [bills, statusFilter],
-  );
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return bills.filter((b) =>
+      (!statusFilter || b.status === statusFilter) &&
+      (!paymentFilter || b.payment_method === paymentFilter) &&
+      (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
+    );
+  }, [bills, statusFilter, paymentFilter, search]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const curPage = Math.min(page, pageCount);
+  const rows = filtered.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
 
   // กวาดงวดครบกำหนด + สร้างใบตั้งหนี้ (draft)
   const gen = useMutation({
@@ -73,7 +84,7 @@ export function ApVendorBillList() {
   // ส่งตั้งหนี้ AP (เฉพาะที่เลือก + ยังเป็น draft)
   const push = useMutation({
     mutationFn: async () => {
-      const targets = rows.filter((b) => selected.has(b.id) && b.status === 'draft');
+      const targets = filtered.filter((b) => selected.has(b.id) && b.status === 'draft');
       if (targets.length === 0) throw new Error('เลือกรายการที่เป็น Draft ก่อนส่ง');
       let ok = 0; let fail = 0;
       for (const b of targets) {
@@ -106,7 +117,7 @@ export function ApVendorBillList() {
       return n;
     });
 
-  const selectedDraftCount = rows.filter((b) => selected.has(b.id) && b.status === 'draft').length;
+  const selectedDraftCount = filtered.filter((b) => selected.has(b.id) && b.status === 'draft').length;
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -141,13 +152,20 @@ export function ApVendorBillList() {
       {/* รายการ + ส่งตั้งหนี้ */}
       <Card>
         <CardContent className="p-0">
-          <div className="flex items-center gap-3 p-3 border-b border-line">
-            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="max-w-[160px]">
+          <div className="flex flex-wrap items-center gap-3 p-3 border-b border-line">
+            <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="max-w-[150px]">
               <option value="">– ทุกสถานะ –</option>
               <option value="draft">Draft</option>
               <option value="sent">Sent</option>
               <option value="cancelled">Cancelled</option>
             </Select>
+            <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="max-w-[170px]">
+              <option value="">– ทุกวิธีจ่าย –</option>
+              <option value="bank_statement">Bank Statement</option>
+              <option value="cheque">Cheque</option>
+            </Select>
+            <Input placeholder="ค้นหาเลขสัญญา / Bill No" value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="max-w-[220px]" />
             <div className="flex-1" />
             <span className="text-xs text-muted">{selectedDraftCount > 0 ? `เลือก ${selectedDraftCount} รายการ` : ''}</span>
             <Button variant="primary" disabled={!canEdit || push.isPending || selectedDraftCount === 0} onClick={() => push.mutate()}>
@@ -215,6 +233,17 @@ export function ApVendorBillList() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {filtered.length > 0 && (
+            <div className="flex items-center justify-between gap-3 p-3 border-t border-line text-sm">
+              <span className="text-xs text-muted">
+                ทั้งหมด {filtered.length} รายการ · หน้า {curPage}/{pageCount}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={curPage <= 1} onClick={() => setPage(curPage - 1)}>ก่อนหน้า</Button>
+                <Button variant="outline" size="sm" disabled={curPage >= pageCount} onClick={() => setPage(curPage + 1)}>ถัดไป</Button>
+              </div>
             </div>
           )}
         </CardContent>
