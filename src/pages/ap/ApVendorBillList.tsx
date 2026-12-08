@@ -54,7 +54,7 @@ export function ApVendorBillList() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return bills.filter((b) =>
-      (!statusFilter || b.status === statusFilter) &&
+      (!statusFilter || (statusFilter === 'failed' ? b.sync_status === 'failed' : b.status === statusFilter)) &&
       (!paymentFilter || b.payment_method === paymentFilter) &&
       (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
     );
@@ -93,7 +93,15 @@ export function ApVendorBillList() {
       if (targets.length === 0) throw new Error('เลือกรายการที่เป็น Draft ก่อนส่ง');
       let ok = 0; let fail = 0;
       for (const b of targets) {
-        try { await pushVendorBillToNetSuite(b.id); ok++; } catch { fail++; }
+        try {
+          await pushVendorBillToNetSuite(b.id); ok++;
+        } catch (e: any) {
+          // ส่งไม่สำเร็จ → mark sync_status=failed (status ยังเป็น draft → retry ได้)
+          await supabase.from('ap_vendor_bills')
+            .update({ sync_status: 'failed', sync_error: e?.message ?? String(e) })
+            .eq('id', b.id);
+          fail++;
+        }
       }
       return { ok, fail };
     },
@@ -171,7 +179,7 @@ export function ApVendorBillList() {
               <option value="">– ทุกสถานะ –</option>
               <option value="draft">Draft</option>
               <option value="sent">Sent</option>
-              <option value="cancelled">Cancelled</option>
+              <option value="failed">ส่งไม่สำเร็จ</option>
             </Select>
             <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="max-w-[170px]">
               <option value="">– ทุกวิธีจ่าย –</option>
@@ -242,7 +250,11 @@ export function ApVendorBillList() {
                           <span className="text-xs">{b.payment_method === 'cheque' ? 'Cheque' : 'Bank Statement'}</span>
                         )}
                       </td>
-                      <td><Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status}</Badge></td>
+                      <td>
+                        {b.status === 'draft' && b.sync_status === 'failed'
+                          ? <Badge variant="danger" title={(b as any).sync_error ?? ''}>⚠ ส่งไม่สำเร็จ</Badge>
+                          : <Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status}</Badge>}
+                      </td>
                       <td className="text-[11px] font-mono text-muted">{b.netsuite_ap_id ?? '—'}</td>
                     </tr>
                   ))}
