@@ -41,6 +41,8 @@ export function ApVendorBillList() {
   const { data: bills = [], isLoading } = useQuery({
     queryKey: ['avb-list'],
     queryFn: async () => {
+      // เปิดหน้า/รีเฟรช → sync จาก source ก่อน (ถ้าแก้ตัวเลขต้นทาง ใบจะอัปเดต + กลับเป็น draft เอง)
+      try { await syncVendorBillsFromSource(); } catch { /* best-effort */ }
       const { data, error } = await supabase
         .from('ap_vendor_bills')
         .select('*')

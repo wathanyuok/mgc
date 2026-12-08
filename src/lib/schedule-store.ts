@@ -57,7 +57,7 @@ export async function saveSchedule(
   // เก็บสถานะการชำระของเดิมไว้ก่อน — สร้างตารางใหม่แล้วจะได้ไม่หาย
   const { data: old } = await supabase
     .from('installment_schedules')
-    .select('period, chassis_no, paid, paid_date, paid_amount, repayment_id, je_posted, je_id')
+    .select('period, chassis_no, paid, paid_date, paid_amount, repayment_id, je_posted, je_id, ap_billed, ap_vendor_bill_id')
     .eq('facility_type_id', ftId)
     .eq('facility_id', facilityId);
   const keep = new Map(
@@ -95,6 +95,9 @@ export async function saveSchedule(
       repayment_id: prev?.repayment_id ?? null,
       je_posted: prev?.je_posted ?? false,
       je_id: prev?.je_id ?? null,
+      // คงสถานะตั้งหนี้ AP ไว้ (ไม่งั้นแก้ตารางผ่อนแล้ว sweep ซ้ำ/หลุด link)
+      ap_billed: prev?.ap_billed ?? false,
+      ap_vendor_bill_id: prev?.ap_vendor_bill_id ?? null,
     };
   });
 

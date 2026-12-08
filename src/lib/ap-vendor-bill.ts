@@ -154,45 +154,61 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * Sync ใบตั้งหนี้จาก source (installment_schedules) — กรณีแก้ตัวเลขที่ต้นทาง เช่น PN คำนวณตารางผ่อนใหม่
  * ใบที่ยังแก้ได้ (draft/sent) ถ้ายอดต่างจาก source → อัปเดต (re-snapshot) + reset เป็น draft เพื่อส่งใหม่
  * (ตาม MoM 56: "ข้อมูลเปลี่ยน → ส่งใหม่ได้" · ตัวก่อนหน้าถือว่าถูกอัปเดตด้วย externalid เดิม)
+ *
+ * สำคัญ: จับคู่ source ด้วย (facility_type_id, facility_id, period) ไม่ใช่ schedule_id
+ *   เพราะการแก้ตารางผ่อน (saveSchedule) จะ "ลบแล้วเขียนใหม่" → schedule_id เปลี่ยนทุกครั้ง
+ *   ถ้าจับด้วย schedule_id เดิมจะหา source ไม่เจอ → ใบตั้งหนี้ไม่ยอมอัปเดตตาม
+ * from/to ไม่ระบุ = sync ทุกใบ draft/sent (ใช้ตอนเปิดหน้า)
  */
-export async function syncVendorBillsFromSource(from: string, to: string): Promise<{ updated: number }> {
-  const { data: bills } = await supabase
+export async function syncVendorBillsFromSource(from?: string, to?: string): Promise<{ updated: number }> {
+  let q = supabase
     .from('ap_vendor_bills')
-    .select('id, schedule_id, amount, principal, interest, fee, vat, status')
-    .gte('due_date', from)
-    .lte('due_date', to)
+    .select('id, schedule_id, facility_type_id, facility_id, period, amount, principal, interest, fee, vat, status')
     .in('status', ['draft', 'sent']);
-  const list = (bills ?? []).filter((b: any) => b.schedule_id) as any[];
+  if (from) q = q.gte('due_date', from);
+  if (to) q = q.lte('due_date', to);
+  const { data: bills } = await q;
+  const list = (bills ?? []) as any[];
   if (list.length === 0) return { updated: 0 };
 
+  // ดึงตารางผ่อนของทุกสัญญาที่เกี่ยวข้อง แล้ว map ด้วย key ที่เสถียร (ไม่ใช้ id)
+  const ftIds = [...new Set(list.map((b) => b.facility_type_id))];
+  const facIds = [...new Set(list.map((b) => b.facility_id))];
   const { data: scheds } = await supabase
     .from('installment_schedules')
-    .select('id, principal, interest, fee, vat, payment')
-    .in('id', list.map((b) => b.schedule_id));
-  const smap = new Map((scheds ?? []).map((s: any) => [s.id, s]));
+    .select('id, facility_type_id, facility_id, period, principal, interest, fee, vat, payment')
+    .in('facility_type_id', ftIds)
+    .in('facility_id', facIds);
+  const key = (ft: string, f: string, p: number) => `${ft}|${f}|${p}`;
+  const smap = new Map((scheds ?? []).map((s: any) => [key(s.facility_type_id, s.facility_id, s.period), s]));
 
   let updated = 0;
   for (const b of list) {
-    const s: any = smap.get(b.schedule_id);
+    const s: any = smap.get(key(b.facility_type_id, b.facility_id, b.period));
     if (!s) continue;
-    const changed =
+    const amountsChanged =
       round2(Number(s.payment ?? 0)) !== round2(Number(b.amount ?? 0)) ||
       round2(Number(s.principal ?? 0)) !== round2(Number(b.principal ?? 0)) ||
       round2(Number(s.interest ?? 0)) !== round2(Number(b.interest ?? 0)) ||
       round2(Number(s.fee ?? 0)) !== round2(Number(b.fee ?? 0)) ||
       round2(Number(s.vat ?? 0)) !== round2(Number(b.vat ?? 0));
-    if (changed) {
-      await supabase.from('ap_vendor_bills').update({
-        amount: Number(s.payment ?? 0),
-        principal: Number(s.principal ?? 0),
-        interest: Number(s.interest ?? 0),
-        fee: Number(s.fee ?? 0),
-        vat: Number(s.vat ?? 0),
-        status: 'draft',   // source เปลี่ยน → กลับเป็น draft ให้ส่งใหม่
-        sync_status: null,
-      }).eq('id', b.id);
-      updated++;
+    const idChanged = b.schedule_id !== s.id;   // ตารางถูกเขียนใหม่ → re-point
+    if (!amountsChanged && !idChanged) continue;
+
+    const patch: Record<string, any> = { schedule_id: s.id };
+    if (amountsChanged) {
+      patch.amount = Number(s.payment ?? 0);
+      patch.principal = Number(s.principal ?? 0);
+      patch.interest = Number(s.interest ?? 0);
+      patch.fee = Number(s.fee ?? 0);
+      patch.vat = Number(s.vat ?? 0);
+      patch.status = 'draft';     // source เปลี่ยน → กลับเป็น draft ให้ส่งใหม่
+      patch.sync_status = null;
     }
+    await supabase.from('ap_vendor_bills').update(patch).eq('id', b.id);
+    // re-stamp งวดปัจจุบันกัน sweep ซ้ำ (ตารางใหม่ ap_billed=false)
+    await supabase.from('installment_schedules').update({ ap_billed: true, ap_vendor_bill_id: b.id }).eq('id', s.id);
+    if (amountsChanged) updated++;
   }
   return { updated };
 }
