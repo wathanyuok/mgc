@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, ExternalLink, Plus, Save, Trash2, FileText, Landmark, Send } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Plus, Save, Trash2, FileText, Landmark } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput } from '@/components/ui';
 import { fmtMoney, fmtDateISO} from '@/lib/format';
@@ -10,7 +10,6 @@ import { createJE, postJE } from '@/lib/je';
 import {
   principalGLFor, accruedSourceTypeFor, ACCRUED_INTEREST_GL, interestExpenseGLFor,
 } from '@/lib/repayment-gl';
-import { pushCheckRequestToNetSuite } from '@/lib/netsuite-stub';
 import {
   type Repayment,
   type RepaymentLine,
@@ -75,14 +74,11 @@ const FACILITY_TYPE_LABEL: Record<string, string> = {
 };
 
 // 2-Level Channel + Payment Type (Migration 0047 · per MoM Interface §4)
-// AP เป็น parent channel · payment_type เป็น sub-field ที่แสดงเฉพาะ Channel = AP
-// MoM §5: ช่องทางชำระ 2 แบบ = Direct Debit (Bank Statement) + Cheque (AP)
-// Cash ตัดออก · MoM ไม่ระบุเป็น channel
-const CHANNELS = ['Bank Statement', 'AP'];
-// ช่องทาง AP มี 2 วิธีจ่าย: Cheque (NetSuite ออกเช็ค · มี check status) · Direct Debit (NetSuite โอน/หักบัญชี · ไม่มี check status)
-// ทั้งคู่ตั้งหนี้ Cr เจ้าหนี้ + ส่ง vendor bill ไป AP · ต่างจาก channel 'Bank Statement' ที่แบงก์หักเอง (Cr ธนาคาร ไม่ผ่าน AP)
-const PAYMENT_TYPES = ['Cheque', 'Direct Debit'] as const;
-type PaymentType = (typeof PAYMENT_TYPES)[number];
+// วิธีชำระคืน (MoM screen-capture 56) — repayment บอกแค่ว่าจ่ายด้วยอะไร · ไม่มี channel AP แล้ว
+//   Bank Statement = แบงก์หักเอง (direct debit) · มาจากการ import Bank Statement
+//   Cheque         = เช็คที่ NetSuite AP ออกให้ · กรอกข้อมูลเช็คตอนตัดชำระ
+// การตั้งหนี้ (AP Vendor Bill) ย้ายไปเป็นเมนูแยกแล้ว ไม่อยู่ที่หน้านี้
+const CHANNELS = ['Bank Statement', 'Cheque'];
 
 // บัญชีฝั่งเดบิตตอนตัดชำระ · ฝั่งเครดิตคือเงินสด/เจ้าหนี้ตามช่องทางที่เลือก
 //
@@ -98,9 +94,11 @@ const CATEGORY_GL: Record<'Fee' | 'Penalty', { code: string; name: string }> = {
 // AP → Cr เจ้าหนี้ (ตั้งหนี้รอ NetSuite AP จ่าย ทุก payment_type)
 // รหัสบัญชีต้องมีจริงใน COA (มาจาก NetSuite) — เลขเดิม 100000 / 2110000 ไม่มีในผังบัญชี
 // ทำให้ใบสำคัญถูกปฏิเสธตอน sync · ใช้เลขจริง: 1001201 (C/A-BBL) · 2121106 (AP ในประเทศ Non RPT)
+// เงินออกจากบัญชีธนาคารจริงทั้ง 2 วิธี (direct debit / เช็คขึ้นเงิน) → Cr เงินฝากธนาคาร
+// การตั้งหนี้ (Cr เจ้าหนี้) ไปเกิดที่ NetSuite ผ่าน AP Vendor Bill (เมนูแยก) ไม่ใช่ตอน repayment
 const CHANNEL_GL: Record<string, { code: string; name: string }> = {
   'Bank Statement': { code: '1001201', name: 'C/A - BBL#181-3-11063-0' },
-  AP: { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' },
+  'Cheque':         { code: '1001201', name: 'C/A - BBL#181-3-11063-0' },
 };
 
 type Line = {
@@ -312,19 +310,22 @@ type Header = {
   pay_date: string;
   facility_type: string;
   channel: string;
-  payment_type: PaymentType | null;
+  payment_type: string | null;
   reference_no: string | null;
   remark: string | null;
   status: 'Draft' | 'Posted' | 'Reversed';
 };
 
-// AP Cheque tracking (shown when channel = 'Cheque' or 'AP Module') — per MoM §3.2
+// ข้อมูลเช็ค (MoM 56) — กรอกตอนตัดชำระด้วยเช็ค · เลขเช็คไม่ unique เดี่ยว ต้องมีธนาคาร+สาขา
+// ไม่มีสถานะเช็คแล้ว (ดีไซน์เดิมไม่ใช้) · issued_date เก็บเป็นวันที่หน้าเช็ค
 type ChequeInfo = {
-  cheque_no: string;
-  issued_date: string;
-  cheque_status: 'Pending' | 'Approved' | 'Issued' | 'Cleared' | 'Cancelled';
+  bank_code: string;     // รหัสธนาคาร 3 หลัก
+  branch_code: string;   // รหัสสาขา 4 หลัก
+  cheque_no: string;     // เลขที่เช็ค
+  check_date: string;    // วันที่หน้าเช็ค
+  check_amount: number;  // ยอดหน้าเช็ค (ยอดที่ตัดรวมกันต้องไม่เกินนี้)
 };
-const blankCheque: ChequeInfo = { cheque_no: '', issued_date: '', cheque_status: 'Pending' };
+const blankCheque: ChequeInfo = { bank_code: '', branch_code: '', cheque_no: '', check_date: '', check_amount: 0 };
 
 const blankHeader: Header = {
   repayment_no: '',
@@ -564,7 +565,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         // Join facility_types to get the code back into the header for local logic.
         supabase.from('repayments').select('*, facility_types(code)').eq('id', id!).single(),
         readLines(),
-        supabase.from('ap_cheque_requests').select('cheque_no, issued_date, status').eq('repayment_id', id!).maybeSingle(),
+        supabase.from('ap_cheque_requests').select('cheque_no, issued_date, status, bank_code, branch_code, check_amount').eq('repayment_id', id!).maybeSingle(),
       ]);
       if (h.error) throw h.error;
       // เดิมโยนเฉพาะข้อผิดพลาดของหัวรายการ ถ้าอ่านบรรทัดพลาดจะเงียบแล้วโชว์เป็นตารางว่าง
@@ -619,9 +620,11 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (m.bank_statement_line_id) setSourceBankLineId(m.bank_statement_line_id);
       if (existing.cheque) {
         setChequeInfo({
+          bank_code: (existing.cheque as any).bank_code ?? '',
+          branch_code: (existing.cheque as any).branch_code ?? '',
           cheque_no: existing.cheque.cheque_no ?? '',
-          issued_date: existing.cheque.issued_date ?? '',
-          cheque_status: (existing.cheque.status as ChequeInfo['cheque_status']) ?? 'Pending',
+          check_date: existing.cheque.issued_date ?? '',
+          check_amount: Number((existing.cheque as any).check_amount ?? 0),
         });
       }
       setLines(
@@ -829,7 +832,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       facility_id: firstFacilityId,
       pay_date: header.pay_date,
       channel: header.channel,
-      payment_type: header.channel === 'AP' ? header.payment_type : null,
+      payment_type: header.channel === 'Cheque' ? 'Cheque' : 'Direct Debit',
       reference_no: header.reference_no,
       remark: header.remark,
       // หลัง reverse แล้วแก้ไข + Save → กลับเป็น Draft (ร่างใหม่รอ Create Journal)
@@ -886,58 +889,38 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       }
     }
 
-    // Upsert AP cheque tracking when channel = AP (per MoM Interface §3.2 + §4 · Migration 0047)
-    // 2-Level design: channel='AP' AND payment_type='Cheque' → auto-push to NetSuite AP Bill
-    // Phase 2 future payment_types (Wire/EFT/CreditCard) will route to different NetSuite endpoints
-    // channel = AP → ตั้งหนี้ Vendor Bill (ทั้ง Cheque และ Direct Debit) · NetSuite เป็นคนจ่าย
-    //   Cheque      → NetSuite ออกเช็ค (มีเลขเช็ค + ติดตาม check status)
-    //   Direct Debit → NetSuite โอน/หักบัญชี (ไม่มีข้อมูลเช็ค)
-    // channel = Bank Statement → แบงก์หักเอง (Cr ธนาคาร) ไม่ผ่าน AP → ไม่สร้างรายการนี้
-    const isAP = header.channel === 'AP';
-    const isCheque = isAP && header.payment_type === 'Cheque';
-    const chequeTouched = !!(chequeInfo.cheque_no || chequeInfo.issued_date || chequeInfo.cheque_status !== 'Pending');
-    // เลือกจ่ายด้วยเช็คแต่ยังไม่กรอกข้อมูลเช็คเลย → เตือน (direct debit ไม่ต้องกรอก)
+    // บันทึกข้อมูลเช็ค (MoM 56) — เมื่อชำระด้วยเช็ค · เก็บที่ ap_cheque_requests ตามใบตัดชำระ
+    // ไม่มีสถานะเช็ค/การ push จากที่นี่แล้ว (การตั้งหนี้ย้ายไปหน้า AP Vendor Bill)
+    const isCheque = header.channel === 'Cheque';
+    const chequeTouched = !!(
+      chequeInfo.bank_code || chequeInfo.branch_code || chequeInfo.cheque_no ||
+      chequeInfo.check_date || chequeInfo.check_amount
+    );
     if (isCheque && !chequeTouched) {
-      toast.warning('ยังไม่ได้กรอกข้อมูลเช็ค — ระบบยังไม่สร้างรายการเช็คให้ กรอกเลขที่เช็คหรือวันที่ออกเช็คแล้วบันทึกอีกครั้ง', { duration: 8000 });
+      toast.warning('ยังไม่ได้กรอกข้อมูลเช็ค — กรอกเลขที่เช็ค / ธนาคาร / สาขา / วันที่หน้าเช็ค แล้วบันทึกอีกครั้ง', { duration: 8000 });
     }
-    // สร้าง/อัปเดตรายการ AP: cheque → เมื่อกรอกข้อมูลเช็คแล้ว · direct debit → สร้างได้เลย
-    if (isAP && (isCheque ? chequeTouched : true)) {
+    if (isCheque && chequeTouched) {
       const { data: existing } = await supabase
         .from('ap_cheque_requests')
-        .select('id, sync_status, amount, cheque_no, issued_date, memo')
+        .select('id')
         .eq('repayment_id', rid!)
         .maybeSingle();
       const payload = {
         source_type: 'REPAYMENT',
         source_id: rid!,
         repayment_id: rid!,
-        // ยอดหน้าเช็ค = ยอดรวมทั้งใบ · การหักภาษี ณ ที่จ่ายทำที่ระบบเจ้าหนี้ปลายทาง
         amount: round2(totals.total),
         currency: 'THB',
         memo: header.remark ?? `Repayment ${repNo}`,
-        // ข้อมูลเช็คเฉพาะ method = Cheque · direct debit ไม่มีเลขเช็ค/วันที่ออกเช็ค
-        cheque_no: isCheque ? (chequeInfo.cheque_no || null) : null,
-        issued_date: isCheque ? (chequeInfo.issued_date || null) : null,
-        status: isCheque ? chequeInfo.cheque_status : 'Pending',
-        gl_account: '2121106',  // AP-channel payments → เจ้าหนี้การค้าในประเทศ-Non RPT (มีจริงใน COA)
+        bank_code: chequeInfo.bank_code || null,       // รหัสธนาคาร 3 หลัก
+        branch_code: chequeInfo.branch_code || null,   // รหัสสาขา 4 หลัก
+        cheque_no: chequeInfo.cheque_no || null,
+        issued_date: chequeInfo.check_date || null,    // วันที่หน้าเช็ค
+        check_amount: round2(chequeInfo.check_amount || 0),
+        gl_account: '1001201',
       };
-      if (existing) {
-        // ส่ง NetSuite ไปแล้ว (synced) แต่ข้อมูลที่จะส่งเปลี่ยน → reset sync_status = pending
-        // เพื่อปลดล็อกปุ่มให้กดส่งใหม่ได้ · ส่งซ้ำด้วย externalid เดิม NetSuite upsert ใบเดิม ไม่สร้างซ้ำ
-        const apChanged =
-          round2((existing.amount as number) ?? 0) !== payload.amount ||
-          ((existing.cheque_no as string | null) ?? null) !== payload.cheque_no ||
-          ((existing.issued_date as string | null) ?? null) !== payload.issued_date ||
-          ((existing.memo as string | null) ?? null) !== payload.memo;
-        const updatePayload = (existing.sync_status === 'synced' && apChanged)
-          ? { ...payload, sync_status: 'pending', sync_error: null }
-          : payload;
-        await supabase.from('ap_cheque_requests').update(updatePayload).eq('id', existing.id);
-      } else {
-        await supabase.from('ap_cheque_requests').insert(payload);
-      }
-      // หมายเหตุ: Save แค่บันทึก/อัปเดตรายการ AP ลง ap_cheque_requests — ไม่ push ไป NetSuite
-      // การส่งตั้งหนี้ไป NetSuite AP (Vendor Bill) เป็น action แยก = ปุ่ม "ส่งตั้งหนี้ AP" (pushAP)
+      if (existing) await supabase.from('ap_cheque_requests').update(payload).eq('id', existing.id);
+      else await supabase.from('ap_cheque_requests').insert(payload);
     }
 
     // reverse แล้วแก้+save → badge บนจอเปลี่ยนเป็น Draft ให้ตรงกับที่บันทึกลง DB
@@ -1346,47 +1329,24 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             </SearchableSelect>
           </div>
           <div>
-            <FieldLabel>CHANNEL</FieldLabel>
+            <FieldLabel>วิธีชำระ (REPAYMENT METHOD)</FieldLabel>
             <SearchableSelect
               value={header.channel}
-              onChange={(e) => {
-                const ch = e.target.value;
-                // Auto-fill default payment_type when switching to AP · clear when leaving AP
-                editHeader((h) => ({
-                  ...h,
-                  channel: ch,
-                  payment_type: ch === 'AP' ? (h.payment_type ?? 'Cheque') : null,
-                }));
-              }}
+              onChange={(e) => editHeader((h) => ({ ...h, channel: e.target.value }))}
               disabled={!!sourceBankLineId}
-              title={sourceBankLineId ? 'ช่องทางถูกล็อกเป็นใบแจ้งยอดธนาคาร เพราะใบนี้สร้างจากบรรทัดใบแจ้งยอด' : ''}
+              title={sourceBankLineId ? 'ล็อกเป็น Bank Statement เพราะใบนี้สร้างจากบรรทัดใบแจ้งยอด' : ''}
               className={sourceBankLineId ? 'bg-gray-100 cursor-not-allowed' : ''}
             >
-              {CHANNELS.map((c) => <option key={c}>{c}</option>)}
+              {CHANNELS.map((c) => (
+                <option key={c} value={c}>{c === 'Cheque' ? 'Cheque (เช็ค)' : 'Bank Statement (Direct Debit)'}</option>
+              ))}
             </SearchableSelect>
             <p className="text-[10px] text-muted mt-0.5 italic">
               {sourceBankLineId
-                ? '🔒 ล็อก — มาจากใบแจ้งยอดธนาคาร'
-                : 'Bank Statement = แบงก์หักเอง (reconcile) · AP = ให้ NetSuite จ่าย (เช็ค/Direct Debit)'}
+                ? '🔒 ล็อก — มาจากใบแจ้งยอดธนาคาร (Bank Statement)'
+                : 'Bank Statement = แบงก์หักเอง/direct debit (import) · Cheque = เช็คที่ NetSuite ออก (กรอกข้อมูลเช็คด้านล่าง)'}
             </p>
           </div>
-          {/* วิธีจ่าย — แสดงเฉพาะช่องทางตั้งเบิกจ่าย */}
-          {header.channel === 'AP' && (
-            <div>
-              <FieldLabel required>PAYMENT TYPE</FieldLabel>
-              <SearchableSelect
-                value={header.payment_type ?? 'Cheque'}
-                onChange={(e) => editHeader((h) => ({ ...h, payment_type: e.target.value as PaymentType }))}
-              >
-                {PAYMENT_TYPES.map((p) => <option key={p}>{p}</option>)}
-              </SearchableSelect>
-              <p className="text-[10px] text-muted mt-0.5 italic">
-                {header.payment_type === 'Direct Debit'
-                  ? 'NetSuite โอน/หักบัญชีจ่ายให้ · ตั้งหนี้ Vendor Bill (ไม่มีติดตามเช็ค)'
-                  : 'NetSuite ออกเช็คจ่ายให้ · ตั้งหนี้ Vendor Bill + ติดตามสถานะเช็ค'}
-              </p>
-            </div>
-          )}
           <div className="md:col-span-2">
             <FieldLabel>REFERENCE NO</FieldLabel>
             <Input value={header.reference_no ?? ''} onChange={(e) => editHeader((h) => ({ ...h, reference_no: e.target.value || null }))} />
@@ -1397,66 +1357,44 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
           </div>
         </div>
 
-        {/* ติดตามเช็คจ่าย — แสดงเฉพาะช่องทางตั้งเบิกจ่ายด้วยเช็ค */}
-        {header.channel === 'AP' && header.payment_type === 'Cheque' && (
+        {/* ข้อมูลเช็ค — แสดงเฉพาะชำระด้วยเช็ค (MoM 56) · เลขเช็คไม่ unique เดี่ยว ต้องมีธนาคาร+สาขา */}
+        {header.channel === 'Cheque' && (
           <div className="mt-4 p-3 rounded bg-amber-50 border border-amber-200">
-            <div className="flex items-center gap-2 mb-2">
-              <h4 className="text-sm font-semibold text-amber-900">
-                ติดตามเช็คจ่าย
-                <span className="ml-2 text-[10px] font-normal text-amber-700">
-                  (ส่งให้ระบบบัญชีปลายทางออกเช็คตามรอบ — ตอนนี้ยังเป็นตัวจำลอง)
-                </span>
-              </h4>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <h4 className="text-sm font-semibold text-amber-900 mb-2">
+              ข้อมูลเช็ค
+              <span className="ml-2 text-[10px] font-normal text-amber-700">(เช็คที่ NetSuite AP ออกให้ — กรอกตอนตัดชำระ)</span>
+            </h4>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <div>
-                <FieldLabel>CHEQUE NO</FieldLabel>
-                <Input
-                  placeholder="0000123"
-                  value={chequeInfo.cheque_no}
-                  onChange={(e) => editCheque((c) => ({ ...c, cheque_no: e.target.value }))}
-                />
+                <FieldLabel>รหัสธนาคาร (3)</FieldLabel>
+                <Input placeholder="002" value={chequeInfo.bank_code}
+                  onChange={(e) => editCheque((c) => ({ ...c, bank_code: e.target.value.replace(/\D/g, '').slice(0, 3) }))} />
               </div>
               <div>
-                <FieldLabel>ISSUED DATE</FieldLabel>
-                <Input
-                  type="date"
-                  value={chequeInfo.issued_date}
-                  onChange={(e) => editCheque((c) => ({ ...c, issued_date: e.target.value }))}
-                />
-                {/* เตือนถ้าออกเช็คกระชั้นกว่ารอบจ่ายปกติ */}
-                {(() => {
-                  if (!chequeInfo.issued_date || !header.pay_date) return null;
-                  const issued = new Date(chequeInfo.issued_date);
-                  const pay = new Date(header.pay_date);
-                  const daysBetween = Math.floor((pay.getTime() - issued.getTime()) / 86_400_000);
-                  if (daysBetween < 14) {
-                    return (
-                      <p className="text-[10px] text-amber-700 mt-0.5 italic">
-                        ⚠ ปกติเช็คควรออกก่อนวันจ่ายอย่างน้อย <strong>14 วัน</strong> · ตอนนี้เหลือ {daysBetween} วัน · อาจไม่ทันรอบจ่าย
-                      </p>
-                    );
-                  }
-                  return (
-                    <p className="text-[10px] text-green-700 mt-0.5 italic">
-                      ✓ ออกเช็คล่วงหน้า {daysBetween} วัน · ทันรอบจ่าย
-                    </p>
-                  );
-                })()}
+                <FieldLabel>รหัสสาขา (4)</FieldLabel>
+                <Input placeholder="0181" value={chequeInfo.branch_code}
+                  onChange={(e) => editCheque((c) => ({ ...c, branch_code: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
               </div>
               <div>
-                <FieldLabel>สถานะเช็ค</FieldLabel>
-                {/* สถานะเช็คเป็น lifecycle ฝั่ง AP/NetSuite (Pending→Approved→Issued→Cleared) — sync มาจาก NetSuite · L&L แก้ไม่ได้ */}
-                <div className="h-9 px-3 flex items-center rounded border border-line bg-gray-50 text-sm text-ink">
-                  {chequeInfo.cheque_status}
-                </div>
-                <p className="text-[10px] text-muted italic mt-0.5">อัปเดตจาก NetSuite (AP) · ฝั่ง L&L แก้ไม่ได้</p>
+                <FieldLabel>เลขที่เช็ค</FieldLabel>
+                <Input placeholder="0000123" value={chequeInfo.cheque_no}
+                  onChange={(e) => editCheque((c) => ({ ...c, cheque_no: e.target.value }))} />
+              </div>
+              <div>
+                <FieldLabel>วันที่หน้าเช็ค</FieldLabel>
+                <Input type="date" value={chequeInfo.check_date}
+                  onChange={(e) => editCheque((c) => ({ ...c, check_date: e.target.value }))} />
+              </div>
+              <div>
+                <FieldLabel>ยอดหน้าเช็ค</FieldLabel>
+                <NumInput value={chequeInfo.check_amount} onChange={(n) => editCheque((c) => ({ ...c, check_amount: n }))} />
               </div>
             </div>
-            {/* เดิมข้อความชี้ไปที่แท็บซึ่งไม่มีอยู่จริงในระบบ */}
-            <p className="text-[10px] text-amber-700 italic mt-2">
-              ข้อมูลเช็คแสดงอยู่ในคอลัมน์ Cheque No / AP Status ของหน้ารายการใบตัดชำระ
-            </p>
+            {chequeInfo.check_amount > 0 && totals.total > chequeInfo.check_amount + 0.005 && (
+              <p className="text-[10px] text-red-700 italic mt-2">
+                ⚠ ยอดตัดรวม ({fmtMoney(totals.total)}) เกินยอดหน้าเช็ค ({fmtMoney(chequeInfo.check_amount)})
+              </p>
+            )}
           </div>
         )}
       </CardContent></Card>
