@@ -1,15 +1,16 @@
 -- 0162_import_netsuite_coa_segments.sql
 -- นำเข้า COA + Financial Segments จาก NetSuite export (2026-12-07)
 -- ล้างของเดิม → โหลดใหม่ (ผู้ใช้ backup แล้ว) · Class รอไฟล์แยกจาก NetSuite (ยังไม่แตะตาราง classes)
--- ⚠ ลบ subsidiaries จะ cascade ลบ app_user_subsidiaries (สิทธิ์ user-subsidiary) · FK อื่น ON DELETE SET NULL
+-- subsidiaries ใช้ UPSERT (ไม่ลบ) เพื่อกัน cascade ลบสิทธิ์ user (app_user_subsidiaries) ที่มี trigger บังคับ scope
+-- locations/departments/gl_accounts ลบ+โหลดใหม่ได้ (FK ON DELETE SET NULL · ไม่มี trigger scope)
 
 begin;
 
--- 1) SUBSIDIARIES (โหลดก่อน locations เพราะ FK)
+-- 1) SUBSIDIARIES — UPSERT (ไม่ลบ · การลบ cascade ลบ app_user_subsidiaries แล้ว trigger scope เด้ง)
+--    match ด้วย code · ของเดิมที่ไม่อยู่ในไฟล์ (MCR/MA/XMT/…) คงไว้ ไม่กระทบสิทธิ์ user
 delete from locations;
 delete from departments;
 delete from gl_accounts;
-delete from subsidiaries;
 insert into subsidiaries (code, name, netsuite_subsidiary_id) values
   ('MGC', 'MGC', '1'),
   ('Neo Mobility Asia', 'MGC : Neo Mobility Asia', '5'),
@@ -18,7 +19,10 @@ insert into subsidiaries (code, name, netsuite_subsidiary_id) values
   ('X Mobility Thailand', 'MGC : Neo Mobility Asia : X Mobility Thailand', '8'),
   ('X Mobility Plus', 'MGC : Neo Mobility Asia : X Mobility Plus', '9'),
   ('Y Elimination', 'MGC : Neo Mobility Asia : Y Elimination', '10'),
-  ('MAG', 'MGC : MAG', '11');
+  ('MAG', 'MGC : MAG', '11')
+on conflict (code) do update set
+  name = excluded.name,
+  netsuite_subsidiary_id = excluded.netsuite_subsidiary_id;
 
 -- 2) LOCATIONS (subsidiary_id resolve จาก leaf code)
 insert into locations (code, name, netsuite_location_id, subsidiary_id) values
