@@ -730,6 +730,10 @@ function StockIntransitReport() {
       return rows.map((r) => {
         const sub = subMap.get(r.id) ?? { count: 0, foreign: 0 };
         const remainingForeign = Number(r.amount_foreign ?? 0);
+        // คงเหลือเป็นบาท = คงเหลือรอรับ × อัตราแลกเปลี่ยน · ถ้าสกุลเป็น THB ใช้ rate=1 เสมอ
+        // (เลี่ยงค่า amount ที่เก็บไว้ซึ่งบางเรคคอร์ด rate ผิด เช่น THB แต่ rate=35.2)
+        const rate = String(r.currency).toUpperCase() === 'THB' ? 1 : Number(r.conversion_rate ?? 1) || 1;
+        const remainingThb = remainingForeign * rate;
         const days = r.issue_date
           ? Math.max(0, Math.floor((today.getTime() - new Date(r.issue_date).getTime()) / 86400000))
           : 0;
@@ -738,6 +742,7 @@ function StockIntransitReport() {
           subCount: sub.count,
           receivedForeign: sub.foreign,
           remainingForeign,
+          remainingThb,
           originalForeign: remainingForeign + sub.foreign,
           days,
           neverSplit: sub.count === 0,
@@ -765,7 +770,7 @@ function StockIntransitReport() {
       'ยอดตาม LC': Number(r.originalForeign ?? 0),
       'รับแล้ว': Number(r.receivedForeign ?? 0),
       'คงเหลือรอรับ': Number(r.remainingForeign ?? 0),
-      'คงเหลือ (THB)': Number(r.amount ?? 0),
+      'คงเหลือ (THB)': Number(r.remainingThb ?? 0),
       'จำนวน sub ที่ทำแล้ว': r.subCount,
       'สถานะ': r.neverSplit ? 'ยังไม่รับของเลย' : 'รับบางส่วน — ยังไม่ครบ',
     }));
@@ -847,7 +852,7 @@ function StockIntransitReport() {
                 <td className="text-right tabular-nums">{fmtMoney(r.originalForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
                 <td className="text-right tabular-nums">{fmtMoney(r.receivedForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
                 <td className="text-right tabular-nums font-medium">{fmtMoney(r.remainingForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
-                <td className="text-right tabular-nums">{fmtMoney(r.amount)} <span className="text-[10px] text-muted">THB</span></td>
+                <td className="text-right tabular-nums">{fmtMoney(r.remainingThb)} <span className="text-[10px] text-muted">THB</span></td>
                 <td className="text-right tabular-nums">{r.subCount}</td>
                 <td>
                   {r.neverSplit
