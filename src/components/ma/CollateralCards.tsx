@@ -251,6 +251,7 @@ export function CollateralCards({
                     {f.type === 'num' ? (
                       <div className="flex items-center gap-1">
                         <NumInput
+                          className="flex-1 min-w-0"
                           value={Number(c.fields[f.key] ?? 0)}
                           onChange={(n) =>
                             onChange(
