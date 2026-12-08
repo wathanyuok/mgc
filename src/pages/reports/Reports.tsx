@@ -1089,9 +1089,20 @@ function LeaseReport() {
   const today = new Date();
   const [fromDate, setFromDate] = useState<string>(`${today.getFullYear()}-01-01`);
   const [toDate, setToDate] = useState<string>(today.toISOString().slice(0, 10));
+  const [asOfMonth, setAsOfMonth] = useState('');   // As of รายเดือน (YYYY-MM) — ตั้งช่วง = ต้นเดือน→ปลายเดือน
   const [assetType, setAssetType] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const [q, setQ] = useState('');
+
+  // เลือกเดือน → ตั้งต้นงวด = วันที่ 1 · ปลายงวด = วันสุดท้ายของเดือนนั้น
+  const applyMonth = (ym: string) => {
+    setAsOfMonth(ym);
+    if (!ym) return;
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    setFromDate(`${ym}-01`);
+    setToDate(`${ym}-${String(lastDay).padStart(2, '0')}`);
+  };
 
   const { data: raw = [] } = useQuery({
     queryKey: ['rep-lease-move', fromDate, toDate],
@@ -1163,11 +1174,14 @@ function LeaseReport() {
           </div>
           <div className="rounded-xl bg-gray-50/70 p-3">
             <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
+              <RField label="As of (รายเดือน)">
+                <input type="month" value={asOfMonth} onChange={(e) => applyMonth(e.target.value)} className={RCTRL + ' w-40'} />
+              </RField>
               <RField label="ต้นงวด (From)">
-                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={RCTRL + ' w-40'} />
+                <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setAsOfMonth(''); }} className={RCTRL + ' w-40'} />
               </RField>
               <RField label="ปลายงวด / As of">
-                <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={RCTRL + ' w-40'} />
+                <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setAsOfMonth(''); }} className={RCTRL + ' w-40'} />
               </RField>
               <RField label="Asset Type">
                 <select value={assetType} onChange={(e) => setAssetType(e.target.value)} className={RCTRL + ' min-w-[140px] cursor-pointer'}>
