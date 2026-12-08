@@ -1,0 +1,227 @@
+import { useMemo, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Send, Search, FileText } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { Button, Card, CardContent, Input, Select, Badge, FieldLabel } from '@/components/ui';
+import { fmtMoney, fmtDate } from '@/lib/format';
+import { useAuth } from '@/lib/auth';
+import {
+  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, type VendorBill,
+} from '@/lib/ap-vendor-bill';
+import { PAYMENT_METHOD_OPTIONS } from '@/components/shared/PaymentMethodSelect';
+
+// วันที่ 1 และวันสิ้นเดือนของเดือนปัจจุบัน (ค่า default ของช่วง due date)
+function monthRange(): { from: string; to: string } {
+  const d = new Date();
+  const first = new Date(d.getFullYear(), d.getMonth(), 1);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+  const iso = (x: Date) => x.toISOString().slice(0, 10);
+  return { from: iso(first), to: iso(last) };
+}
+
+const STATUS_BADGE: Record<string, 'default' | 'success' | 'warn' | 'danger'> = {
+  draft: 'warn', sent: 'success', cancelled: 'danger',
+};
+
+export function ApVendorBillList() {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const canEdit = can('ap_vendor_bill', 'edit');
+  const def = useMemo(monthRange, []);
+  const [from, setFrom] = useState(def.from);
+  const [to, setTo] = useState(def.to);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const { data: bills = [], isLoading } = useQuery({
+    queryKey: ['avb-list'],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('ap_vendor_bills')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(2000);
+      if (error) throw error;
+      return (data ?? []) as VendorBill[];
+    },
+  });
+
+  const rows = useMemo(
+    () => bills.filter((b) => !statusFilter || b.status === statusFilter),
+    [bills, statusFilter],
+  );
+
+  // กวาดงวดครบกำหนด + สร้างใบตั้งหนี้ (draft)
+  const gen = useMutation({
+    mutationFn: async () => {
+      const swept = await sweepDueSchedules(from, to);
+      if (swept.length === 0) return { created: 0, skipped: 0, swept: 0 };
+      const { data: u } = await supabase.auth.getUser();
+      const actor = u?.user?.email ?? 'user';
+      const res = await generateVendorBills(swept, from, to, actor);
+      return { ...res, swept: swept.length };
+    },
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['avb-list'] });
+      if (r.swept === 0) toast.info('ไม่มีงวดครบกำหนดในช่วงนี้ (ที่ยังไม่จ่าย/ยังไม่ตั้งหนี้)');
+      else toast.success(`กวาดงวด ${r.swept} รายการ · สร้างใบตั้งหนี้ใหม่ ${r.created}${r.skipped ? ` · ข้าม(ซ้ำ) ${r.skipped}` : ''}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? 'สร้างรายการไม่สำเร็จ'),
+  });
+
+  // ส่งตั้งหนี้ AP (เฉพาะที่เลือก + ยังเป็น draft)
+  const push = useMutation({
+    mutationFn: async () => {
+      const targets = rows.filter((b) => selected.has(b.id) && b.status === 'draft');
+      if (targets.length === 0) throw new Error('เลือกรายการที่เป็น Draft ก่อนส่ง');
+      let ok = 0; let fail = 0;
+      for (const b of targets) {
+        try { await pushVendorBillToNetSuite(b.id); ok++; } catch { fail++; }
+      }
+      return { ok, fail };
+    },
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['avb-list'] });
+      setSelected(new Set());
+      toast.success(`ส่งตั้งหนี้ AP (ตัวจำลอง) สำเร็จ ${r.ok}${r.fail ? ` · ไม่สำเร็จ ${r.fail}` : ''}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? 'ส่งไม่สำเร็จ'),
+  });
+
+  const setMethod = async (id: string, v: string) => {
+    await supabase.from('ap_vendor_bills').update({ payment_method: v }).eq('id', id);
+    qc.invalidateQueries({ queryKey: ['avb-list'] });
+  };
+
+  const toggle = (id: string) =>
+    setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const draftRows = rows.filter((b) => b.status === 'draft');
+  const allDraftSelected = draftRows.length > 0 && draftRows.every((b) => selected.has(b.id));
+  const toggleAll = () =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (allDraftSelected) draftRows.forEach((b) => n.delete(b.id));
+      else draftRows.forEach((b) => n.add(b.id));
+      return n;
+    });
+
+  const selectedDraftCount = rows.filter((b) => selected.has(b.id) && b.status === 'draft').length;
+
+  return (
+    <div className="max-w-7xl mx-auto">
+      <div className="mb-4">
+        <h1 className="text-2xl font-bold">AP Vendor Bill</h1>
+        <p className="text-muted text-sm">ตั้งหนี้ทำจ่าย — กวาดงวดครบกำหนดตามช่วง due date แล้วส่งตั้งหนี้เข้า NetSuite AP</p>
+      </div>
+
+      {/* สร้างรอบใหม่ */}
+      <Card className="mb-4">
+        <CardContent>
+          <div className="text-sm font-semibold text-brand mb-2">สร้างใบตั้งหนี้รอบใหม่ (กวาดงวดครบกำหนด)</div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <FieldLabel>DUE DATE — ตั้งแต่</FieldLabel>
+              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </div>
+            <div>
+              <FieldLabel>ถึง</FieldLabel>
+              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </div>
+            <Button variant="primary" disabled={!canEdit || gen.isPending} onClick={() => gen.mutate()}>
+              <Search className="w-4 h-4" /> {gen.isPending ? 'กำลังกวาด...' : 'กวาดงวด + สร้าง Draft'}
+            </Button>
+            <span className="text-xs text-muted">
+              กวาดงวดที่ครบกำหนดในช่วงนี้ (ยังไม่จ่าย · ยังไม่เคยตั้งหนี้) จากทุกสัญญา · default = เดือนปัจจุบัน
+            </span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* รายการ + ส่งตั้งหนี้ */}
+      <Card>
+        <CardContent className="p-0">
+          <div className="flex items-center gap-3 p-3 border-b border-line">
+            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="max-w-[160px]">
+              <option value="">– ทุกสถานะ –</option>
+              <option value="draft">Draft</option>
+              <option value="sent">Sent</option>
+              <option value="cancelled">Cancelled</option>
+            </Select>
+            <div className="flex-1" />
+            <span className="text-xs text-muted">{selectedDraftCount > 0 ? `เลือก ${selectedDraftCount} รายการ` : ''}</span>
+            <Button variant="primary" disabled={!canEdit || push.isPending || selectedDraftCount === 0} onClick={() => push.mutate()}>
+              <Send className="w-4 h-4" /> {push.isPending ? 'กำลังส่ง...' : 'ส่งตั้งหนี้ AP (Vendor Bill)'}
+            </Button>
+          </div>
+
+          {isLoading ? (
+            <div className="p-6 text-muted text-sm">กำลังโหลด...</div>
+          ) : rows.length === 0 ? (
+            <div className="p-12 text-center text-muted">
+              <div className="text-4xl mb-2">🧾</div>
+              <p>ยังไม่มีใบตั้งหนี้ — กด <strong>กวาดงวด + สร้าง Draft</strong> ด้านบน</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table-base text-sm">
+                <thead>
+                  <tr>
+                    <th className="w-8"><input type="checkbox" checked={allDraftSelected} onChange={toggleAll} disabled={draftRows.length === 0} /></th>
+                    <th>Bill No</th>
+                    <th>Type</th>
+                    <th>สัญญา</th>
+                    <th>งวด</th>
+                    <th>Due</th>
+                    <th className="text-right">ยอดจ่าย</th>
+                    <th className="text-right">เงินต้น</th>
+                    <th className="text-right">ดอกเบี้ย</th>
+                    <th className="text-right">Fee</th>
+                    <th className="text-right">VAT</th>
+                    <th>วิธีจ่าย</th>
+                    <th>สถานะ</th>
+                    <th>NetSuite AP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((b) => (
+                    <tr key={b.id} className="hover:bg-gray-50">
+                      <td>
+                        <input type="checkbox" checked={selected.has(b.id)} disabled={b.status !== 'draft'}
+                          onChange={() => toggle(b.id)} />
+                      </td>
+                      <td className="tabular-nums font-medium">{b.bill_no ?? '—'}</td>
+                      <td><Badge variant="default">{b.facility_code}</Badge></td>
+                      <td>{b.contract_no ?? '—'}</td>
+                      <td className="text-center tabular-nums">{b.period}</td>
+                      <td>{fmtDate(b.due_date)}</td>
+                      <td className="text-right tabular-nums font-semibold">{fmtMoney(b.amount)}</td>
+                      <td className="text-right tabular-nums">{fmtMoney(b.principal)}</td>
+                      <td className="text-right tabular-nums text-amber-700">{fmtMoney(b.interest)}</td>
+                      <td className="text-right tabular-nums">{fmtMoney(b.fee)}</td>
+                      <td className="text-right tabular-nums">{fmtMoney(b.vat)}</td>
+                      <td>
+                        {b.status === 'draft' ? (
+                          <Select value={b.payment_method} onChange={(e) => setMethod(b.id, e.target.value)} className="min-w-[150px]">
+                            {PAYMENT_METHOD_OPTIONS.map(([k, l]) => <option key={k} value={k}>{k === 'cheque' ? 'Cheque' : 'Bank Statement'}</option>)}
+                          </Select>
+                        ) : (
+                          <span className="text-xs">{b.payment_method === 'cheque' ? 'Cheque' : 'Bank Statement'}</span>
+                        )}
+                      </td>
+                      <td><Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status}</Badge></td>
+                      <td className="text-[11px] font-mono text-muted">{b.netsuite_ap_id ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+      <p className="text-[11px] text-muted italic mt-2">
+        <FileText className="w-3 h-3 inline" /> ยอดอิงตารางผ่อน · วิธีจ่าย (Bank Statement/Cheque) มาจากสัญญา แก้ได้ที่นี่ก่อนส่ง · การส่งยังเป็นตัวจำลอง (stub)
+      </p>
+    </div>
+  );
+}

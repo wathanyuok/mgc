@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   Building2, FileSignature, FileText, ShieldCheck, Globe, Car, Wallet, Package,
-  ArrowLeftRight, Banknote, HandCoins, CarFront, Building, Percent, BadgePercent,
+  ArrowLeftRight, Banknote, HandCoins, CarFront, Building, Percent, BadgePercent, ReceiptText,
   Landmark, BookOpen, BookText, Bell, ScrollText, LayoutDashboard, FileBarChart,
   Users, Shield, Upload, ChevronDown, CalendarClock, Layers, AlertTriangle, KeyRound,
 } from 'lucide-react';
@@ -61,6 +61,7 @@ const TRANSACTIONS: LeafItem[] = [
 // Repayment ใช้ร่วมทุกประเภทวงเงิน รวม Lease/HP ด้วย จึงไม่ได้อยู่ใต้ Transactions
 const REPAYMENT: LeafItem[] = [
   { to: '/tx/repayment', label: 'Repayment', key: 'repayment', icon: ic(HandCoins) },
+  { to: '/ap/vendor-bill', label: 'AP Vendor Bill', key: 'ap_vendor_bill', icon: ic(ReceiptText), isNew: true },
 ];
 
 const MASTER: LeafItem[] = [

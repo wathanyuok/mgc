@@ -1,0 +1,168 @@
+// =====================================================================
+// AP Vendor Bill (ตั้งหนี้ทำจ่าย) — batch
+// MoM: กวาดงวดครบกำหนดตามช่วง due date จากตารางผ่อนกลาง (installment_schedules)
+// แล้วสร้างใบตั้งหนี้ (draft) · ส่งเข้า NetSuite AP ทีเดียวหลายรายการ
+// ยอดอิงตารางผ่อน · payment_method มาจากสัญญา (ตั้งไว้ตอนทำ transaction)
+// =====================================================================
+import { supabase } from './supabase';
+import { nextRunningNo } from './running-no';
+
+// facility code → ตารางสัญญา (เฉพาะโมดูลที่มีตารางผ่อน · OD เป็น revolving ไม่มีงวด)
+const CODE_TABLE: Record<string, string> = {
+  FP: 'floor_plans', PN: 'promissory_notes', TR: 'trust_receipts',
+  LC: 'letters_of_credit', LOAN: 'loans', LEASE: 'leases',
+};
+
+export interface VendorBillRow {
+  schedule_id: string;
+  facility_type_id: string;
+  facility_code: string;
+  facility_id: string;
+  contract_no: string | null;
+  period: number;
+  due_date: string;
+  amount: number;
+  principal: number;
+  interest: number;
+  fee: number;
+  vat: number;
+  payment_method: string;
+}
+
+export interface VendorBill extends VendorBillRow {
+  id: string;
+  bill_no: string | null;
+  status: string;
+  netsuite_ap_id: string | null;
+  sync_status: string | null;
+  gen_from: string | null;
+  gen_to: string | null;
+  created_at: string;
+}
+
+/** กวาดงวดครบกำหนด (ยังไม่จ่าย + ยังไม่เคยตั้งหนี้) ในช่วง due date — คืนรายการพร้อมสร้าง */
+export async function sweepDueSchedules(from: string, to: string): Promise<VendorBillRow[]> {
+  const { data: sched, error } = await supabase
+    .from('installment_schedules')
+    .select('id, facility_type_id, facility_id, contract_no, period, due_date, principal, interest, fee, vat, payment, facility_types(code)')
+    .gte('due_date', from)
+    .lte('due_date', to)
+    .eq('paid', false)
+    .eq('ap_billed', false)
+    .order('due_date');
+  if (error) throw error;
+  const rows = (sched ?? []) as any[];
+
+  // payment_method อยู่ที่สัญญา — ดึงแบบ group by table กัน N+1
+  const byTable: Record<string, Set<string>> = {};
+  for (const r of rows) {
+    const code = r.facility_types?.code;
+    const table = CODE_TABLE[code];
+    if (table) (byTable[table] ??= new Set()).add(r.facility_id);
+  }
+  const pmMap = new Map<string, string>();
+  for (const [table, ids] of Object.entries(byTable)) {
+    const { data } = await supabase.from(table).select('id, payment_method').in('id', [...ids]);
+    for (const f of (data ?? []) as any[]) pmMap.set(f.id, f.payment_method ?? 'bank_statement');
+  }
+
+  return rows
+    .filter((r) => CODE_TABLE[r.facility_types?.code])
+    .map((r) => ({
+      schedule_id: r.id,
+      facility_type_id: r.facility_type_id,
+      facility_code: r.facility_types?.code ?? '',
+      facility_id: r.facility_id,
+      contract_no: r.contract_no ?? null,
+      period: r.period,
+      due_date: r.due_date,
+      amount: Number(r.payment ?? 0),
+      principal: Number(r.principal ?? 0),
+      interest: Number(r.interest ?? 0),
+      fee: Number(r.fee ?? 0),
+      vat: Number(r.vat ?? 0),
+      payment_method: pmMap.get(r.facility_id) ?? 'bank_statement',
+    }));
+}
+
+/** สร้างใบตั้งหนี้ (draft) จากรายการที่กวาดมา + stamp งวดใน installment_schedules กัน gen ซ้ำ */
+export async function generateVendorBills(
+  rows: VendorBillRow[],
+  from: string,
+  to: string,
+  actor: string,
+): Promise<{ created: number; skipped: number }> {
+  if (rows.length === 0) return { created: 0, skipped: 0 };
+  let created = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    const billNo = await nextRunningNo('AVB');
+    const { data, error } = await supabase
+      .from('ap_vendor_bills')
+      .insert({
+        bill_no: billNo,
+        facility_type_id: r.facility_type_id,
+        facility_id: r.facility_id,
+        facility_code: r.facility_code,
+        contract_no: r.contract_no,
+        period: r.period,
+        due_date: r.due_date,
+        schedule_id: r.schedule_id,
+        amount: r.amount,
+        principal: r.principal,
+        interest: r.interest,
+        fee: r.fee,
+        vat: r.vat,
+        payment_method: r.payment_method,
+        status: 'draft',
+        gen_from: from,
+        gen_to: to,
+        created_by: actor,
+      })
+      .select('id')
+      .maybeSingle();
+    // ซ้ำ (unique งวด) → ข้าม
+    if (error) { skipped++; continue; }
+    const id = data?.id;
+    if (id) {
+      await supabase.from('installment_schedules')
+        .update({ ap_billed: true, ap_vendor_bill_id: id })
+        .eq('id', r.schedule_id);
+      created++;
+    }
+  }
+  return { created, skipped };
+}
+
+/**
+ * ส่งใบตั้งหนี้ไป NetSuite AP (ตัวจำลอง · ยังไม่ยิงจริง)
+ * externalid คงที่ (AVB-{bill_no}) → ส่งซ้ำ NetSuite upsert ใบเดิม ไม่สร้างซ้ำ
+ */
+export async function pushVendorBillToNetSuite(id: string): Promise<{ netsuite_ap_id: string }> {
+  const { data: bill, error } = await supabase.from('ap_vendor_bills').select('*').eq('id', id).single();
+  if (error) throw error;
+  if (bill.status === 'cancelled') throw new Error('ใบนี้ถูกยกเลิกแล้ว');
+
+  const payload = {
+    externalid: `AVB-${bill.bill_no ?? id.slice(0, 8)}`,
+    refnumber: bill.contract_no ?? bill.bill_no,
+    trandate: bill.due_date,
+    duedate: bill.due_date,
+    memo: `AP Vendor Bill ${bill.facility_code} ${bill.contract_no ?? ''} งวด ${bill.period}`,
+    amount: bill.amount,
+    payment_method: bill.payment_method,   // bank_statement | cheque
+    line: [{ amount: bill.amount, memo: `งวด ${bill.period}` }],
+  };
+
+  // STUB — ยังไม่ยิง NetSuite จริง
+  const mockApId = `NS-AP-${Date.now()}`;
+  await supabase.from('ap_vendor_bills').update({
+    status: 'sent',
+    netsuite_ap_id: mockApId,
+    sync_status: 'synced',
+    sync_error: null,
+    netsuite_payload: payload,
+    sent_at: new Date().toISOString(),
+  }).eq('id', id);
+  return { netsuite_ap_id: mockApId };
+}

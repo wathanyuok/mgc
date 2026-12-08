@@ -30,6 +30,7 @@ export const MENU_CATALOG: MenuDef[] = [
   { key: 'lease_other', label: 'Leasing Other', section: 'Transactions', approve: true },
 
   { key: 'repayment', label: 'Repayment', section: 'Payments', approve: true },
+  { key: 'ap_vendor_bill', label: 'AP Vendor Bill', section: 'Payments', approve: false },
 
   // ชื่อต้องตรงกับแถบเมนูซ้ายเป๊ะ ไม่งั้นคนตั้งสิทธิ์จะไม่รู้ว่าหมายถึงเมนูไหน
   { key: 'je', label: 'Journal Entries', section: 'GL / NetSuite Sync', approve: true },

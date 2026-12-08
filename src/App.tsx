@@ -35,6 +35,7 @@ import { LoanList } from '@/pages/tx/LoanList';
 import { LoanDetail } from '@/pages/tx/LoanDetail';
 import { RepaymentList } from '@/pages/tx/RepaymentList';
 import { RepaymentDetail } from '@/pages/tx/RepaymentDetail';
+import { ApVendorBillList } from '@/pages/ap/ApVendorBillList';
 import { JEList } from '@/pages/je/JEList';
 import { JEDetail } from '@/pages/je/JEDetail';
 import { Notifications } from '@/pages/Notifications';
@@ -101,6 +102,7 @@ const LANDING_ORDER = [
   { key: 'pn', to: '/tx/pn' },
   { key: 'loan', to: '/tx/loan' },
   { key: 'repayment', to: '/tx/repayment' },
+  { key: 'ap_vendor_bill', to: '/ap/vendor-bill' },
   { key: 'je', to: '/je' },
   { key: 'reports', to: '/reports' },
   { key: 'user_mgmt', to: '/admin/users' },
@@ -181,6 +183,7 @@ export default function App() {
         <Route path="/tx/repayment" element={<RequirePerm menuKey="repayment"><RepaymentList /></RequirePerm>} />
         <Route path="/tx/repayment/new" element={<RequirePerm menuKey="repayment"><RepaymentDetail mode="new" /></RequirePerm>} />
         <Route path="/tx/repayment/:id" element={<RequirePerm menuKey="repayment"><RepaymentDetail mode="edit" /></RequirePerm>} />
+        <Route path="/ap/vendor-bill" element={<RequirePerm menuKey="ap_vendor_bill"><ApVendorBillList /></RequirePerm>} />
 
         {/* Feature B8 — AR-AP Netting moved to FPDetail Tab (under /tx/fp/:id) */}
 
