@@ -17,6 +17,7 @@ import { BankStatementDetail } from '@/pages/master/BankStatementDetail';
 import { CoaList } from '@/pages/master/CoaList';
 import { CoaDetail } from '@/pages/master/CoaDetail';
 import { FinancialSegmentList } from '@/pages/master/FinancialSegmentList';
+import { PaymentMethodList } from '@/pages/master/PaymentMethodList';
 import { PNList } from '@/pages/tx/PNList';
 import { PNDetail } from '@/pages/tx/PNDetail';
 import { LGList } from '@/pages/tx/LGList';
@@ -222,6 +223,7 @@ export default function App() {
         <Route path="/master/coa/:id" element={<RequirePerm menuKey="master_coa"><CoaDetail mode="edit" /></RequirePerm>} />
         {/* Financial Segment master (BRD §2.13.5) — view-only + Admin sync */}
         <Route path="/master/financial-segment" element={<RequirePerm menuKey="master_segment"><FinancialSegmentList /></RequirePerm>} />
+        <Route path="/master/payment-method" element={<RequirePerm menuKey="master_payment"><PaymentMethodList /></RequirePerm>} />
 
         {/* legacy redirects */}
         <Route path="/lease" element={<Navigate to="/lease/hp" replace />} />

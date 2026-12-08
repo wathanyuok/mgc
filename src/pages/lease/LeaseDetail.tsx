@@ -47,7 +47,7 @@ import { AuditFooter } from '@/components/AuditFooter';
 import { computeStatusLock, canSaveStatusChange, isRecordEditLocked } from '@/lib/status-lock';
 import { assertCancelAllowed, skipRequiredForCancel } from '@/lib/cancel-guard';
 import { toDbPayload } from '@/lib/save-payload';
-import { PAYMENT_METHOD_OPTIONS } from '@/components/shared/PaymentMethodSelect';
+import { usePaymentMethods } from '@/lib/payment-methods';
 import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { ApprovalPanel } from '@/components/tx/ApprovalPanel';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
@@ -339,6 +339,7 @@ export function LeaseDetail({
   const [transferDate, setTransferDate] = useState(today);
   const [transferAmount, setTransferAmount] = useState(0);
   const [transferNote, setTransferNote] = useState('');
+  const { options: pmOptions } = usePaymentMethods();   // ช่องทางจ่ายจาก master
 
   const {
     register,
@@ -2299,7 +2300,7 @@ export function LeaseDetail({
             <div>
               <FieldLabel>PAYMENT METHOD</FieldLabel>
               <Select {...register('payment_method')}>
-                {PAYMENT_METHOD_OPTIONS.map(([k, labelText]) => (
+                {pmOptions.map(([k, labelText]) => (
                   <option key={k} value={k}>{labelText}</option>
                 ))}
               </Select>

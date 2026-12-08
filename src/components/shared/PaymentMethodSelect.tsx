@@ -1,18 +1,14 @@
 import { Select, FieldLabel } from '@/components/ui';
+import {
+  usePaymentMethods, PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD, type PaymentMethod,
+} from '@/lib/payment-methods';
+
+// re-export เพื่อ backward-compat (ไฟล์เดิมหลายที่ import จากที่นี่)
+export { PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD };
+export type { PaymentMethod };
 
 // ช่องทางการชำระคืนหนี้ (MoM: NGC มี 2 แบบ) — ระบุตั้งแต่ตอนทำสัญญา/เบิกเงินกู้
-//   bank_statement = ตัดผ่านบัญชีธนาคาร (Direct Debit) · คำเดียวกัน
-//   cheque         = จ่ายด้วยเช็ค (NetSuite AP เป็นคนออกเช็ค)
-// ใช้ตอนสร้าง AP Vendor Bill เพื่อระบุว่าแต่ละรายการจ่ายด้วยวิธีไหน
-export type PaymentMethod = 'bank_statement' | 'cheque';
-
-export const PAYMENT_METHOD_OPTIONS: [PaymentMethod, string][] = [
-  ['bank_statement', 'Bank Statement (ตัดผ่านบัญชี / Direct Debit)'],
-  ['cheque', 'Cheque (เช็ค)'],
-];
-
-export const DEFAULT_PAYMENT_METHOD: PaymentMethod = 'bank_statement';
-
+// ตัวเลือกดึงจาก Payment Method master (migration 0161) · fallback เป็นค่าคงที่
 export function PaymentMethodSelect({
   value,
   onChange,
@@ -24,6 +20,7 @@ export function PaymentMethodSelect({
   label?: string;
   className?: string;
 }) {
+  const { options } = usePaymentMethods();   // จาก master (fallback ค่าคงที่)
   return (
     <div className={className}>
       <FieldLabel>{label}</FieldLabel>
@@ -31,7 +28,7 @@ export function PaymentMethodSelect({
         value={value ?? DEFAULT_PAYMENT_METHOD}
         onChange={(e) => onChange(e.target.value as PaymentMethod)}
       >
-        {PAYMENT_METHOD_OPTIONS.map(([k, labelText]) => (
+        {options.map(([k, labelText]) => (
           <option key={k} value={k}>{labelText}</option>
         ))}
       </Select>

@@ -9,7 +9,7 @@ import { useAuth } from '@/lib/auth';
 import {
   sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, type VendorBill,
 } from '@/lib/ap-vendor-bill';
-import { PAYMENT_METHOD_OPTIONS } from '@/components/shared/PaymentMethodSelect';
+import { usePaymentMethods } from '@/lib/payment-methods';
 
 // วันที่ 1 และวันสิ้นเดือนของเดือนปัจจุบัน (ค่า default ของช่วง due date)
 function monthRange(): { from: string; to: string } {
@@ -28,6 +28,8 @@ export function ApVendorBillList() {
   const qc = useQueryClient();
   const { can } = useAuth();
   const canEdit = can('ap_vendor_bill', 'edit');
+  const { options: pmOptions } = usePaymentMethods();   // ช่องทางจ่ายจาก master
+  const pmShort = (label: string) => label.split(' (')[0];   // ตัดวงเล็บออกให้สั้น
   const def = useMemo(monthRange, []);
   const [from, setFrom] = useState(def.from);
   const [to, setTo] = useState(def.to);
@@ -185,8 +187,7 @@ export function ApVendorBillList() {
             </Select>
             <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="max-w-[170px]">
               <option value="">– ทุกวิธีจ่าย –</option>
-              <option value="bank_statement">Bank Statement</option>
-              <option value="cheque">Cheque</option>
+              {pmOptions.map(([k, label]) => <option key={k} value={k}>{pmShort(label)}</option>)}
             </Select>
             <Input placeholder="ค้นหาเลขสัญญา / Bill No" value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="max-w-[220px]" />
@@ -246,7 +247,7 @@ export function ApVendorBillList() {
                         {b.status !== 'cancelled' ? (
                           <Select value={b.payment_method} onChange={(e) => setMethod(b, e.target.value)} className="min-w-[150px]"
                             title={b.status === 'sent' ? 'แก้วิธีจ่าย → ใบนี้กลับเป็น draft ให้ส่งใหม่ได้' : ''}>
-                            {PAYMENT_METHOD_OPTIONS.map(([k]) => <option key={k} value={k}>{k === 'cheque' ? 'Cheque' : 'Bank Statement'}</option>)}
+                            {pmOptions.map(([k, label]) => <option key={k} value={k}>{pmShort(label)}</option>)}
                           </Select>
                         ) : (
                           <span className="text-xs">{b.payment_method === 'cheque' ? 'Cheque' : 'Bank Statement'}</span>
