@@ -767,7 +767,7 @@ function StockIntransitReport() {
       'คงเหลือรอรับ': Number(r.remainingForeign ?? 0),
       'คงเหลือ (THB)': Number(r.amount ?? 0),
       'จำนวน sub ที่ทำแล้ว': r.subCount,
-      'สถานะ': r.neverSplit ? 'ยังไม่ได้ทำ sub เลย' : 'รับบางส่วน — ยังไม่ครบ',
+      'สถานะ': r.neverSplit ? 'ยังไม่รับของเลย' : 'รับบางส่วน — ยังไม่ครบ',
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     styleHeaderRow(ws);
@@ -827,6 +827,7 @@ function StockIntransitReport() {
               <th className="text-right">ยอดตาม LC</th>
               <th className="text-right">รับแล้ว</th>
               <th className="text-right">คงเหลือรอรับ</th>
+              <th className="text-right">คงเหลือ (THB)</th>
               <th className="text-right">sub ที่ทำ</th>
               <th>สถานะ</th>
             </tr>
@@ -846,17 +847,18 @@ function StockIntransitReport() {
                 <td className="text-right tabular-nums">{fmtMoney(r.originalForeign)} <span className="text-[10px] text-muted">{r.currency}</span></td>
                 <td className="text-right tabular-nums">{fmtMoney(r.receivedForeign)}</td>
                 <td className="text-right tabular-nums font-medium">{fmtMoney(r.remainingForeign)}</td>
+                <td className="text-right tabular-nums">{fmtMoney(r.amount)}</td>
                 <td className="text-right tabular-nums">{r.subCount}</td>
                 <td>
                   {r.neverSplit
-                    ? <Badge variant="warn">ยังไม่ได้ทำ sub เลย</Badge>
+                    ? <Badge variant="warn">ยังไม่รับของเลย</Badge>
                     : <Badge variant="default">รับบางส่วน — ยังไม่ครบ</Badge>}
                 </td>
               </tr>
             ))}
             {shown.length === 0 && (
               <tr>
-                <td colSpan={10} className="text-center text-muted py-8">
+                <td colSpan={11} className="text-center text-muted py-8">
                   {data.length === 0
                     ? '✓ ไม่มี LC ค้างรับ — รับของครบทุกใบแล้ว'
                     : 'ไม่พบรายการตามเงื่อนไขที่เลือก'}
