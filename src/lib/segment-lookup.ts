@@ -54,6 +54,16 @@ export interface LookupParams {
   query?: string;
   includeInactive?: boolean;
   limit?: number;
+  /** กรอง department/location เฉพาะของบริษัทนี้ (code เช่น 'XMP') · ว่าง/ไม่พบ = ไม่กรอง */
+  subsidiaryCode?: string | null;
+}
+
+/** resolve subsidiary code → id (active) · คืน null ถ้าไม่พบ (จะไม่กรอง) */
+async function resolveSubsidiaryId(code?: string | null): Promise<string | null> {
+  const c = (code ?? '').trim();
+  if (!c || c.toUpperCase() === 'ALL') return null;
+  const { data } = await supabase.from('subsidiaries').select('id').eq('code', c).maybeSingle();
+  return (data as any)?.id ?? null;
 }
 
 /** Subsidiary Lookup — สำหรับเลือกบริษัทย่อย (GL Segment col 7) */
@@ -78,9 +88,13 @@ export async function departmentLookup({
   query = '',
   includeInactive = false,
   limit = 50,
+  subsidiaryCode = null,
 }: LookupParams = {}): Promise<Department[]> {
   let q = supabase.from('departments').select('*').order('code').limit(limit);
   if (!includeInactive) q = q.eq('active', true);
+  const subId = await resolveSubsidiaryId(subsidiaryCode);
+  // กรองเฉพาะแผนกของบริษัทนี้ + แผนกกลาง (subsidiary_id ว่าง = ใช้ได้ทุกบริษัท เช่น None Department)
+  if (subId) q = q.or(`subsidiary_id.eq.${subId},subsidiary_id.is.null`);
   if (query.trim()) {
     const like = `%${sanitizeSearch(query)}%`;
     q = q.or(`code.ilike.${like},name.ilike.${like}`);
@@ -95,9 +109,13 @@ export async function locationLookup({
   query = '',
   includeInactive = false,
   limit = 50,
+  subsidiaryCode = null,
 }: LookupParams = {}): Promise<SegmentLocation[]> {
   let q = supabase.from('locations').select('*').order('code').limit(limit);
   if (!includeInactive) q = q.eq('active', true);
+  const subId = await resolveSubsidiaryId(subsidiaryCode);
+  // กรองเฉพาะสถานที่ของบริษัทนี้ + สถานที่กลาง (subsidiary_id ว่าง)
+  if (subId) q = q.or(`subsidiary_id.eq.${subId},subsidiary_id.is.null`);
   if (query.trim()) {
     const like = `%${sanitizeSearch(query)}%`;
     q = q.or(`code.ilike.${like},name.ilike.${like}`);

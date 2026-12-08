@@ -115,10 +115,21 @@ export function ClassificationCard({
     })();
   }, [level, lenderVendorId]);
 
-  const handleSelect = (item: { id: string; code: string; name: string }) => {
+  // บริษัทที่ใช้กรอง department/location — MA เลือกเอง · อื่น ๆ ดึงจาก inherited (CA.subsidiary เก็บ code ใน .name)
+  const effSub = level === 'ma' ? subsidiary : (inherited?.subsidiary ?? subsidiary);
+  const subCode = (effSub?.code && effSub.code.trim()) ? effSub.code : (effSub?.name ?? null);
+
+  const handleSelect = async (item: { id: string; code: string; name: string }) => {
     const v = { id: item.id, code: item.code, name: item.name };
     if (picker === 'subsidiary')      onSubsidiaryChange?.(v);
-    else if (picker === 'department') onDepartmentChange?.(v);
+    else if (picker === 'department') {
+      onDepartmentChange?.(v);
+      // Class อิงตาม Department — เลือกแผนกแล้วดึง class ของแผนกนั้นมาใส่อัตโนมัติ
+      const { data } = await supabase
+        .from('departments').select('class_id, classes(id, code, name)').eq('id', item.id).maybeSingle();
+      const k: any = (data as any)?.classes;
+      if (k?.id) onClassChange?.({ id: k.id, code: k.code ?? '', name: k.name ?? '' });
+    }
     else if (picker === 'location')   onLocationChange?.(v);
     else if (picker === 'class')      onClassChange?.(v);
     setPicker(null);
@@ -239,6 +250,7 @@ export function ClassificationCard({
           segmentType={picker}
           onClose={() => setPicker(null)}
           onSelect={handleSelect}
+          subsidiaryCode={subCode}
         />
       )}
     </div>

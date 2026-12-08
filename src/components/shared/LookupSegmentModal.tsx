@@ -26,6 +26,8 @@ interface Props {
   segmentType: SegmentType;
   onSelect: (item: { id: string; code: string; name: string }) => void;
   title?: string;
+  /** กรอง department/location ตามบริษัทนี้ (code) */
+  subsidiaryCode?: string | null;
 }
 
 const LABELS: Record<SegmentType, { title: string; nsCol: string }> = {
@@ -41,6 +43,7 @@ export function LookupSegmentModal({
   segmentType,
   onSelect,
   title,
+  subsidiaryCode = null,
 }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Array<{ id: string; code: string; name: string }>>([]);
@@ -59,8 +62,8 @@ export function LookupSegmentModal({
     try {
       let r: Array<{ id: string; code: string; name: string }> = [];
       if (segmentType === 'subsidiary')      r = await subsidiaryLookup({ query: q });
-      else if (segmentType === 'department') r = await departmentLookup({ query: q });
-      else if (segmentType === 'location')   r = await locationLookup({ query: q });
+      else if (segmentType === 'department') r = await departmentLookup({ query: q, subsidiaryCode });
+      else if (segmentType === 'location')   r = await locationLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'class')      r = await classLookup({ query: q });
       setResults(r);
     } finally {
