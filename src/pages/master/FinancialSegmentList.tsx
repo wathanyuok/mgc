@@ -114,11 +114,10 @@ export function FinancialSegmentList() {
       render: () => (
         <SegmentTable
           table="subsidiaries"
-          select="id, code, name, tax_id, netsuite_subsidiary_id, active, updated_at"
+          select="id, code, name, netsuite_subsidiary_id, active, updated_at"
           columns={[
             { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
             { header: 'ชื่อเต็ม', render: (r) => r.name },
-            { header: 'เลขผู้เสียภาษี', render: (r) => nsId(r.tax_id) },
             { header: 'NetSuite ID', render: (r) => nsId(r.netsuite_subsidiary_id) },
             { header: 'สถานะ', render: activeBadge, align: 'center' },
             { header: 'แก้ล่าสุด', render: (r) => fmtDate(r.updated_at), align: 'right' },
