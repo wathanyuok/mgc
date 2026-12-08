@@ -965,8 +965,6 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       logSave('repayments', rid ?? id, header.repayment_no, mode === 'new');
       qc.invalidateQueries({ queryKey: ['rep-list'] });
       qc.invalidateQueries({ queryKey: ['rep', rid] });
-      // แก้ใบหลัง synced → sync_status อาจถูก reset เป็น pending → refetch ให้ปุ่มส่ง AP ปลดล็อก
-      qc.invalidateQueries({ queryKey: ['rep-apsync', id] });
       toast.success('บันทึกใบตัดชำระแล้ว');
       if (mode === 'new') navigate(`/tx/repayment/${rid}`);
     },
@@ -1235,47 +1233,8 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
     onError: (e: any) => toast.error(friendlySaveError(e)),
   });
 
-  // สถานะ sync ของรายการ AP (Vendor Bill) — ใช้คุมปุ่ม "ส่งตั้งหนี้ AP"
-  const { data: apSync } = useQuery({
-    queryKey: ['rep-apsync', id],
-    enabled: mode === 'edit' && !!id,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from('ap_cheque_requests')
-        .select('id, sync_status')
-        .eq('repayment_id', id!)
-        .maybeSingle();
-      return (data ?? null) as { id: string; sync_status: string | null } | null;
-    },
-  });
-  const apSynced = apSync?.sync_status === 'synced';
-
-  // ส่งรายการตั้งหนี้ไป NetSuite AP (Vendor Bill) — เส้น F7 · แยกจาก Create Journal (GL/F4)
-  // ครอบคลุมทุก method ที่จ่ายผ่าน AP (เช็ค / direct debit) ตาม MoM §AP — method = เช็คจึงจะ track status ต่อ
-  const pushAP = useMutation({
-    mutationFn: () => runOnce(async () => {
-      if (!canEdit) throw new Error('ไม่มีสิทธิ์ส่งตั้งหนี้ AP');
-      if (header.channel !== 'AP') throw new Error('ช่องทางนี้ไม่ใช่ AP — ไม่ต้องส่งตั้งหนี้');
-      const rid = await persist();   // บันทึกก่อน เพื่อให้รายการ AP เป็นปัจจุบัน
-      const { data: req } = await supabase
-        .from('ap_cheque_requests')
-        .select('id, sync_status')
-        .eq('repayment_id', rid)
-        .maybeSingle();
-      if (!req) throw new Error('ยังไม่มีรายการ AP — กรอกข้อมูลวิธีจ่าย/เช็คแล้วบันทึกก่อน');
-      if (req.sync_status === 'synced') return { already: true, rid };
-      const res = await pushCheckRequestToNetSuite(req.id);
-      return { already: false, apId: res.netsuite_ap_id, rid };
-    }),
-    onSuccess: (r: any) => {
-      qc.invalidateQueries({ queryKey: ['rep-apsync', id] });
-      qc.invalidateQueries({ queryKey: ['rep', id] });
-      if (r.already) toast.info('ส่งตั้งหนี้ AP ไปแล้ว — ไม่ส่งซ้ำ');
-      else toast.success(`ส่งตั้งหนี้ AP แล้ว (ตัวจำลอง · ยังไม่ได้ส่งออกจริง) · เลขอ้างอิง: ${r.apId}`);
-      if (mode === 'new' && r.rid) navigate(`/tx/repayment/${r.rid}`, { replace: true });
-    },
-    onError: (e: any) => toast.error(friendlySaveError(e)),
-  });
+  // หมายเหตุ: การส่งตั้งหนี้ AP ย้ายไปเป็นเมนูแยก (หน้า AP Vendor Bill · batch) ตาม MoM แล้ว
+  // หน้า repayment เหลือแค่การตัดชำระ (บันทึก + ลงบัญชี GL)
 
   return (
     <div className="max-w-5xl mx-auto">
@@ -1693,20 +1652,6 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             >
               <FileText className="w-4 h-4" /> {createJournal.isPending ? 'กำลังลงบัญชี...' : 'Create Journal'}
             </Button>
-            {header.channel === 'AP' && (
-              <Button
-                variant="outline"
-                disabled={pushAP.isPending || !canEdit || viewOnly || loadFailed || apSynced}
-                onClick={() => pushAP.mutate()}
-                title={
-                  !canEdit ? 'ไม่มีสิทธิ์ส่งตั้งหนี้ AP'
-                    : apSynced ? 'ส่งตั้งหนี้ AP ไปแล้ว — ไม่ส่งซ้ำ'
-                      : 'ส่งรายการตั้งหนี้ไป NetSuite AP (Vendor Bill) — ครอบคลุมทุกวิธีจ่ายผ่าน AP'
-                }
-              >
-                <Send className="w-4 h-4" /> {pushAP.isPending ? 'กำลังส่ง...' : apSynced ? '✓ ส่งตั้งหนี้ AP แล้ว' : 'ส่งตั้งหนี้ AP (Vendor Bill)'}
-              </Button>
-            )}
             <span className="text-xs text-muted">
               {locked ? '✓ ลงบัญชีแล้ว' : 'บันทึกและลงบัญชีตามรายการด้านล่าง'}
             </span>
