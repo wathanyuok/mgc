@@ -22,12 +22,29 @@ interface Col {
   align?: 'left' | 'center' | 'right';
 }
 
-function SegmentTable({ table, select, columns }: { table: string; select: string; columns: Col[] }) {
+function SegmentTable({ table, select, columns, subFilter = '' }: { table: string; select: string; columns: Col[]; subFilter?: string }) {
   const [q, setQ] = useState('');
   const { data = [], isLoading } = useQuery({
-    queryKey: ['seg-master', table],
+    queryKey: ['seg-master', table, subFilter],
     queryFn: async () => {
-      const { data, error } = await supabase.from(table).select(select).order('code');
+      // Class: ผูกกับบริษัทผ่าน department (class ที่แผนกของบริษัทนั้นใช้)
+      if (table === 'classes' && subFilter) {
+        const { data: deps } = await supabase
+          .from('departments').select('class_id').eq('subsidiary_id', subFilter).not('class_id', 'is', null);
+        const ids = [...new Set((deps ?? []).map((d: any) => d.class_id))];
+        if (ids.length === 0) return [];
+        const { data, error } = await supabase.from(table).select(select).in('id', ids).order('code');
+        if (error) throw error;
+        return (data ?? []) as any[];
+      }
+      let query = supabase.from(table).select(select).order('code');
+      if (subFilter) {
+        if (table === 'subsidiaries') query = query.eq('id', subFilter);
+        // department/location กรองตามบริษัท + รายการกลาง (subsidiary_id ว่าง)
+        else if (table === 'departments' || table === 'locations')
+          query = query.or(`subsidiary_id.eq.${subFilter},subsidiary_id.is.null`);
+      }
+      const { data, error } = await query;
       if (error) throw error;
       return (data ?? []) as any[];
     },
@@ -93,6 +110,16 @@ export function FinancialSegmentList() {
   const viewOnly = useReadOnly();
   const canSync = isAdmin && !viewOnly;
 
+  // filter บริษัทร่วม — เลือกครั้งเดียว ทั้ง 4 tab กรองสัมพันธ์กัน ('' = ทุกบริษัท)
+  const [subFilter, setSubFilter] = useState('');
+  const { data: subOptions = [] } = useQuery({
+    queryKey: ['seg-sub-options'],
+    queryFn: async () => {
+      const { data } = await supabase.from('subsidiaries').select('id, code, name').eq('active', true).order('code');
+      return (data ?? []) as any[];
+    },
+  });
+
   const sync = useMutation({
     mutationFn: async () => syncSegmentsFromNetSuite(),
     onSuccess: (r) => {
@@ -114,6 +141,7 @@ export function FinancialSegmentList() {
       render: () => (
         <SegmentTable
           table="subsidiaries"
+          subFilter={subFilter}
           select="id, code, name, netsuite_subsidiary_id, active, updated_at"
           columns={[
             { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
@@ -130,6 +158,7 @@ export function FinancialSegmentList() {
       render: () => (
         <SegmentTable
           table="departments"
+          subFilter={subFilter}
           select="id, code, name, netsuite_department_id, active, updated_at"
           columns={[
             { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
@@ -146,6 +175,7 @@ export function FinancialSegmentList() {
       render: () => (
         <SegmentTable
           table="locations"
+          subFilter={subFilter}
           select="id, code, name, netsuite_location_id, active, updated_at, subsidiaries(code)"
           columns={[
             { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
@@ -163,6 +193,7 @@ export function FinancialSegmentList() {
       render: () => (
         <SegmentTable
           table="classes"
+          subFilter={subFilter}
           select="id, code, name, netsuite_class_id, active, updated_at"
           columns={[
             { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
@@ -195,6 +226,20 @@ export function FinancialSegmentList() {
         >
           <RefreshCw className={`w-4 h-4 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing...' : 'Sync จาก NetSuite'}
         </Button>
+
+        <div className="ml-auto flex items-center gap-2">
+          <label className="text-xs text-muted">กรองตามบริษัท</label>
+          <select
+            value={subFilter}
+            onChange={(e) => setSubFilter(e.target.value)}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-sm outline-none min-w-[180px] cursor-pointer"
+          >
+            <option value="">— ทุกบริษัท —</option>
+            {subOptions.map((s) => (
+              <option key={s.id} value={s.id}>{(String(s.name || s.code).split(':').pop() ?? '').trim()}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <Card>
@@ -203,10 +248,6 @@ export function FinancialSegmentList() {
         </CardContent>
       </Card>
 
-      <div className="mt-4 bg-brand-light border-l-4 border-brand p-3 text-sm text-ink rounded">
-        NetSuite เป็นเจ้าของข้อมูลหลัก — ระบบ sync ลงมาแล้วเก็บ copy ในเครื่อง · หน้านี้ดูอย่างเดียว แก้ไม่ได้
-        (ห้ามแก้ Code / NetSuite ID) · การเพิ่ม/ปิดใช้งานทำผ่านการ Sync จาก NetSuite เท่านั้น
-      </div>
     </div>
   );
 }
