@@ -275,6 +275,50 @@ export function buildSchedule(input: ScheduleInput): ScheduleRow[] {
   return rows;
 }
 
+/** หนึ่ง version ของสัญญาเช่า (prospective remeasurement) */
+export interface LeaseVersionSeg {
+  effectiveDate: string; // วันมีผล (ISO)
+  liability: number;     // ยอดหนี้สินคงเหลือ "ณ วันมีผล" (net · ไม่ต้องหัก upfront ซ้ำ)
+  annualRate: number;    // อัตราดอกเบี้ย/discount rate ของ version นี้
+  termMonths: number;    // จำนวนงวดคงเหลือนับจากวันมีผล
+}
+
+/**
+ * ตารางผ่อนแบบ prospective (TFRS16) — รองรับการ remeasure ไม่ย้อนแก้อดีต
+ *   • version แรก (origin) = ยอดวันแรก · version ถัดไป = ยอดคงเหลือใหม่ ณ วันมีผล
+ *   • แต่ละ segment สร้างจากยอด/อัตรา/เทอมของ version นั้น เริ่มที่วันมีผลของ version
+ *   • เก็บเฉพาะงวดก่อนวันมีผลของ version ถัดไป → ยอดเปิดคงเดิม + step ที่วันมีผล
+ * ถ้ามี version เดียว (ไม่เคย remeasure) → ใช้ buildSchedule ปกติ (พฤติกรรมเดิมเป๊ะ · ไม่กระทบสัญญาทั่วไป)
+ */
+export function buildVersionedSchedule(versions: LeaseVersionSeg[], base: ScheduleInput): ScheduleRow[] {
+  if (!versions || versions.length <= 1) return buildSchedule(base);
+  const sorted = [...versions].sort((a, b) => (a.effectiveDate < b.effectiveDate ? -1 : 1));
+  const rows: ScheduleRow[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i];
+    const next = sorted[i + 1];
+    const seg = buildSchedule({
+      ...base,
+      principal: v.liability,
+      annualRate: v.annualRate,
+      termMonths: v.termMonths,
+      startDate: v.effectiveDate,
+      upfront: 0,                                   // version เก็บยอด net แล้ว
+      gracePeriods: i === 0 ? (base.gracePeriods ?? 0) : 0,
+      prepaidPeriods: i === 0 ? (base.prepaidPeriods ?? 0) : 0,
+      rentSteps: i === 0 ? base.rentSteps : undefined,
+    });
+    // ปัดเศษ "ต่อ segment" — ยอดคงเหลือไล่จากยอดเปิดของ version นั้น (คงขั้น step ไว้)
+    //   ถ้าปัดรวมทั้งตารางทีเดียว ยอดจะไหลต่อเนื่องแล้วกลืนขั้น remeasure หาย
+    const segR = reconcileScheduleRounding(seg, { installmentField: 'payment', vatRate: base.vatRate ?? 0 }) as ScheduleRow[];
+    for (const r of segR) {
+      if (next && r.date >= next.effectiveDate) break; // งวดที่ถึงวันมีผลถัดไป → ไปอยู่ segment หน้า
+      rows.push(r);
+    }
+  }
+  return rows.map((r, idx) => ({ ...r, period: idx + 1 }));
+}
+
 /**
  * IFRS 16 — compute lease liability (PV) from rent stream.
  */

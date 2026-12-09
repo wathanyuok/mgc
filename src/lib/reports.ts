@@ -353,6 +353,19 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     if (data.length < 1000) break;
   }
 
+  // เวอร์ชันสัญญา (prospective remeasurement · TFRS16) — แยก Addition (ยอดเดิม) ออกจาก Remeasurement (ขั้นปรับ)
+  const verByLease = new Map<string, any[]>();
+  {
+    const { data } = await supabase
+      .from('lease_versions')
+      .select('lease_id, version, effective_date, lease_liability')
+      .order('lease_id').order('version', { ascending: true });
+    for (const v of (data ?? []) as any[]) {
+      const arr = verByLease.get(v.lease_id);
+      if (arr) arr.push(v); else verByLease.set(v.lease_id, [v]);
+    }
+  }
+
   const out: LeaseMoveRow[] = [];
   for (const l of leaseRows) {
     const all = schedByLease.get(l.id) ?? [];
@@ -362,11 +375,29 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
 
     // วันที่ยังไม่ถึงวันเริ่มสัญญา = ยังไม่เกิดหนี้สิน → ยอด 0 (กันโผล่ในปีก่อนที่สัญญายังไม่เริ่ม = นับซ้ำ)
     const beforeStart = (d: string) => !!l.start_date && String(d) < String(l.start_date);
+
+    // เวอร์ชันสัญญา (prospective) — origin = ยอดวันแรก · ถัดไป = ยอดคงเหลือใหม่ ณ วันมีผล
+    const versions = (verByLease.get(l.id) ?? []).slice()
+      .sort((a, b) => (String(a.effective_date) < String(b.effective_date) ? -1 : 1));
+    const hasVersions = versions.length >= 2;
+    const origLiab = hasVersions ? Number(versions[0].lease_liability) : principal;
+    const remeasureVers = hasVersions ? versions.slice(1) : [];
+
+    // ยอดคงเหลือตามตารางผ่อนล้วน (ไม่รวมขั้น remeasure) — ใช้หายอดก่อนปรับ
+    const schedBalAt = (d: string) => {
+      if (beforeStart(d)) return 0;
+      let v = origLiab;
+      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.end_balance ?? v); }
+      return v;
+    };
     // ยอด Net (เงินต้นคงเหลือ) ณ วันที่ · ก่อนงวดแรก = เงินต้นเต็ม
+    //   ถ้าวันมีผล remeasure ตกหลังงวดล่าสุด ≤ d แต่ก่อนงวดถัดไป → ยอดก้าวเป็นหนี้สินใหม่ (ขั้นยังไม่ถูกตัด)
     const netAt = (d: string) => {
       if (beforeStart(d)) return 0;
-      let v = principal;
-      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.end_balance ?? v); }
+      let v = origLiab;
+      let last = String(l.start_date ?? '');
+      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.end_balance ?? v); if (s.due_date) last = String(s.due_date); }
+      for (const ver of remeasureVers) { const e = String(ver.effective_date); if (e > last && e <= d) v = Number(ver.lease_liability); }
       return v;
     };
     // ยอดดอกเบี้ยรอตัดบัญชีคงเหลือ ณ วันที่ · ก่อนงวดแรก = ดอกเบี้ยรวมทั้งสัญญา
@@ -384,12 +415,17 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     const terminated = LEASE_TERMINATED.includes(String(l.status)) && inRange(l.end_date);
 
     // ---- Net leg ----
+    // Addition = ยอดเริ่มต้นจริง (version แรก) · Remeasurement = ผลรวมขั้นปรับในช่วง (ยอดใหม่ − ยอดก่อนปรับ)
     const netBB = started ? 0 : netAt(fromDate);
     const netEB = terminated ? 0 : netAt(toDate);
-    const netAdd = started ? principal : 0;
+    const netAdd = started ? origLiab : 0;
     const netTerm = terminated ? -(netAt(l.end_date)) : 0;
     const netRepay = -principalPaid;
-    const netRem = netEB - netBB - netAdd - netTerm - netRepay;
+    let netRem = 0;
+    for (const ver of remeasureVers) {
+      const e = String(ver.effective_date);
+      if (e > fromDate && e <= toDate) netRem += Number(ver.lease_liability) - schedBalAt(e);
+    }
 
     // ---- Deferred leg (ค่าบวก = คงเหลือ) ----
     const defBB = started ? 0 : defAt(fromDate);

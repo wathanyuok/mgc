@@ -30,7 +30,7 @@ import { DocumentTabGeneric } from '@/components/ma/DocumentTabGeneric';
 import { ThTip, TipLabel } from '@/components/tx/TipHelpers';
 import { fmtMoney, fmtDate, fmtDateISO} from '@/lib/format';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
-import { buildSchedule, npvOfRentSteps, reconcileScheduleRounding, type RentStep } from '@/lib/lease-calc';
+import { buildSchedule, buildVersionedSchedule, npvOfRentSteps, reconcileScheduleRounding, type RentStep, type LeaseVersionSeg } from '@/lib/lease-calc';
 import { ScheduleFields, LOAN_PAYMENT_TYPES, toLoanPaymentType } from '@/components/tx/ScheduleFields';
 import { BalloonOptionField, BalloonPaymentField } from '@/components/lease/BalloonFields';
 import { irr } from '@/lib/irr';
@@ -581,6 +581,18 @@ export function LeaseDetail({
     }));
   }, [watched.rent_steps, (watched as any).step_phases, watched.payment_type, watched.term_months]);
 
+  // เวอร์ชันสัญญา (prospective remeasurement) — ต้องมาก่อน schedule memo เพื่อ splice ตารางผ่อน
+  const { data: leaseVersions = [] } = useQuery({
+    queryKey: ['lease-versions', id],
+    enabled: !!id && leaseMode !== 'hp',
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('lease_versions').select('*')
+        .eq('lease_id', id!).order('version', { ascending: true });
+      return (data ?? []) as LeaseVersion[];
+    },
+  });
+
   // Build live schedule preview
   const schedule = useMemo(() => {
     if (!watched.principal || !watched.term_months || !watched.start_date) return [];
@@ -591,10 +603,11 @@ export function LeaseDetail({
       const isReMeasured = watched.status === 'Modified';
       // Short-term/Low-value (โหมดค่าเช่า) — ไม่คิดลด/ไม่มีดอกเบี้ย ค่างวด = ค่าเช่าตรงๆ
       const rentalMode = watched.mode === 'other' && ((watched as any).tfrs16_exemption === 'short_term' || (watched as any).tfrs16_exemption === 'low_value');
-      const rows0 = buildSchedule({
+      const latestRate = rentalMode ? 0 : (watched.mode === 'other' ? (watched.discount_rate ?? watched.annual_rate ?? 0) : (watched.annual_rate ?? 0));
+      const base = {
         principal: watched.principal,
         // IFRS 16 lease (other) discounts at the Discount Rate; HP uses the contract rate · โหมดค่าเช่า = 0
-        annualRate: rentalMode ? 0 : (watched.mode === 'other' ? (watched.discount_rate ?? watched.annual_rate ?? 0) : (watched.annual_rate ?? 0)),
+        annualRate: latestRate,
         termMonths: watched.term_months,
         startDate: watched.payment_start_date ?? watched.start_date,
         balloon: watched.balloon_amount ?? 0,
@@ -612,11 +625,24 @@ export function LeaseDetail({
         stepMonths: watched.payment_frequency === 'Quarterly' ? 3 : watched.payment_frequency === 'Yearly' ? 12 : 1,
         // balloon จ่ายปลายสัญญา (after-last) เมื่อไม่ติ๊ก "รวมในงวด" — residual แยกงวดพิเศษ
         balloonAfterTerm: watched.include_balloon_installment === false,
-      });
+      };
+      // Prospective remeasurement (TFRS16): มี >=2 version → splice ตารางผ่อนตามวันมีผล
+      //   ไม่เคย remeasure (version ≤1) → ตารางเดิมเป๊ะ (ไม่กระทบสัญญาทั่วไป)
+      const segs: LeaseVersionSeg[] = (leaseVersions ?? [])
+        .filter((v: any) => v.lease_liability != null && v.effective_date)
+        .map((v: any) => ({
+          effectiveDate: String(v.effective_date),
+          liability: Number(v.lease_liability),
+          annualRate: rentalMode ? 0 : Number(v.annual_rate ?? latestRate),
+          termMonths: Number(v.term_months ?? watched.term_months),
+        }));
+      const rows0 = segs.length >= 2 ? buildVersionedSchedule(segs, base) : buildSchedule(base);
       // แก้ตารางเอง → พิมพ์ทับค่าเอง · ปกติ → ปัดเศษแบบตรวจมือได้ (ค่างวด−ดอก=ตัดต้น · ปิด 0 งวดท้าย)
       if ((watched as any).schedule_manual) {
         return applyScheduleOverrides(rows0, (watched as any).schedule_overrides, true);
       }
+      // ตารางแบบ versioned ปัดเศษ "ต่อ segment" มาแล้ว — ปัดซ้ำทั้งตารางจะกลืนขั้น remeasure หาย
+      if (segs.length >= 2) return rows0;
       return reconcileScheduleRounding(rows0, {
         installmentField: 'payment',
         vatRate: watched.mode === 'hp' ? 0 : (watched.vat_rate ?? 0),
@@ -624,7 +650,7 @@ export function LeaseDetail({
     } catch {
       return [];
     }
-  }, [watched, effRentSteps]);
+  }, [watched, effRentSteps, leaseVersions]);
 
   // แก้ตารางเอง — helpers สำหรับ render ช่องพิมพ์ทับ
   const scheduleManual = !!(watched as any).schedule_manual;
@@ -1235,17 +1261,6 @@ export function LeaseDetail({
 
   // ประวัติการปรับปรุงมูลค่าสัญญา — มีเฉพาะสัญญาเช่าที่บันทึกสิทธิการใช้สินทรัพย์
   // เช่าซื้อใช้วิธีดอกเบี้ยรอตัดบัญชี ไม่มีเวอร์ชัน จึงไม่ต้องยิงคำถามไปที่ฐานข้อมูล
-  const { data: leaseVersions = [] } = useQuery({
-    queryKey: ['lease-versions', id],
-    enabled: !!id && leaseMode !== 'hp',
-    queryFn: async () => {
-      const { data } = await supabase
-        .from('lease_versions').select('*')
-        .eq('lease_id', id!).order('version', { ascending: true });
-      return (data ?? []) as LeaseVersion[];
-    },
-  });
-
   // ── Re-measurement (Lease Other / TFRS 16) ──
   // Excel คำนวณ ROU + Lease Liability ใหม่ → กรอกกลับ · ระบบลง JE ปรับปรุงผลต่าง + บันทึกเวอร์ชัน
   // Old book values: ใช้ principal เป็นฐาน (= ROU ตั้งต้น) · Liability = principal − upfront (= NPV)
@@ -1255,8 +1270,15 @@ export function LeaseDetail({
   // และเงินงวดท้ายที่จ่ายไปแล้ว (วันแรก: หนี้สิน = เงินต้น − จ่ายล่วงหน้า − งวดท้ายที่จ่ายแล้ว)
   // เดิมลืมหักงวดท้ายที่จ่ายแล้ว ทำให้ผลต่างและบรรทัดกำไร/ขาดทุนเพี้ยนเท่ากับเงินก้อนนั้น
   const day1LiabilityOf = (p: number, upfront: number, prepaidCash: number) => r2(p - upfront - prepaidCash);
-  const oldLiability = r2(lastVersion?.lease_liability
-    ?? day1LiabilityOf(watched.principal ?? 0, watched.upfront_payment ?? 0, (watched as any).prepaid_amount ?? 0));
+  // Prospective (TFRS16): ฐานผลต่าง = ยอดหนี้สิน "คงเหลือ ณ วันมีผล" (ไม่ใช่ยอดวันแรก)
+  //   อ่านจากตารางผ่อนปัจจุบัน — ยอดคงเหลือหลังงวดล่าสุดที่ถึงกำหนด ≤ วันมีผล
+  const outstandingLiabilityAt = (d: string) => {
+    if (!schedule.length) return day1LiabilityOf(watched.principal ?? 0, watched.upfront_payment ?? 0, (watched as any).prepaid_amount ?? 0);
+    let bal = Number(schedule[0].beginBalance ?? watched.principal ?? 0);
+    for (const r of schedule) { if (String(r.date) > d) break; bal = Number(r.endBalance ?? bal); }
+    return r2(bal);
+  };
+  const oldLiability = r2(outstandingLiabilityAt(remeasureDate));
   const remeasurePreview = useMemo(() => {
     const dRou = r2(remeasureRou - oldRou); // + = ROU up = Dr ROU
     const dLiab = r2(remeasureLiability - oldLiability); // + = liability up = Cr Liability
@@ -3517,7 +3539,7 @@ export function LeaseDetail({
       >
         <div className="space-y-3 text-sm">
           <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
-            ⚠️ NPV / Re-measurement คำนวณใน Excel — กรอกค่า ROU และ Lease Liability ใหม่ที่ได้จาก Excel · ระบบจะลง JE ปรับปรุงผลต่าง + บันทึกเวอร์ชันให้
+            ⚠️ Re-measurement แบบ prospective (TFRS16) — กรอก ROU และ Lease Liability "คงเหลือใหม่ ณ วันมีผล" (จาก Excel) · ระบบคิดผลต่างเทียบยอดคงเหลือปัจจุบัน ลง JE ปรับปรุง + บันทึกเวอร์ชัน · งวดก่อนวันมีผลคงเดิม ไม่ย้อนแก้
           </p>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <div>
@@ -3532,7 +3554,7 @@ export function LeaseDetail({
             <div>
               <FieldLabel tipKey="LEASE LIABILITY (GROSS)">NEW LEASE LIABILITY</FieldLabel>
               <NumInput value={remeasureLiability} onChange={setRemeasureLiability} step="0.01" />
-              <p className="text-xs text-muted mt-0.5">เดิม {fmtMoney(oldLiability)}</p>
+              <p className="text-xs text-muted mt-0.5">คงเหลือ ณ วันมีผล {fmtMoney(oldLiability)}</p>
             </div>
             <div>
               <FieldLabel>NEW TERM (MONTHS)</FieldLabel>
