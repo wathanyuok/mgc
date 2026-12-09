@@ -1272,9 +1272,6 @@ function LeaseReport() {
                   className="h-9 self-end rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">ล้างตัวกรอง</button>
               )}
             </div>
-            <p className="mt-2 text-[11px] text-muted">
-              ช่วงที่แสดง: <strong>1 ม.ค. {priorYear} → 31 ธ.ค. {priorYear}</strong> แล้วต่อถึง <strong>{fmtAsOfLabel}</strong>
-            </p>
           </div>
         </div>
 
@@ -1325,10 +1322,6 @@ function LeaseReport() {
             {data2.length === 0 && <tr><td colSpan={10} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงปัจจุบัน</td></tr>}
           </tbody>
         </table>
-        <p className="p-3 text-[11px] italic text-muted">
-          LL = หนี้สินตามสัญญาเช่า (gross) · Net = เงินต้นคงเหลือ (PV) · Deferred Interest = ดอกเบี้ยรอตัดบัญชี (แสดงติดลบ) · LL + Deferred = Net ·
-          BB + Addition + Remeasurement − Termination − Repayment = EB · แยกกลุ่มตามนิติบุคคล (Subsidiary) ตามฟอร์แมต SUM · Remeasurement เป็นยอดผลต่างคงเหลือ · รอ Reconfirm
-        </p>
       </CardContent>
     </Card>
   );
