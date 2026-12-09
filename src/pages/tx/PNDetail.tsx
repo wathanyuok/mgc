@@ -1446,7 +1446,7 @@ type PNRoleKey = 'cash' | 'note' | 'intExp' | 'accr';
 // prefixes = ช่วงรหัสบัญชีที่เข้ากับบทบาทนั้น → dropdown โชว์เฉพาะหมวดที่เกี่ยวข้อง
 //   1001 เงินสด/ธนาคาร · 214 เงินกู้ยืมระยะสั้น · 2197 ดอกเบี้ยค้างจ่าย · 5512 ดอกเบี้ยจ่าย
 const PN_ROLES: Record<PNRoleKey, { type: string; fb: string; prefixes: string[] }> = {
-  cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0', prefixes: ['1001'] },
+  cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0', prefixes: ['1001', '1014'] },
   note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน', prefixes: ['214'] },
   intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', prefixes: ['5512'] },
   accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน', prefixes: ['2197'] },
