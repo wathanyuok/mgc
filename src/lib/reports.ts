@@ -412,18 +412,29 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
       return totalDeferred - acc;
     };
     const inRange = (d?: string | null) => !!d && String(d) > fromDate && String(d) <= toDate;
-    const principalPaid = all.filter((s) => inRange(s.due_date)).reduce((x, s) => x + Number(s.principal || 0), 0);
-    const interestAccreted = all.filter((s) => inRange(s.due_date)).reduce((x, s) => x + Number(s.interest || 0), 0);
-
     const started = inRange(l.start_date);
-    const terminated = LEASE_TERMINATED.includes(String(l.status)) && inRange(l.end_date);
+
+    // สิ้นสุดสัญญาในงวด มี 2 ทาง:
+    //   (ก) สถานะปิด/ยกเลิก + end_date อยู่ในงวด
+    //   (ข) Lease Other หมดอายุ — maturity_date อยู่ในงวด (เลยวันครบกำหนด) → ตัดยอดคงเหลือ ณ วันนั้น
+    const statusTerm = LEASE_TERMINATED.includes(String(l.status)) && inRange(l.end_date);
+    const matDate = l.maturity_date ? String(l.maturity_date) : null;
+    const matTerm = String(l.mode) === 'other' && !!matDate && matDate > fromDate && matDate <= toDate;
+    const isTerm = statusTerm || matTerm;
+    const termDate = (matTerm ? matDate : (statusTerm ? l.end_date : null)) as string | null;
+
+    // ค่างวดที่นับ = ถึงวันสิ้นสุดสัญญา (ถ้าปิด/หมดอายุ) ไม่งั้นถึง as-of · กันนับงวดหลังจบสัญญาซ้ำกับ Termination
+    const repayCap = isTerm && termDate ? String(termDate) : toDate;
+    const inRepay = (d?: string | null) => !!d && String(d) > fromDate && String(d) <= repayCap;
+    const principalPaid = all.filter((s) => inRepay(s.due_date)).reduce((x, s) => x + Number(s.principal || 0), 0);
+    const interestAccreted = all.filter((s) => inRepay(s.due_date)).reduce((x, s) => x + Number(s.interest || 0), 0);
 
     // ---- Net leg ----
     // Addition = ยอดเริ่มต้นจริง (version แรก) · Remeasurement = ผลรวมขั้นปรับในช่วง (ยอดใหม่ − ยอดก่อนปรับ)
     const netBB = started ? 0 : netAt(fromDate);
-    const netEB = terminated ? 0 : netAt(toDate);
+    const netEB = isTerm ? 0 : netAt(toDate);
     const netAdd = started ? origLiab : 0;
-    const netTerm = terminated ? -(netAt(l.end_date)) : 0;
+    const netTerm = isTerm && termDate ? -(netAt(termDate)) : 0;
     const netRepay = -principalPaid;
     let netRem = 0;
     for (const ver of remeasureVers) {
@@ -433,9 +444,9 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
 
     // ---- Deferred leg (ค่าบวก = คงเหลือ) ----
     const defBB = started ? 0 : defAt(fromDate);
-    const defEB = terminated ? 0 : defAt(toDate);
+    const defEB = isTerm ? 0 : defAt(toDate);
     const defAdd = started ? totalDeferred : 0;
-    const defTerm = terminated ? -(defAt(l.end_date)) : 0;
+    const defTerm = isTerm && termDate ? -(defAt(termDate)) : 0;
     const defRepay = -interestAccreted;
     const defRem = defEB - defBB - defAdd - defTerm - defRepay;
 

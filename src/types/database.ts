@@ -197,6 +197,7 @@ export interface Lease {
   use_bank_loan: boolean;
   contract_number: string | null;
   contract_date: string | null;
+  maturity_date: string | null;  // Lease Other — วันครบกำหนด/หมดอายุสัญญา (Migration 0169) · expire + Lease Termination ในรายงาน
   classification: string;
   payment_frequency: string;
   payment_start_date: string | null;

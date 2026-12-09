@@ -186,6 +186,7 @@ const schema = z.object({
   subsidiary: z.string().nullable().optional(),
   contract_number: z.string().nullable().optional(),
   contract_date: z.string().nullable().optional(),
+  maturity_date: z.string().nullable().optional(),  // Lease Other — วันครบกำหนด/หมดอายุ (กรอกเอง)
   classification: z.string(),
   payment_frequency: z.string(),
   payment_method: z.string().optional().default('bank_statement'),  // ช่องทางชำระคืน (MoM) · Migration 0157
@@ -363,6 +364,7 @@ export function LeaseDetail({
       subsidiary: null,
       contract_number: '',
       contract_date: fmtDateISO(new Date()),
+      maturity_date: null,
       classification: leaseMode === 'other' ? 'Operating' : 'Finance',
       payment_frequency: 'Monthly',
       interest_basis: 'Monthly',
@@ -488,6 +490,7 @@ export function LeaseDetail({
         ca_id: existing.ca_id,
         contract_number: existing.contract_number ?? '',
         contract_date: existing.contract_date ?? fmtDateISO(new Date()),
+        maturity_date: (existing as any).maturity_date ?? null,
         classification: existing.classification ?? 'Finance',
         payment_frequency: existing.payment_frequency ?? 'Monthly',
         interest_basis: (existing as any).interest_basis ?? 'Monthly',
@@ -1881,6 +1884,8 @@ export function LeaseDetail({
   const isHP = watched.mode === 'hp';
   const isLease = watched.mode === 'lease';
   const isOther = watched.mode === 'other';
+  // Lease Other หมดอายุ — เลยวัน maturity แล้ว (ใช้โชว์ badge + ข้อความในฟอร์ม)
+  const maturityExpired = isOther && !!watched.maturity_date && String(today) > String(watched.maturity_date);
   // โหมดค่าเช่า (Rental Expense) — Lease Other ที่เป็น Short-term/Low-value ได้รับยกเว้นไม่ตั้ง ROU (TFRS16)
   const isRentalMode = isOther && ((watched as any).tfrs16_exemption === 'short_term' || (watched as any).tfrs16_exemption === 'low_value');
   const isRou = !isHP && !isRentalMode;
@@ -1941,6 +1946,7 @@ export function LeaseDetail({
               : isOther ? 'Leasing Other — สัญญาเช่าอื่น · ไม่ใช้วงเงินธนาคาร'
                 : 'Leasing — เช่า · ใช้วงเงินธนาคาร · กรรมสิทธิ์เป็นของผู้ให้เช่า'}
             <Badge variant={watched.status === 'Active' ? 'success' : watched.status === 'Approved' ? 'brand' : watched.status === 'Draft' ? 'default' : 'warn'}>{watched.status}</Badge>
+            {maturityExpired && <Badge variant="danger">Expired</Badge>}
           </div>
         </div>
         {/* Approve button removed — use Status dropdown (Draft → Approved manually) to match Loan/LC pattern */}
@@ -2350,6 +2356,18 @@ export function LeaseDetail({
               <FieldLabel required>CONTRACT DATE</FieldLabel>
               <Input type="date" {...register('contract_date')} />
             </div>
+            {/* MATURITY DATE — เฉพาะ Lease Other · วันครบกำหนด/หมดอายุสัญญา (กรอกเอง)
+                เลยวันนี้ = Expired · รายงาน Movement ตัดยอดคงเหลือ ณ วันนี้ → Lease Termination */}
+            {isOther && (
+              <div>
+                <FieldLabel>MATURITY DATE (วันครบกำหนด/หมดอายุ)</FieldLabel>
+                <Input type="date" {...register('maturity_date')} />
+                <p className="text-xs text-muted mt-0.5">
+                  เลยวันนี้ = หมดอายุ · รายงาน Movement จะตัดยอดคงเหลือ ณ วันนี้ไปบรรทัด Lease Termination
+                  {maturityExpired && <span className="ml-1 font-semibold text-danger">· หมดอายุแล้ว</span>}
+                </p>
+              </div>
+            )}
             {/* ความถี่ชำระ — component กลางทุกโหมด (HP / Leasing / Lease Other)
                 รายเดือน(default) · ไตรมาส · รายปี — engine รองรับ stepMonths แล้ว (รายเดือน = ผลเดิมเป๊ะ) */}
             <div>
