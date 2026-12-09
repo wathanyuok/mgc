@@ -1443,13 +1443,14 @@ function RolloverHistory({ currentId, parentId, accrued }: { currentId: string; 
 // แต่ละช่อง DR/CR ผูกกับ "role" (CASH/NOTE/INTEXP/ACCR) · แก้ช่องไหน = แก้ role นั้น
 // บัญชี role เดียวกันที่โผล่หลายเหตุการณ์จะอัปเดตพร้อมกัน (ถูกต้อง — 1 role = 1 บัญชี)
 type PNRoleKey = 'cash' | 'note' | 'intExp' | 'accr';
-// prefixes = ช่วงรหัสบัญชีที่เข้ากับบทบาทนั้น → dropdown โชว์เฉพาะหมวดที่เกี่ยวข้อง
-//   1001 เงินสด/ธนาคาร · 214 เงินกู้ยืมระยะสั้น · 2197 ดอกเบี้ยค้างจ่าย · 5512 ดอกเบี้ยจ่าย
-const PN_ROLES: Record<PNRoleKey, { type: string; fb: string; prefixes: string[] }> = {
+// กรอง dropdown ให้เหลือเฉพาะบัญชีที่ P/N ใช้จริง (ตั๋วกู้กับสถาบันการเงิน)
+//   prefixes = ช่วงรหัส · codes = รายการรหัสแบบเจาะจง (เช่น เงินกู้/ดอกเบี้ย เอาเฉพาะของสถาบันการเงิน
+//   ไม่เอากลุ่มบริษัทในเครือ 2141xxx / 2197101-106)
+const PN_ROLES: Record<PNRoleKey, { type: string; fb: string; prefixes?: string[]; codes?: string[] }> = {
   cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0', prefixes: ['1001', '1014'] },
-  note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน', prefixes: ['214'] },
-  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', prefixes: ['5512'] },
-  accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน', prefixes: ['2197'] },
+  note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน', codes: ['2142101'] },
+  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', codes: ['5512109', '5512110'] },
+  accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน', codes: ['2197109'] },
 };
 
 function PNAccountingTab({ form, setForm, glFor }: {
@@ -1471,10 +1472,16 @@ function PNAccountingTab({ form, setForm, glFor }: {
   // กรองผังบัญชีให้เหลือเฉพาะหมวดของ role (ตาม prefix รหัส) · เก็บค่าที่เลือกไว้เสมอ
   // กรองแล้วว่าง → fallback เป็นรายการเต็ม (กันกรณี COA ใช้เลขต่างช่วง)
   const optsFor = (k: PNRoleKey): string[] => {
-    const { prefixes } = PN_ROLES[k];
+    const { prefixes, codes } = PN_ROLES[k];
     const cur = roleValue(k);
-    const filtered = glOptions.filter((o) => prefixes.some((p) => o.startsWith(p)));
-    if (filtered.length === 0) return glOptions;
+    const filtered = glOptions.filter((o) => {
+      const code = o.split(' ')[0];
+      if (codes && codes.includes(code)) return true;
+      if (prefixes && prefixes.some((p) => code.startsWith(p))) return true;
+      return false;
+    });
+    // กรองแล้วไม่เหลือ → โชว์แค่ค่าที่เลือกไว้ (ไม่ตกไปโชว์ทั้งผัง)
+    if (filtered.length === 0) return cur ? [cur] : glOptions;
     return cur && !filtered.includes(cur) ? [cur, ...filtered] : filtered;
   };
 
