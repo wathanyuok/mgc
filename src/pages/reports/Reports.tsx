@@ -1248,10 +1248,7 @@ function LeaseReport() {
         <div className="space-y-2.5 border-b border-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex-1">
-              <p className="text-sm font-medium text-gray-800">Lease Movement (TFRS 16)</p>
-              <p className="text-[11px] text-muted">
-                ความเคลื่อนไหวหนี้สินตามสัญญาเช่า แบบ SUM — ปีก่อน (BB→EB) แล้วต่อถึง As of · แยกตามนิติบุคคล (Subsidiary) · LL / Deferred Interest / Net
-              </p>
+              <p className="text-sm font-medium text-gray-800">Lease Movement</p>
             </div>
             <button type="button" onClick={exportExcel} disabled={!hasData}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 text-xs font-medium
