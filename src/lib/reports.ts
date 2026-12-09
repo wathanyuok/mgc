@@ -438,13 +438,15 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     // ข้ามสัญญาที่ไม่มีความเคลื่อนไหวและไม่มียอดในช่วง
     if (netBB === 0 && netEB === 0 && netAdd === 0 && netTerm === 0 && netRepay === 0) continue;
 
+    // ปัดค่าที่ ≈ 0 ให้เป็น 0 จริง (กัน -0.00 จากเศษ floating-point)
+    const nz = (n: number) => (Math.abs(n) < 0.005 ? 0 : n);
     out.push({
       id: l.id, ref: l.lease_no ?? String(l.id).slice(0, 8),
       mode: l.mode === 'hp' ? 'Hire Purchase' : l.mode === 'lease' ? 'Leasing' : 'Leasing Other',
       assetType: l.asset_type ?? '—',
       subsidiary: l.subsidiary ?? '—',
-      net: { bb: netBB, add: netAdd, remeasure: netRem, termination: netTerm, repayment: netRepay, eb: netEB },
-      deferred: { bb: defBB, add: defAdd, remeasure: defRem, termination: defTerm, repayment: defRepay, eb: defEB },
+      net: { bb: nz(netBB), add: nz(netAdd), remeasure: nz(netRem), termination: nz(netTerm), repayment: nz(netRepay), eb: nz(netEB) },
+      deferred: { bb: nz(defBB), add: nz(defAdd), remeasure: nz(defRem), termination: nz(defTerm), repayment: nz(defRepay), eb: nz(defEB) },
     });
   }
   return out;

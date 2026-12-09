@@ -2,9 +2,12 @@
 
 export function fmtMoney(value: number | null | undefined, opts: { decimals?: number } = {}) {
   if (value == null || isNaN(value as number)) return '-';
-  return value.toLocaleString('en-US', {
-    minimumFractionDigits: opts.decimals ?? 2,
-    maximumFractionDigits: opts.decimals ?? 2,
+  const dec = opts.decimals ?? 2;
+  // ค่าที่ปัดแล้วเป็นศูนย์ (รวม -0 และเศษ floating-point เล็กๆ) → แสดง 0 ไม่ติดลบ
+  const v = Math.abs(value as number) < 0.5 * Math.pow(10, -dec) ? 0 : (value as number);
+  return v.toLocaleString('en-US', {
+    minimumFractionDigits: dec,
+    maximumFractionDigits: dec,
   });
 }
 
