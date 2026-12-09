@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, Fragment } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import { FileBarChart, Download } from 'lucide-react';
@@ -1100,7 +1100,6 @@ function LeaseReport() {
   const [asOfMonth, setAsOfMonth] = useState('');   // As of รายเดือน (YYYY-MM)
   const [assetType, setAssetType] = useState('');
   const [modeFilter, setModeFilter] = useState('');
-  const [subsid, setSubsid] = useState('');   // บริษัทที่เจาะดู ('' = ดูเฉพาะยอดรวม)
   const [q, setQ] = useState('');
 
   // เลือกเดือน → As of = วันสุดท้ายของเดือนนั้น
@@ -1275,19 +1274,11 @@ function LeaseReport() {
                   <option value="Leasing Other">Leasing Other</option>
                 </select>
               </RField>
-              {groups.length > 1 && (
-                <RField label="บริษัท (Subsidiary)">
-                  <select value={subsid} onChange={(e) => setSubsid(e.target.value)} className={RCTRL + ' min-w-[160px] cursor-pointer'}>
-                    <option value="">▣ ยอดรวม (ทุกบริษัท)</option>
-                    {groups.map((g) => <option key={g} value={g}>{g === '—' ? 'ไม่ระบุนิติบุคคล' : g}</option>)}
-                  </select>
-                </RField>
-              )}
               <RField label="Search">
                 <input maxLength={100} value={q} onChange={(e) => setQ(e.target.value)} placeholder="เลขสัญญา" className={RCTRL + ' w-40'} />
               </RField>
-              {(assetType || modeFilter || subsid || q) && (
-                <button type="button" onClick={() => { setAssetType(''); setModeFilter(''); setSubsid(''); setQ(''); }}
+              {(assetType || modeFilter || q) && (
+                <button type="button" onClick={() => { setAssetType(''); setModeFilter(''); setQ(''); }}
                   className="h-9 self-end rounded-lg border border-gray-200 px-2.5 text-xs text-gray-600 transition hover:bg-gray-50">ล้างตัวกรอง</button>
               )}
             </div>
@@ -1306,65 +1297,42 @@ function LeaseReport() {
           </thead>
           <tbody>
             {!hasData && <tr><td colSpan={4} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</td></tr>}
-            {/* หลายบริษัท → แสดงยอดรวมเสมอ · เลือกบริษัทจาก dropdown เพื่อเจาะดูรายละเอียด */}
+            {/* หลายบริษัท → ยอดรวมบนสุด แล้วตามด้วยทุกบริษัท */}
             {hasData && groups.length > 1 && renderBlock('รวมทั้งหมด', blockFor(data1, data2), true)}
-            {hasData && groups.length > 1 && subsid && groups.includes(subsid) &&
-              renderBlock(subsid === '—' ? 'ไม่ระบุนิติบุคคล' : subsid,
-                blockFor(data1.filter((r) => (r.subsidiary || '—') === subsid), data2.filter((r) => (r.subsidiary || '—') === subsid)))}
-            {/* บริษัทเดียว → ไม่มียอดรวมแยก แสดงบล็อกเดียว */}
-            {hasData && groups.length === 1 && renderBlock(groups[0] === '—' ? 'ไม่ระบุนิติบุคคล' : groups[0],
-              blockFor(data1, data2))}
+            {hasData && groups.map((g) =>
+              <Fragment key={g}>
+                {renderBlock(g === '—' ? 'ไม่ระบุนิติบุคคล' : g,
+                  blockFor(data1.filter((r) => (r.subsidiary || '—') === g), data2.filter((r) => (r.subsidiary || '—') === g)))}
+              </Fragment>)}
           </tbody>
         </table>
 
-        {/* รายสัญญา ช่วงปัจจุบัน (Net) — แสดงเมื่อเลือกบริษัท หรือมีบริษัทเดียว */}
-        {(() => {
-          const drill = groups.length > 1 ? subsid : (groups[0] ?? '');
-          const showPerC = groups.length <= 1 || !!subsid;
-          const perCRows = showPerC
-            ? data2.filter((r) => groups.length <= 1 || (r.subsidiary || '—') === drill)
-            : [];
-          if (!hasData) return null;
-          if (!showPerC) {
-            return (
-              <div className="px-4 py-6 text-center text-sm text-muted">
-                เลือกบริษัทจากช่อง “บริษัท (Subsidiary)” ด้านบน เพื่อดูรายสัญญา
-              </div>
-            );
-          }
-          return (
-            <>
-              <div className="px-4 pt-4">
-                <p className="mb-1 text-xs font-semibold text-gray-700">
-                  แยกรายสัญญา · ช่วงปัจจุบัน ({asOfYear}) — เงินต้น (Net)
-                  {drill && drill !== '—' && <span className="ml-1 text-gray-500">· {drill}</span>}
-                </p>
-              </div>
-              <table className="table-base">
-                <thead>
-                  <tr>
-                    <th>กลุ่ม</th><th>สัญญา</th><th>ประเภท</th><th>Asset Type</th>
-                    <th className="text-right">ต้นงวด</th><th className="text-right">Addition</th>
-                    <th className="text-right">Remeasure</th><th className="text-right">Termination</th>
-                    <th className="text-right">Repayment</th><th className="text-right">ปลายงวด</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {perCRows.map((r) => (
-                    <tr key={r.id} className="hover:bg-gray-50">
-                      <td className="text-xs">{r.subsidiary || '—'}</td>
-                      <td className="font-medium">{r.ref}</td>
-                      <td><Badge variant={r.mode === 'Hire Purchase' ? 'brand' : 'default'}>{r.mode}</Badge></td>
-                      <td className="text-xs">{r.assetType}</td>
-                      {cell(r.net.bb)}{cell(r.net.add)}{cell(r.net.remeasure)}{cell(r.net.termination)}{cell(r.net.repayment)}{cell(r.net.eb)}
-                    </tr>
-                  ))}
-                  {perCRows.length === 0 && <tr><td colSpan={10} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงปัจจุบัน</td></tr>}
-                </tbody>
-              </table>
-            </>
-          );
-        })()}
+        {/* รายสัญญา ช่วงปัจจุบัน (Net) */}
+        <div className="px-4 pt-4">
+          <p className="mb-1 text-xs font-semibold text-gray-700">แยกรายสัญญา · ช่วงปัจจุบัน ({asOfYear}) — เงินต้น (Net)</p>
+        </div>
+        <table className="table-base">
+          <thead>
+            <tr>
+              <th>กลุ่ม</th><th>สัญญา</th><th>ประเภท</th><th>Asset Type</th>
+              <th className="text-right">ต้นงวด</th><th className="text-right">Addition</th>
+              <th className="text-right">Remeasure</th><th className="text-right">Termination</th>
+              <th className="text-right">Repayment</th><th className="text-right">ปลายงวด</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data2.map((r) => (
+              <tr key={r.id} className="hover:bg-gray-50">
+                <td className="text-xs">{r.subsidiary || '—'}</td>
+                <td className="font-medium">{r.ref}</td>
+                <td><Badge variant={r.mode === 'Hire Purchase' ? 'brand' : 'default'}>{r.mode}</Badge></td>
+                <td className="text-xs">{r.assetType}</td>
+                {cell(r.net.bb)}{cell(r.net.add)}{cell(r.net.remeasure)}{cell(r.net.termination)}{cell(r.net.repayment)}{cell(r.net.eb)}
+              </tr>
+            ))}
+            {data2.length === 0 && <tr><td colSpan={10} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงปัจจุบัน</td></tr>}
+          </tbody>
+        </table>
       </CardContent>
     </Card>
   );
