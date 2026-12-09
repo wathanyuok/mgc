@@ -331,7 +331,8 @@ export function buildVersionedSchedule(versions: LeaseVersionSeg[], base: Schedu
       upfront: 0,                                   // version เก็บยอด net แล้ว
       gracePeriods: i === 0 ? (base.gracePeriods ?? 0) : 0,
       prepaidPeriods: i === 0 ? (base.prepaidPeriods ?? 0) : 0,
-      rentSteps: i === 0 ? base.rentSteps : undefined,
+      // คงค่างวดตายตัว (INSTALLMENT AMOUNT) ต่อเนื่องหลัง remeasure ด้วย — remeasure เปลี่ยนยอด ไม่เปลี่ยนค่างวดที่ตกลงไว้
+      rentSteps: base.rentSteps,
     });
     // ปัดเศษ "ต่อ segment" — ยอดคงเหลือไล่จากยอดเปิดของ version นั้น (คงขั้น step ไว้)
     //   ถ้าปัดรวมทั้งตารางทีเดียว ยอดจะไหลต่อเนื่องแล้วกลืนขั้น remeasure หาย
