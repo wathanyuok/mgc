@@ -1167,9 +1167,6 @@ function LeaseReport() {
     return { ll: net[spec.leg] + def[spec.leg], defDisp: -def[spec.leg], net: net[spec.leg] };
   };
 
-  // ปีก่อนว่างทั้งบล็อก (สัญญายังไม่เกิดในปีนั้น) → ซ่อน ไม่แสดงปีก่อน · เหลือเฉพาะปีปัจจุบัน
-  const priorEmpty = (blk: ReturnType<typeof blockFor>) =>
-    LEASE_LEGS.every((k) => Math.abs(blk.net1[k]) < 0.005 && Math.abs(blk.def1[k]) < 0.005);
   const lineSpecsCurrentOnly: typeof lineSpecs = [
     { label: `BB 1 ม.ค. ${asOfYear}`, leg: 'eb', src: 1, bold: true },   // = EB ปีก่อน (= 0) = ยอดต้นปีปัจจุบัน
     { label: 'Addition', leg: 'add', src: 2 },
@@ -1195,9 +1192,8 @@ function LeaseReport() {
     };
     const rows: any[] = [];
     const push = (group: string, blk: ReturnType<typeof blockFor>) => {
-      // เลือกชุดบรรทัดให้ตรงหน้าจอ — ปีก่อนว่าง → แสดงเฉพาะปีปัจจุบัน
-      const specs = priorEmpty(blk) ? lineSpecsCurrentOnly : lineSpecs;
-      for (const spec of specs) {
+      // ทุกบล็อกแบบปีปัจจุบัน (BB = ยอดต้นปี → เคลื่อนไหวปีนี้ → EB) ให้เท่ากันทุกบริษัท
+      for (const spec of lineSpecsCurrentOnly) {
         const v = lineVals(blk, spec);
         rows.push({ 'กลุ่ม (Subsidiary)': group, 'Movement': spec.label, 'LL': v.ll, 'Deferred Interest': v.defDisp, 'Net': v.net });
       }
@@ -1230,7 +1226,7 @@ function LeaseReport() {
       <tr className={isTotal ? 'bg-brand-light font-bold' : 'bg-soft font-semibold'}>
         <td colSpan={4}>{isTotal ? '▣ ' : ''}{title}</td>
       </tr>
-      {(priorEmpty(blk) ? lineSpecsCurrentOnly : lineSpecs).map((spec, i) => {
+      {lineSpecsCurrentOnly.map((spec, i) => {
         const v = lineVals(blk, spec);
         return (
           <tr key={`${title}-${i}`} className={spec.bold ? 'font-semibold border-t border-gray-200' : ''}>
