@@ -1265,7 +1265,20 @@ export function LeaseDetail({
   // Excel คำนวณ ROU + Lease Liability ใหม่ → กรอกกลับ · ระบบลง JE ปรับปรุงผลต่าง + บันทึกเวอร์ชัน
   // Old book values: ใช้ principal เป็นฐาน (= ROU ตั้งต้น) · Liability = principal − upfront (= NPV)
   const lastVersion = leaseVersions.length ? leaseVersions[leaseVersions.length - 1] : null;
-  const oldRou = r2(lastVersion?.rou_asset ?? watched.principal ?? 0);
+  // ROU ฐานเทียบ = "มูลค่าตามบัญชีสุทธิ ณ วันมีผล" (gross − ค่าเสื่อมสะสม) ไม่ใช่ gross
+  //   remeasure ปรับมูลค่าคงเหลือของ ROU · ถ้าใช้ gross ผลต่างจะรวมค่าเสื่อมสะสม → JE เพี้ยนไป P&L
+  const oldRouGross = r2(lastVersion?.rou_asset ?? watched.principal ?? 0);
+  const oldRou = r2((() => {
+    const uLife = (watched.rou_useful_life && watched.rou_useful_life > 0) ? watched.rou_useful_life : (watched.term_months ?? 0);
+    if (oldRouGross <= 0 || uLife <= 0) return oldRouGross;
+    // นับค่าเสื่อมที่ตัดไปแล้วถึงวันมีผล — อิงตารางผ่อนจริง (งวดที่ถึงกำหนด ≤ วันมีผล) ให้ตรงกับคอลัมน์ ROU Balance
+    const stepM = watched.payment_frequency === 'Quarterly' ? 3 : watched.payment_frequency === 'Yearly' ? 12 : 1;
+    let paid = 0;
+    for (const s of schedule) { if (String(s.date) > String(remeasureDate)) break; paid++; }
+    const monthsElapsed = Math.min(paid * stepM, uLife);
+    const accumDep = (oldRouGross / uLife) * monthsElapsed;
+    return Math.max(0, oldRouGross - accumDep);
+  })());
   // หนี้สินตั้งต้นต้องใช้สูตรเดียวกับตอนลงบัญชีวันแรก คือหักทั้งเงินจ่ายล่วงหน้า
   // และเงินงวดท้ายที่จ่ายไปแล้ว (วันแรก: หนี้สิน = เงินต้น − จ่ายล่วงหน้า − งวดท้ายที่จ่ายแล้ว)
   // เดิมลืมหักงวดท้ายที่จ่ายแล้ว ทำให้ผลต่างและบรรทัดกำไร/ขาดทุนเพี้ยนเท่ากับเงินก้อนนั้น
@@ -3568,11 +3581,12 @@ export function LeaseDetail({
             <div>
               <FieldLabel tipKey="ASSET / ROU">NEW ROU ASSET</FieldLabel>
               <NumInput value={remeasureRou} onChange={setRemeasureRou} step="0.01" />
-              <p className="text-xs text-muted mt-0.5">เดิม {fmtMoney(oldRou)}</p>
+              <p className="text-xs text-muted mt-0.5">สุทธิ ณ วันมีผล {fmtMoney(oldRou)}</p>
             </div>
             <div>
               <FieldLabel tipKey="LEASE LIABILITY (GROSS)">NEW LEASE LIABILITY</FieldLabel>
-              <NumInput value={remeasureLiability} onChange={setRemeasureLiability} step="0.01" />
+              {/* เปลี่ยนหนี้สิน → ปรับ ROU ให้ขยับเท่ากันอัตโนมัติ (DR/CR ROU ไม่ลง P&L) · แก้ ROU ทับได้ถ้าตั้งใจให้ลง P&L */}
+              <NumInput value={remeasureLiability} onChange={(v: number) => { setRemeasureLiability(v); setRemeasureRou(r2(oldRou + (v - oldLiability))); }} step="0.01" />
               <p className="text-xs text-muted mt-0.5">คงเหลือ ณ วันมีผล {fmtMoney(oldLiability)}</p>
             </div>
             <div>
