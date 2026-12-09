@@ -1183,15 +1183,28 @@ function LeaseReport() {
   const cell = (v: number) => <td className="text-right tabular-nums">{v < 0 ? `(${fmtMoney(-v)})` : fmtMoney(v)}</td>;
 
   const exportExcel = () => {
+    const NUM_FMT = '#,##0.00;(#,##0.00)'; // พันคั่น + ค่าลบในวงเล็บ (เหมือนหน้าจอ)
+    const applyNumFmt = (ws: any, cols: number[]) => {
+      const range = XLSX.utils.decode_range(ws['!ref']);
+      for (let R = range.s.r + 1; R <= range.e.r; R++) {
+        for (const C of cols) {
+          const ref = XLSX.utils.encode_cell({ r: R, c: C });
+          if (ws[ref] && typeof ws[ref].v === 'number') ws[ref].z = NUM_FMT;
+        }
+      }
+    };
     const rows: any[] = [];
     const push = (group: string, blk: ReturnType<typeof blockFor>) => {
-      for (const spec of lineSpecs) {
+      // เลือกชุดบรรทัดให้ตรงหน้าจอ — ปีก่อนว่าง → แสดงเฉพาะปีปัจจุบัน
+      const specs = priorEmpty(blk) ? lineSpecsCurrentOnly : lineSpecs;
+      for (const spec of specs) {
         const v = lineVals(blk, spec);
         rows.push({ 'กลุ่ม (Subsidiary)': group, 'Movement': spec.label, 'LL': v.ll, 'Deferred Interest': v.defDisp, 'Net': v.net });
       }
     };
     for (const g of groups) push(g, blockFor(data1.filter((r) => (r.subsidiary || '—') === g), data2.filter((r) => (r.subsidiary || '—') === g)));
-    push('รวมทั้งหมด', blockFor(data1, data2));
+    // รวมทั้งหมดเฉพาะเมื่อมีหลายกลุ่ม (เหมือนหน้าจอ)
+    if (groups.length > 1) push('รวมทั้งหมด', blockFor(data1, data2));
     // รายสัญญา (ช่วงปัจจุบัน · Net)
     const perC = data2.map((r) => ({
       'กลุ่ม': r.subsidiary || '—', 'สัญญา': r.ref, 'ประเภท': r.mode, 'Asset Type': r.assetType,
@@ -1201,8 +1214,12 @@ function LeaseReport() {
     }));
     const wb = XLSX.utils.book_new();
     const ws1 = XLSX.utils.json_to_sheet(rows); styleHeaderRow(ws1);
+    ws1['!cols'] = [{ wch: 16 }, { wch: 24 }, { wch: 16 }, { wch: 16 }, { wch: 16 }];
+    applyNumFmt(ws1, [2, 3, 4]);
     XLSX.utils.book_append_sheet(wb, ws1, 'Movement (SUM)');
     const ws2 = XLSX.utils.json_to_sheet(perC); styleHeaderRow(ws2);
+    ws2['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 14 }];
+    applyNumFmt(ws2, [4, 5, 6, 7, 8, 9]);
     XLSX.utils.book_append_sheet(wb, ws2, 'By Contract');
     XLSX.writeFile(wb, `Lease_Movement_asof_${asOf}.xlsx`);
   };
