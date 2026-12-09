@@ -1,4 +1,4 @@
-import { useState, Fragment } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import { FileBarChart, Download } from 'lucide-react';
@@ -1297,42 +1297,16 @@ function LeaseReport() {
           </thead>
           <tbody>
             {!hasData && <tr><td colSpan={4} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงที่เลือก</td></tr>}
-            {/* หลายบริษัท → ยอดรวมบนสุด แล้วตามด้วยทุกบริษัท */}
-            {hasData && groups.length > 1 && renderBlock('รวมทั้งหมด', blockFor(data1, data2), true)}
-            {hasData && groups.map((g) =>
-              <Fragment key={g}>
-                {renderBlock(g === '—' ? 'ไม่ระบุนิติบุคคล' : g,
-                  blockFor(data1.filter((r) => (r.subsidiary || '—') === g), data2.filter((r) => (r.subsidiary || '—') === g)))}
-              </Fragment>)}
+            {/* แสดงยอดรวมทุกบริษัทบล็อกเดียว (ไม่กางรายบริษัท) */}
+            {hasData && renderBlock('รวมทั้งหมด', blockFor(data1, data2), true)}
           </tbody>
         </table>
 
-        {/* รายสัญญา ช่วงปัจจุบัน (Net) */}
-        <div className="px-4 pt-4">
-          <p className="mb-1 text-xs font-semibold text-gray-700">แยกรายสัญญา · ช่วงปัจจุบัน ({asOfYear}) — เงินต้น (Net)</p>
-        </div>
-        <table className="table-base">
-          <thead>
-            <tr>
-              <th>กลุ่ม</th><th>สัญญา</th><th>ประเภท</th><th>Asset Type</th>
-              <th className="text-right">ต้นงวด</th><th className="text-right">Addition</th>
-              <th className="text-right">Remeasure</th><th className="text-right">Termination</th>
-              <th className="text-right">Repayment</th><th className="text-right">ปลายงวด</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data2.map((r) => (
-              <tr key={r.id} className="hover:bg-gray-50">
-                <td className="text-xs">{r.subsidiary || '—'}</td>
-                <td className="font-medium">{r.ref}</td>
-                <td><Badge variant={r.mode === 'Hire Purchase' ? 'brand' : 'default'}>{r.mode}</Badge></td>
-                <td className="text-xs">{r.assetType}</td>
-                {cell(r.net.bb)}{cell(r.net.add)}{cell(r.net.remeasure)}{cell(r.net.termination)}{cell(r.net.repayment)}{cell(r.net.eb)}
-              </tr>
-            ))}
-            {data2.length === 0 && <tr><td colSpan={10} className="text-center text-muted py-6">ไม่มีความเคลื่อนไหวในช่วงปัจจุบัน</td></tr>}
-          </tbody>
-        </table>
+        {hasData && (
+          <p className="px-4 py-3 text-xs text-muted">
+            รายสัญญาแยกตัว · แยกตามบริษัท — ดูได้ในไฟล์ Excel (ปุ่ม “ส่งออก Excel” ด้านบน)
+          </p>
+        )}
       </CardContent>
     </Card>
   );
