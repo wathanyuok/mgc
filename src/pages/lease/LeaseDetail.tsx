@@ -2360,7 +2360,7 @@ export function LeaseDetail({
                 เลยวันนี้ = Expired · รายงาน Movement ตัดยอดคงเหลือ ณ วันนี้ → Lease Termination */}
             {isOther && (
               <div>
-                <FieldLabel>MATURITY DATE (วันครบกำหนด/หมดอายุ)</FieldLabel>
+                <FieldLabel>MATURITY DATE (วันครบกำหนด / สิ้นสุดสัญญา)</FieldLabel>
                 <Input type="date" {...register('maturity_date')} />
                 <p className="text-xs text-muted mt-0.5">
                   เลยวันนี้ = หมดอายุ · รายงาน Movement จะตัดยอดคงเหลือ ณ วันนี้ไปบรรทัด Lease Termination
@@ -2551,7 +2551,7 @@ export function LeaseDetail({
                       />
                     )}
                     <div>
-                      <FieldLabel tipKey="INSTALLMENT END DATE" className="text-red-600">TERM END DATE (วันสิ้นสุดสัญญา)</FieldLabel>
+                      <FieldLabel tipKey="INSTALLMENT END DATE" className="text-red-600">TERM END DATE (วันสิ้นสุดตารางผ่อน)</FieldLabel>
                       <Input type="date" readOnly {...register('end_date')} className="bg-gray-50" />
                       <p className="text-[10px] text-muted mt-0.5 italic">
                         ระบบคำนวณให้ = วันเริ่มชำระ + อายุสัญญา − 1 วัน · แก้ไม่ได้โดยตรง (แก้ที่วันเริ่มชำระหรืออายุสัญญาแทน)
