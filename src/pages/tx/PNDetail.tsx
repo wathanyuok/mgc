@@ -638,7 +638,43 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     {
       key: 'accounting',
       label: 'Accounting',
-      render: () => <AcctCards accounts={form.acct_cards} onChange={(n) => setForm((f) => ({ ...f, acct_cards: n }))} types={['CASH / BANK ACCOUNT', 'NOTE PAYABLE ACCOUNT', 'INTEREST EXPENSE ACCOUNT', 'ACCRUED INTEREST ACCOUNT']} />,
+      render: () => {
+        // ตั้งค่าตาม role (บัญชีละครั้ง) · preview ด้านล่างดึง DR/CR ต่อ event จาก role อัตโนมัติ
+        const acc = (type: string, fb: string) => { const g = glFor(type, fb); return `${g.code} ${g.name}`.trim(); };
+        const cash = acc('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
+        const note = acc('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน');
+        const intExp = acc('INTEREST EXPENSE ACCOUNT', '5512109 ดอกเบี้ยจ่าย-PN');
+        const accr = acc('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน');
+        const events: { ev: string; dr: string; cr: string }[] = [
+          { ev: 'เบิกเงิน', dr: cash, cr: note },
+          { ev: 'ดอกเบี้ยรายงวด', dr: intExp, cr: accr },
+          { ev: 'กลับดอกเบี้ยค้าง (ต้นเดือนถัดไป)', dr: accr, cr: intExp },
+          { ev: 'Roll Over (ต่ออายุ)', dr: `${note} + ${accr}`, cr: `${note} (ตั๋วใหม่)` },
+        ];
+        return (
+          <div>
+            <AcctCards accounts={form.acct_cards} onChange={(n) => setForm((f) => ({ ...f, acct_cards: n }))} types={['CASH / BANK ACCOUNT', 'NOTE PAYABLE ACCOUNT', 'INTEREST EXPENSE ACCOUNT', 'ACCRUED INTEREST ACCOUNT']} />
+            <div className="mt-6">
+              <p className="mb-1 text-sm font-semibold text-gray-700">ตัวอย่างการลงบัญชีตามเหตุการณ์ (P/N)</p>
+              <p className="mb-2 text-[11px] italic text-muted">สร้างจากบัญชี 4 role ด้านบนอัตโนมัติ · ฝั่ง DR/CR ตัดสินตามเหตุการณ์ (ดูอย่างเดียว แก้ที่การ์ดด้านบน)</p>
+              <table className="table-base">
+                <thead>
+                  <tr><th>เหตุการณ์</th><th>เดบิต (Dr)</th><th>เครดิต (Cr)</th></tr>
+                </thead>
+                <tbody>
+                  {events.map((e) => (
+                    <tr key={e.ev}>
+                      <td className="font-medium">{e.ev}</td>
+                      <td className="text-xs">{e.dr}</td>
+                      <td className="text-xs">{e.cr}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      },
     },
     {
       key: 'chassis',
