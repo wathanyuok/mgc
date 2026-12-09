@@ -1458,7 +1458,8 @@ function PNAccountingTab({ form, setForm, glFor }: {
   glFor: (type: string, fallback: string) => { code: string; name: string };
 }) {
   const ro = useReadOnly();
-  const glOptions = useGLOptions();
+  // ดึงทุกบริษัท แล้วกรองตามหมวดรหัสเอง — บัญชีธนาคาร (เฉพาะบริษัท) จึงเห็นครบ
+  const glOptions = useGLOptions(null, { allCompanies: true });
 
   // ค่าปัจจุบันของ role (รูปแบบ "code name") — ใช้ค่าที่เลือกไว้ หรือ fallback
   const roleValue = (k: PNRoleKey): string => {

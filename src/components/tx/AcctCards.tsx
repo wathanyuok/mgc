@@ -239,8 +239,11 @@ export function newAcctCard(): AcctCard {
  * จึง "ดึงมาทั้งหมดครั้งเดียว" แล้วกรองฝั่ง client — แยก comma + เทียบแบบไม่สนตัวพิมพ์
  * (match เป๊ะใน DB เอาไม่อยู่ เพราะ eq ไม่ติด list และ case-sensitive)
  */
-export function useGLOptions(company?: string | null): string[] {
+// allCompanies: ข้ามการกรองตามบริษัท — คืนทุกบัญชีในผัง (ใช้ในแท็บ Accounting
+// ที่กรองด้วยหมวดรหัสเอง · บัญชีเฉพาะบริษัท เช่น ธนาคาร จะเห็นครบทุกบริษัท)
+export function useGLOptions(company?: string | null, opts?: { allCompanies?: boolean }): string[] {
   const co = (company ?? '').trim().toUpperCase();
+  const allCompanies = !!opts?.allCompanies;
   const { data } = useQuery({
     queryKey: ['gl-accounts-all'],
     queryFn: async () => {
@@ -270,6 +273,7 @@ export function useGLOptions(company?: string | null): string[] {
     if (!data || data.length === 0) return [];
     const out = data
       .filter((r) => {
+        if (allCompanies) return true;       // ทุกบริษัท (กรองหมวดเองภายหลัง)
         // แยก company เป็น token (รองรับใช้ร่วมหลายบริษัท) + normalize ตัวพิมพ์
         const toks = (r.company ?? '')
           .split(',')
@@ -282,7 +286,7 @@ export function useGLOptions(company?: string | null): string[] {
       .map((r) => `${r.code} ${r.name}`);
     // กรองตามบริษัทแล้วไม่เหลือ → ไม่ fallback (ไม่ยัดบัญชีที่ไม่อยู่ในผังจริง)
     return out;
-  }, [data, co]);
+  }, [data, co, allCompanies]);
 }
 
 /**
