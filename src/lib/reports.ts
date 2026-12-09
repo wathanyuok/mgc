@@ -342,7 +342,7 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from('lease_schedules')
-      .select('lease_id, due_date, period, principal, interest, end_balance, deferred_interest_balance')
+      .select('lease_id, due_date, period, principal, interest, begin_balance, end_balance, deferred_interest_balance')
       .order('lease_id').order('period', { ascending: true })
       .range(from, from + 999);
     if (error || !data || data.length === 0) break;
@@ -380,7 +380,10 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     const versions = (verByLease.get(l.id) ?? []).slice()
       .sort((a, b) => (String(a.effective_date) < String(b.effective_date) ? -1 : 1));
     const hasVersions = versions.length >= 2;
-    const origLiab = hasVersions ? Number(versions[0].lease_liability) : principal;
+    // หนี้สินวันแรก (net) = ยอดเปิดของตารางผ่อน (= principal − upfront/prepaid) · ไม่ใช่ principal ดิบ (= ROU)
+    //   สัญญาที่ remeasure แล้วใช้ยอด version แรก (เก็บเป็น net อยู่แล้ว)
+    const schedOpen = all.length ? Number(all[0].begin_balance ?? principal) : principal;
+    const origLiab = hasVersions ? Number(versions[0].lease_liability) : schedOpen;
     const remeasureVers = hasVersions ? versions.slice(1) : [];
 
     // ยอดคงเหลือตามตารางผ่อนล้วน (ไม่รวมขั้น remeasure) — ใช้หายอดก่อนปรับ
@@ -400,12 +403,13 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
       for (const ver of remeasureVers) { const e = String(ver.effective_date); if (e > last && e <= d) v = Number(ver.lease_liability); }
       return v;
     };
-    // ยอดดอกเบี้ยรอตัดบัญชีคงเหลือ ณ วันที่ · ก่อนงวดแรก = ดอกเบี้ยรวมทั้งสัญญา
+    // ยอดดอกเบี้ยรอตัดบัญชีคงเหลือ ณ วันที่ = ดอกเบี้ยรวมทั้งสัญญา − ดอกเบี้ยที่ทยอยรับรู้ถึงวันนั้น
+    //   คิดจากดอกเบี้ยในตารางเอง (ทนทานกว่าอ่าน deferred_interest_balance ที่บางสัญญาเก่ายังเป็น 0)
     const defAt = (d: string) => {
       if (beforeStart(d)) return 0;
-      let v = totalDeferred;
-      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.deferred_interest_balance ?? v); }
-      return v;
+      let acc = 0;
+      for (const s of all) { if (s.due_date && String(s.due_date) > d) break; acc += Number(s.interest || 0); }
+      return totalDeferred - acc;
     };
     const inRange = (d?: string | null) => !!d && String(d) > fromDate && String(d) <= toDate;
     const principalPaid = all.filter((s) => inRange(s.due_date)).reduce((x, s) => x + Number(s.principal || 0), 0);
