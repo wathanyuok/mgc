@@ -345,14 +345,18 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     const principal = Number(l.principal ?? 0);
     const totalDeferred = all.reduce((x, s) => x + Number(s.interest || 0), 0);
 
+    // วันที่ยังไม่ถึงวันเริ่มสัญญา = ยังไม่เกิดหนี้สิน → ยอด 0 (กันโผล่ในปีก่อนที่สัญญายังไม่เริ่ม = นับซ้ำ)
+    const beforeStart = (d: string) => !!l.start_date && String(d) < String(l.start_date);
     // ยอด Net (เงินต้นคงเหลือ) ณ วันที่ · ก่อนงวดแรก = เงินต้นเต็ม
     const netAt = (d: string) => {
+      if (beforeStart(d)) return 0;
       let v = principal;
       for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.end_balance ?? v); }
       return v;
     };
     // ยอดดอกเบี้ยรอตัดบัญชีคงเหลือ ณ วันที่ · ก่อนงวดแรก = ดอกเบี้ยรวมทั้งสัญญา
     const defAt = (d: string) => {
+      if (beforeStart(d)) return 0;
       let v = totalDeferred;
       for (const s of all) { if (s.due_date && String(s.due_date) > d) break; v = Number(s.deferred_interest_balance ?? v); }
       return v;
