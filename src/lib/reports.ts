@@ -335,12 +335,27 @@ const LEASE_TERMINATED = ['Terminated', 'Closed', 'Cancelled'];
 
 export async function getLeaseMovementSummary(fromDate: string, toDate: string): Promise<LeaseMoveRow[]> {
   const { data: leases } = await supabase.from('leases').select('*');
+  const leaseRows = (leases ?? []) as any[];
+
+  // ดึงตารางผ่อนทั้งหมดทีเดียว (กัน N+1 ที่ยิง query ต่อสัญญา = ช้ามาก) · แบ่งหน้า 1000
+  const schedByLease = new Map<string, any[]>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from('lease_schedules')
+      .select('lease_id, due_date, period, principal, interest, end_balance, deferred_interest_balance')
+      .order('lease_id').order('period', { ascending: true })
+      .range(from, from + 999);
+    if (error || !data || data.length === 0) break;
+    for (const s of data as any[]) {
+      const arr = schedByLease.get(s.lease_id);
+      if (arr) arr.push(s); else schedByLease.set(s.lease_id, [s]);
+    }
+    if (data.length < 1000) break;
+  }
+
   const out: LeaseMoveRow[] = [];
-  for (const l of (leases ?? []) as any[]) {
-    const { data: sched } = await supabase
-      .from('lease_schedules').select('due_date, period, principal, interest, end_balance, deferred_interest_balance')
-      .eq('lease_id', l.id).order('period', { ascending: true });
-    const all = (sched ?? []) as any[];
+  for (const l of leaseRows) {
+    const all = schedByLease.get(l.id) ?? [];
     if (all.length === 0 && !isOpen(l.status)) continue;
     const principal = Number(l.principal ?? 0);
     const totalDeferred = all.reduce((x, s) => x + Number(s.interest || 0), 0);
