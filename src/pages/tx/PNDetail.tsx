@@ -1443,11 +1443,13 @@ function RolloverHistory({ currentId, parentId, accrued }: { currentId: string; 
 // แต่ละช่อง DR/CR ผูกกับ "role" (CASH/NOTE/INTEXP/ACCR) · แก้ช่องไหน = แก้ role นั้น
 // บัญชี role เดียวกันที่โผล่หลายเหตุการณ์จะอัปเดตพร้อมกัน (ถูกต้อง — 1 role = 1 บัญชี)
 type PNRoleKey = 'cash' | 'note' | 'intExp' | 'accr';
-const PN_ROLES: Record<PNRoleKey, { type: string; fb: string }> = {
-  cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0' },
-  note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน' },
-  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN' },
-  accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน' },
+// prefixes = ช่วงรหัสบัญชีที่เข้ากับบทบาทนั้น → dropdown โชว์เฉพาะหมวดที่เกี่ยวข้อง
+//   1001 เงินสด/ธนาคาร · 214 เงินกู้ยืมระยะสั้น · 2197 ดอกเบี้ยค้างจ่าย · 5512 ดอกเบี้ยจ่าย
+const PN_ROLES: Record<PNRoleKey, { type: string; fb: string; prefixes: string[] }> = {
+  cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0', prefixes: ['1001'] },
+  note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน', prefixes: ['214'] },
+  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', prefixes: ['5512'] },
+  accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน', prefixes: ['2197'] },
 };
 
 function PNAccountingTab({ form, setForm, glFor }: {
@@ -1463,6 +1465,16 @@ function PNAccountingTab({ form, setForm, glFor }: {
     const r = PN_ROLES[k];
     const g = glFor(r.type, r.fb);
     return `${g.code} ${g.name}`.trim();
+  };
+
+  // กรองผังบัญชีให้เหลือเฉพาะหมวดของ role (ตาม prefix รหัส) · เก็บค่าที่เลือกไว้เสมอ
+  // กรองแล้วว่าง → fallback เป็นรายการเต็ม (กันกรณี COA ใช้เลขต่างช่วง)
+  const optsFor = (k: PNRoleKey): string[] => {
+    const { prefixes } = PN_ROLES[k];
+    const cur = roleValue(k);
+    const filtered = glOptions.filter((o) => prefixes.some((p) => o.startsWith(p)));
+    if (filtered.length === 0) return glOptions;
+    return cur && !filtered.includes(cur) ? [cur, ...filtered] : filtered;
   };
 
   // เขียนค่ากลับเข้า acct_cards ตาม role (มี card อยู่แล้วอัปเดต, ไม่มีเพิ่มใหม่)
@@ -1492,7 +1504,7 @@ function PNAccountingTab({ form, setForm, glFor }: {
           {s.suffix && <span className="rounded bg-amber-50 px-1 text-amber-700">{s.suffix}</span>}
         </div>
         <div className="flex">
-          <GLCombo value={roleValue(s.r)} options={glOptions} disabled={ro} onChange={(v) => setRole(s.r, v)} />
+          <GLCombo value={roleValue(s.r)} options={optsFor(s.r)} disabled={ro} onChange={(v) => setRole(s.r, v)} />
         </div>
       </div>
     );
