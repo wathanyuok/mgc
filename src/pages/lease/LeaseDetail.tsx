@@ -2896,7 +2896,11 @@ export function LeaseDetail({
                             const upfront = watched.upfront_payment ?? 0;
                             const prepaid = (watched as any).prepaid_amount ?? 0;
                             const prepaidTotal = r2(upfront + prepaid);
-                            const day1Liab = day1LiabilityOf(watched.principal ?? 0, upfront, prepaid);
+                            // สัญญาที่ remeasure แล้ว (prospective) → ยอดยกมา = ยอด "วันแรกจริง" (version 1) ไม่ใช่ principal ล่าสุด
+                            const remeasured = (leaseVersions?.length ?? 0) >= 2;
+                            const day1Liab = remeasured
+                              ? r2(Number(leaseVersions[0].lease_liability))
+                              : day1LiabilityOf(watched.principal ?? 0, upfront, prepaid);
                             // ยอดตั้งต้นเต็มก้อน ณ วันแรก (ยังไม่ตัด) — เหมือนงวด 0 ของ HP
                             const openDeferredInt = r2(schedule.reduce((s, r) => s + (r.interest || 0), 0));
                             const openVatBal = r2(schedule.reduce((s, r) => s + ((r as any).vat || 0), 0));
@@ -2929,7 +2933,21 @@ export function LeaseDetail({
                             // ดอกเบี้ย/VAT รวมทั้งสัญญา — ใช้คิด Deferred Interest Bal. / VAT Balance คงเหลือ
                             const totalInt = r2(schedule.reduce((s, r) => s + (r.interest || 0), 0));
                             const totalVat = r2(schedule.reduce((s, r) => s + ((r as any).vat || 0), 0));
+                            // ตรวจ "ขั้น remeasure" — งวดที่ยอดเปิดต่างจากยอดปลายงวดก่อน = มีการปรับมูลค่าแทรกตรงนั้น
+                            let prevEnd = Number(schedule[0]?.beginBalance ?? 0);
+                            const remeasureVersRows = (leaseVersions ?? []).slice(1);
                             return schedule.map((r) => {
+                              const curBegin = Number((r as any).beginBalance ?? 0);
+                              const stepUp = prevEnd > 0 && Math.abs(curBegin - prevEnd) > 0.01;
+                              const stepVer = stepUp ? remeasureVersRows.find((v: any) => Math.abs(Number(v.lease_liability) - curBegin) < 1) : null;
+                              const marker = stepUp ? (
+                                <tr key={`rm-${r.period}`} className="bg-amber-50 text-amber-800 font-semibold border-t-2 border-amber-300">
+                                  <td className="whitespace-nowrap">⟳</td>
+                                  <td className="whitespace-nowrap">{fmtDate((stepVer as any)?.effective_date ?? r.date)}</td>
+                                  <td colSpan={18} className="text-left">ปรับมูลค่าสัญญา (Re-measurement) — หนี้สินคงเหลือใหม่ {fmtMoney(curBegin)}</td>
+                                </tr>
+                              ) : null;
+                              prevEnd = Number(r.endBalance ?? prevEnd);
                               accumInt = r2(accumInt + (r.interest || 0));
                               cumVat = r2(cumVat + ((r as any).vat || 0));
                               const deferredBal = Math.max(0, r2(totalInt - accumInt));
@@ -2941,7 +2959,7 @@ export function LeaseDetail({
                               const dRow = monthsInPeriod.length > 0
                                 ? { period: r.period, depreciation: monthsInPeriod.reduce((s, m) => s + m.depreciation, 0), endNbv: monthsInPeriod[monthsInPeriod.length - 1].endNbv }
                                 : rouDepr.rows.find((rd) => rd.period === r.period);
-                              return (
+                              const dataRow = (
                             <tr key={r.period} className="hover:bg-gray-50">
                               <td className="font-medium">{r.period}</td>
                               <td>{fmtDate(r.date)}</td>
@@ -3019,6 +3037,7 @@ export function LeaseDetail({
                               </td>
                             </tr>
                               );
+                              return marker ? [marker, dataRow] : dataRow;
                             });
                           })()}
                           {/* แถวรวมท้ายตาราง — ให้อ่านยอดรวมได้เหมือนตารางเช่าซื้อ
