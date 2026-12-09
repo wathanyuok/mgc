@@ -439,7 +439,8 @@ export async function getLeaseMovementSummary(fromDate: string, toDate: string):
     let netRem = 0;
     for (const ver of remeasureVers) {
       const e = String(ver.effective_date);
-      if (e > fromDate && e <= toDate) netRem += Number(ver.lease_liability) - schedBalAt(e);
+      // นับ remeasure ที่เกิดก่อนวันสิ้นสุดสัญญาเท่านั้น (ถ้าหมดอายุ/ปิดแล้ว remeasure หลังจากนั้นไม่นับ)
+      if (e > fromDate && e <= repayCap) netRem += Number(ver.lease_liability) - schedBalAt(e);
     }
 
     // ---- Deferred leg (ค่าบวก = คงเหลือ) ----
