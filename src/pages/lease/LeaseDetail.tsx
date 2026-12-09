@@ -38,7 +38,7 @@ import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { buildHPSchedule } from '@/lib/hp-schedule';
 import { buildRouDepreciation } from '@/lib/rou-depreciation';
 import { createJE, postJE } from '@/lib/je';
-import { fetchCaCards } from '@/lib/ca-inherit';
+import { fetchCaCards, covenantBreachWarnings } from '@/lib/ca-inherit';
 import { useAuth, useCurrentUserLabel } from '@/lib/auth';
 import { useReadOnly, ReadOnlyContext } from '@/lib/readonly';
 import { assertWithinCreditLine } from '@/lib/credit-limit';
@@ -201,6 +201,8 @@ const schema = z.object({
   vehicle_price: z.coerce.number().nullable().optional(),
   down_payment: z.coerce.number().nullable().optional(),
   principal: z.coerce.number().min(0, 'เงินต้นต้อง >= 0'),
+  // ค่างวดตายตัวที่กำหนดเอง (ต่อหนึ่งงวด) — ว่าง/0 = ให้ระบบคำนวณค่างวดจากเงินต้น (PMT)
+  installment_amount: z.coerce.number().nullable().optional(),
   annual_rate: z.coerce.number().min(0).max(100),
   term_months: z.coerce.number().int().min(1, 'อย่างน้อย 1 งวด'),
   start_date: z.string().min(1),
@@ -376,6 +378,7 @@ export function LeaseDetail({
       vehicle_price: 0,
       down_payment: 0,
       principal: 0,
+      installment_amount: null,
       annual_rate: 0,
       term_months: 48,
       start_date: fmtDateISO(new Date()),
@@ -501,6 +504,7 @@ export function LeaseDetail({
         vehicle_price: existing.vehicle_price ?? 0,
         down_payment: existing.down_payment ?? 0,
         principal: existing.principal,
+        installment_amount: (existing as any).installment_amount ?? null,
         annual_rate: existing.annual_rate,
         term_months: existing.term_months,
         start_date: existing.start_date,
@@ -572,14 +576,22 @@ export function LeaseDetail({
     if (legacy && legacy.length > 0) return legacy;
     const phases = ((watched as any).step_phases ?? null) as { fromPeriod: number; installment: number }[] | null;
     const isStepType = (watched.payment_type ?? '').toLowerCase().includes('step');
-    if (!isStepType || !Array.isArray(phases) || phases.length === 0) return [];
-    const sorted = [...phases].sort((a, b) => a.fromPeriod - b.fromPeriod);
-    return sorted.map((p, idx) => ({
-      fromPeriod: p.fromPeriod,
-      toPeriod: idx < sorted.length - 1 ? sorted[idx + 1].fromPeriod - 1 : (watched.term_months ?? p.fromPeriod),
-      amount: p.installment,
-    }));
-  }, [watched.rent_steps, (watched as any).step_phases, watched.payment_type, watched.term_months]);
+    if (isStepType && Array.isArray(phases) && phases.length > 0) {
+      const sorted = [...phases].sort((a, b) => a.fromPeriod - b.fromPeriod);
+      return sorted.map((p, idx) => ({
+        fromPeriod: p.fromPeriod,
+        toPeriod: idx < sorted.length - 1 ? sorted[idx + 1].fromPeriod - 1 : (watched.term_months ?? p.fromPeriod),
+        amount: p.installment,
+      }));
+    }
+    // ค่างวดตายตัวค่าเดียว (INSTALLMENT AMOUNT) — ใช้เท่ากันทุกงวด · ไม่ใช่ Step
+    // PRINCIPAL ยังเป็นยอดตั้งต้น · ระบบ amortize จากค่างวดนี้ (ดอก = คงเหลือ×อัตรา · ตัดต้น = ค่างวด − ดอก)
+    const flat = Number(watched.installment_amount ?? 0);
+    if (flat > 0) {
+      return [{ fromPeriod: 1, toPeriod: watched.term_months ?? 1, amount: flat }];
+    }
+    return [];
+  }, [watched.rent_steps, (watched as any).step_phases, watched.payment_type, watched.term_months, watched.installment_amount]);
 
   // เวอร์ชันสัญญา (prospective remeasurement) — ต้องมาก่อน schedule memo เพื่อ splice ตารางผ่อน
   const { data: leaseVersions = [] } = useQuery({
@@ -670,6 +682,7 @@ export function LeaseDetail({
   };
   const hasClearableOverrides = schedOverrides.some((o) => !postedPayPeriods?.get(o.period));
   // cell ที่พิมพ์ทับได้ — โหมดแก้ตารางเองแสดง NumInput (แดง = ถูกแก้) · ปกติแสดงตัวเลข
+  // งวดที่ลง JE (LEASE_PAY) แล้วล็อก แก้ไม่ได้ (ต้อง Reverse JE ก่อน)
   const edCell = (period: number, field: string, computed: number, viewCls = '') =>
     scheduleManual && !postedPayPeriods?.get(period) ? (
       <td className="text-right tabular-nums bg-amber-50">
@@ -890,8 +903,10 @@ export function LeaseDetail({
       // exclude = ตัวเอง เพื่อไม่ให้ตอนแก้ไขถูกนับซ้ำสองรอบ
       if (form.mode !== 'other' && form.ca_id) {
         await assertWithinCreditLine(form.ca_id, Number(form.principal ?? 0), { table: 'leases', id });
+        // CR MA ข้อ 4 — เตือน covenant (D/E · DSCR) ถ้าบริษัท/วงเงินผิดเกณฑ์ (เฉพาะที่ใช้วงเงินธนาคาร)
+        for (const w of await covenantBreachWarnings(form.ca_id)) toast.warning(w, { duration: 6000 });
       }
-      // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น (ทุก mode) → บล็อกถ้าซ้ำ
+      // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'leases', id });
       const payload: any = {
         ...toDbPayload(form),
@@ -1381,6 +1396,9 @@ export function LeaseDetail({
       await supabase.from('leases').update({
         principal: remeasureLiability,
         annual_rate: newRate ?? watched.annual_rate,
+        // Lease Other (mode 'other') คิดลด schedule ด้วย discount_rate — ต้อง sync กับ rate ใหม่
+        // ไม่งั้น schedule จะคิดดอกด้วย rate เก่า (V1) ทั้งที่ re-measure เปลี่ยน rate แล้ว
+        ...(watched.mode === 'other' ? { discount_rate: newRate ?? watched.discount_rate } : {}),
         term_months: newTerm ?? watched.term_months,
         status: 'Modified',
         remeasure_requested_by: null,
@@ -1704,7 +1722,8 @@ export function LeaseDetail({
         source_type: 'LEASE_PAY',
         source_id: id,
         source_period: row.period,
-        je_date: jeDate,
+        // กัน je_date เป็น null (บางงวด เช่น งวดพิเศษ/balloon อาจไม่มีวันที่) → ใช้วันเริ่มสัญญา/วันนี้แทน
+        je_date: jeDate || row.date || row.endDate || watched.start_date || today,
         description,
         lines,
       });
@@ -1791,7 +1810,7 @@ export function LeaseDetail({
         source_type: 'LEASE_DEPR',
         source_id: id,
         source_period: row.period,
-        je_date: row.date,
+        je_date: row.date || watched.start_date || today,
         description: `ROU Depreciation งวด ${row.period} — ${watched.lease_no}`,
         lines: [
           { account_code: GL.depreciationExpense.code, account_name: GL.depreciationExpense.name, dr: dep, description: 'Straight-line ROU depreciation' },
@@ -2216,7 +2235,8 @@ export function LeaseDetail({
               <ReadOnlyContext.Provider value={viewOnly}>
                 <Select {...register('status')}>
                   {filterStatusOptions(
-                    ['Draft', 'Pending Approval', 'Active', 'Closed', 'Modified', 'Cancelled', ...(leaseMode === 'hp' ? ['Roll Over'] : [])],
+                    // HP ไม่มี Re-measurement/Asset Transfer จึงไปสถานะ Modified ไม่ได้ — ซ่อนออกจาก dropdown (โหมดเช่าคงไว้)
+                  ['Draft', 'Pending Approval', 'Active', 'Closed', ...(leaseMode === 'hp' ? [] : ['Modified']), 'Cancelled', ...(leaseMode === 'hp' ? ['Roll Over'] : [])],
                     savedStatus, rawCan(menuKey, 'approve'), 'Active', undefined, 'Lease', watched.status,
                   ).map((st) => <option key={st}>{st}</option>)}
                 </Select>
@@ -2350,6 +2370,22 @@ export function LeaseDetail({
               </Select>
               <p className="text-[10px] text-muted mt-0.5 italic">ช่องทางชำระคืนของสัญญานี้ · ใช้ตอนตั้งหนี้ AP (แก้ภายหลังได้)</p>
             </div>
+            {/* ค่างวดตายตัวที่กำหนดเอง — เฉพาะสัญญาเช่า (ไม่ใช่ HP ที่มีตารางของตัวเอง)
+                PRINCIPAL ยังเป็นยอดตั้งต้น (NPV จาก Excel ตาม MoM) · ช่องนี้แค่กำหนดค่างวดต่อหนึ่งงวด
+                ว่าง/0 = ให้ระบบคำนวณค่างวดจากเงินต้นแบบเดิม */}
+            {!isHP && (
+              <div>
+                <FieldLabel>INSTALLMENT AMOUNT</FieldLabel>
+                <NumInput
+                  value={watched.installment_amount ?? 0}
+                  onChange={(v) => setValue('installment_amount', v > 0 ? v : null, { shouldDirty: true })}
+                  step="0.01"
+                />
+                <p className="text-xs text-muted mt-0.5 italic">
+                  ค่างวดต่อหนึ่งงวดที่กำหนดเอง · ว่าง/0 = ให้ระบบคำนวณจากเงินต้น · เงินต้นยังเป็นยอดตั้งต้นเสมอ
+                </p>
+              </div>
+            )}
             {/* Leasing Other ใช้อัตราคิดลดช่องเดียวในการหามูลค่าปัจจุบัน ไม่มีอัตราดอกเบี้ยตามสัญญาแยก */}
             {usesCredit && (
               <div>
@@ -2563,10 +2599,13 @@ export function LeaseDetail({
                     {isHP && (
                       <div>
                         <FieldLabel className="text-red-600">INTEREST BASIS (วิธีคิดดอกเบี้ย)</FieldLabel>
-                        <Select {...register('interest_basis')}>
+                        <SearchableSelect
+                          value={(watched as any).interest_basis ?? 'Monthly'}
+                          onChange={(e) => setValue('interest_basis' as any, e.target.value, { shouldDirty: true })}
+                        >
                           <option value="Monthly">รายเดือน (Monthly · ÷12 · default)</option>
                           <option value="Daily">รายวัน (Daily · actual/365)</option>
-                        </Select>
+                        </SearchableSelect>
                         <p className="text-[10px] text-muted mt-0.5 italic">Monthly = ยอดคงเหลือ × อัตรา ÷ 12 · Daily = × วันจริง ÷ 365</p>
                       </div>
                     )}
@@ -2597,14 +2636,14 @@ export function LeaseDetail({
             {isOther && (
               <div>
                 <FieldLabel className="text-red-600">ประเภทสัญญาเช่า (TFRS 16) — เพิ่มใหม่</FieldLabel>
-                <Select
+                <SearchableSelect
                   value={(watched as any).tfrs16_exemption ?? ''}
                   onChange={(e) => setValue('tfrs16_exemption' as any, e.target.value || null, { shouldDirty: true })}
                 >
                   <option value="">ปกติ — ตั้งสิทธิการใช้สินทรัพย์ (ROU)</option>
                   <option value="short_term">Short-term (อายุ ≤ 12 เดือน) — ลงเป็นค่าเช่า</option>
                   <option value="low_value">Low-value (มูลค่าต่ำ) — ลงเป็นค่าเช่า</option>
-                </Select>
+                </SearchableSelect>
                 <p className="text-xs text-muted mt-0.5 italic">
                   {isRentalMode
                     ? 'ยกเว้นตั้ง ROU ตาม TFRS 16 — ลงเป็นค่าเช่าตรงๆ (ไม่มีค่าเสื่อม/ดอกเบี้ย/หนี้สินสัญญาเช่า)'
@@ -3452,11 +3491,11 @@ export function LeaseDetail({
             </div>
             <div>
               <FieldLabel>REASON</FieldLabel>
-              <Select value={closeReason} onChange={(e) => setCloseReason(e.target.value)}>
+              <SearchableSelect value={closeReason} onChange={(e) => setCloseReason(e.target.value)}>
                 <option>Customer Request</option>
                 <option>Refinance</option>
                 <option>Other</option>
-              </Select>
+              </SearchableSelect>
             </div>
           </div>
           {rebatePreview && (
@@ -3658,9 +3697,9 @@ export function LeaseDetail({
           <p className="text-[11px] text-muted italic">โอนเปลี่ยนประเภทสิทธิการใช้สินทรัพย์ตามสถานการณ์ — บันทึกบัญชีที่มูลค่าตามบัญชีคงเหลือ</p>
           <div>
             <FieldLabel>SCENARIO</FieldLabel>
-            <Select value={transferKey} onChange={(e) => setTransferKey(e.target.value as TransferKey)}>
+            <SearchableSelect value={transferKey} onChange={(e) => setTransferKey(e.target.value as TransferKey)}>
               {transferOptions.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </Select>
+            </SearchableSelect>
             <p className="text-[11px] text-muted mt-0.5 italic">{transferOptions.find((s) => s.key === transferKey)?.when}</p>
           </div>
           <div className="grid grid-cols-2 gap-3">

@@ -1,7 +1,7 @@
 // ช่องตั้งค่าเงินก้อนท้าย (Balloon) — ใช้ร่วมทุกชนิดสัญญาเช่า (HP / Leasing / Lease Other)
 //   แสดงเฉพาะเมื่อเลือก Payment Type ที่มีคำว่า Balloon — ผู้เรียกคุมการแสดง/ซ่อนเอง (showBalloonFields)
 // แยกเป็น 2 ช่องเพราะวางคนละ slot: OPTION อยู่หลัง Payment Type · PAYMENT อยู่หลัง Payment Timing
-import { Select, FieldLabel, NumInput } from '@/components/ui';
+import { SearchableSelect, FieldLabel, NumInput } from '@/components/ui';
 
 /** รูปแบบการวางเงินก้อนท้าย (พร้อมค่างวด / หลัง Term / ก่อน Term) */
 export function BalloonOptionField({
@@ -14,11 +14,11 @@ export function BalloonOptionField({
   return (
     <div>
       <FieldLabel>BALLOON OPTION</FieldLabel>
-      <Select value={value} onChange={(e) => onChange(e.target.value)}>
+      <SearchableSelect value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="with-last">พร้อมค่างวด (รวมในงวดสุดท้าย)</option>
         <option value="after-last">หลัง Term (เป็นงวด N+1)</option>
         <option value="before-last">ก่อน Term (ลดงวดเหลือ N-1)</option>
-      </Select>
+      </SearchableSelect>
     </div>
   );
 }
