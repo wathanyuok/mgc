@@ -1143,15 +1143,15 @@ function LeaseReport() {
   const fmtAsOfLabel = fmtDate(asOf);
   const lineSpecs: { label: string; leg: LeaseLeg; src: 1 | 2; bold?: boolean }[] = [
     { label: `BB 1 ม.ค. ${priorYear}`, leg: 'bb', src: 1, bold: true },
-    { label: 'Addition', leg: 'add', src: 1 },
-    { label: 'Remeasurement', leg: 'remeasure', src: 1 },
-    { label: 'Lease Termination', leg: 'termination', src: 1 },
-    { label: 'Repayment', leg: 'repayment', src: 1 },
+    { label: `Addition (${priorYear})`, leg: 'add', src: 1 },
+    { label: `Remeasurement (${priorYear})`, leg: 'remeasure', src: 1 },
+    { label: `Lease Termination (${priorYear})`, leg: 'termination', src: 1 },
+    { label: `Repayment (${priorYear})`, leg: 'repayment', src: 1 },
     { label: `EB 31 ธ.ค. ${priorYear}`, leg: 'eb', src: 1, bold: true },
-    { label: 'Addition', leg: 'add', src: 2 },
-    { label: 'Remeasurement', leg: 'remeasure', src: 2 },
-    { label: 'Lease Termination', leg: 'termination', src: 2 },
-    { label: 'Repayment', leg: 'repayment', src: 2 },
+    { label: `Addition (${asOfYear})`, leg: 'add', src: 2 },
+    { label: `Remeasurement (${asOfYear})`, leg: 'remeasure', src: 2 },
+    { label: `Lease Termination (${asOfYear})`, leg: 'termination', src: 2 },
+    { label: `Repayment (${asOfYear})`, leg: 'repayment', src: 2 },
     { label: `EB ${fmtAsOfLabel}`, leg: 'eb', src: 2, bold: true },
   ];
 
@@ -1166,6 +1166,18 @@ function LeaseReport() {
     const def = spec.src === 1 ? blk.def1 : blk.def2;
     return { ll: net[spec.leg] + def[spec.leg], defDisp: -def[spec.leg], net: net[spec.leg] };
   };
+
+  // ปีก่อนว่างทั้งบล็อก (สัญญายังไม่เกิดในปีนั้น) → ซ่อน ไม่แสดงปีก่อน · เหลือเฉพาะปีปัจจุบัน
+  const priorEmpty = (blk: ReturnType<typeof blockFor>) =>
+    LEASE_LEGS.every((k) => Math.abs(blk.net1[k]) < 0.005 && Math.abs(blk.def1[k]) < 0.005);
+  const lineSpecsCurrentOnly: typeof lineSpecs = [
+    { label: `BB 1 ม.ค. ${asOfYear}`, leg: 'eb', src: 1, bold: true },   // = EB ปีก่อน (= 0) = ยอดต้นปีปัจจุบัน
+    { label: 'Addition', leg: 'add', src: 2 },
+    { label: 'Remeasurement', leg: 'remeasure', src: 2 },
+    { label: 'Lease Termination', leg: 'termination', src: 2 },
+    { label: 'Repayment', leg: 'repayment', src: 2 },
+    { label: `EB ${fmtAsOfLabel}`, leg: 'eb', src: 2, bold: true },
+  ];
 
   const hasData = data1.length > 0 || data2.length > 0;
   const cell = (v: number) => <td className="text-right tabular-nums">{v < 0 ? `(${fmtMoney(-v)})` : fmtMoney(v)}</td>;
@@ -1201,7 +1213,7 @@ function LeaseReport() {
       <tr className={isTotal ? 'bg-brand-light font-bold' : 'bg-soft font-semibold'}>
         <td colSpan={4}>{isTotal ? '▣ ' : ''}{title}</td>
       </tr>
-      {lineSpecs.map((spec, i) => {
+      {(priorEmpty(blk) ? lineSpecsCurrentOnly : lineSpecs).map((spec, i) => {
         const v = lineVals(blk, spec);
         return (
           <tr key={`${title}-${i}`} className={spec.bold ? 'font-semibold border-t border-gray-200' : ''}>
