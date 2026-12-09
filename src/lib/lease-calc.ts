@@ -293,6 +293,30 @@ export interface LeaseVersionSeg {
 export function buildVersionedSchedule(versions: LeaseVersionSeg[], base: ScheduleInput): ScheduleRow[] {
   if (!versions || versions.length <= 1) return buildSchedule(base);
   const sorted = [...versions].sort((a, b) => (a.effectiveDate < b.effectiveDate ? -1 : 1));
+
+  // วันจ่ายต้องเดินตามรอบ installment เดิม (วัน/สิ้นเดือน) ไม่ใช่ย้ายไปวันมีผล
+  //   หา anchor = วันจ่ายตามรอบเดิม "งวดก่อน" งวดแรกที่อยู่หลังวันมีผล → ตั้งเป็น startDate ของ segment
+  //   buildSchedule จะสร้างงวด 1 ให้ตกวันจ่ายเดิมงวดถัดไปพอดี (รอบวันคงเดิม · re-amortize เฉพาะยอด)
+  const cadenceAnchorBefore = (effISO: string): string => {
+    const start = new Date(base.startDate);
+    const step = Math.max(1, Math.floor(base.stepMonths ?? 1));
+    const payEom = !!base.payEom;
+    const startLastDay = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+    const eomShift = (payEom && start.getDate() !== startLastDay) ? 1 : 0;
+    const dateOfP = (p: number) => {
+      const mi = start.getMonth() + p * step - eomShift;
+      const ty = start.getFullYear() + Math.floor(mi / 12);
+      const tm = ((mi % 12) + 12) % 12;
+      const lastDay = new Date(ty, tm + 1, 0).getDate();
+      const d = new Date(ty, tm, payEom ? lastDay : Math.min(start.getDate(), lastDay));
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    for (let p = 1; p <= 2400; p++) {
+      if (dateOfP(p) > effISO) return dateOfP(p - 1); // งวดก่อนงวดแรกที่หลังวันมีผล = anchor
+    }
+    return base.startDate;
+  };
+
   const rows: ScheduleRow[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const v = sorted[i];
@@ -302,7 +326,8 @@ export function buildVersionedSchedule(versions: LeaseVersionSeg[], base: Schedu
       principal: v.liability,
       annualRate: v.annualRate,
       termMonths: v.termMonths,
-      startDate: v.effectiveDate,
+      // งวดแรก (origin) เริ่มวันเริ่มสัญญาเดิม · งวดหลัง remeasure เดินตามรอบ installment เดิม (ไม่ย้ายไปวันมีผล)
+      startDate: i === 0 ? v.effectiveDate : cadenceAnchorBefore(v.effectiveDate),
       upfront: 0,                                   // version เก็บยอด net แล้ว
       gracePeriods: i === 0 ? (base.gracePeriods ?? 0) : 0,
       prepaidPeriods: i === 0 ? (base.prepaidPeriods ?? 0) : 0,
