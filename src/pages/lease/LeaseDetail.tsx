@@ -991,20 +991,29 @@ export function LeaseDetail({
         const { error: schedErr } = await supabase.from('lease_schedules').insert(rows);
         if (schedErr) throw schedErr;
       } else if (schedule.length > 0) {
-        const rows = schedule.map((r) => ({
-          lease_id: result.id,
-          period: r.period,
-          due_date: r.date,
-          begin_balance: r.beginBalance,
-          payment: r.payment,
-          interest: r.interest,
-          principal: r.principal,
-          end_balance: r.endBalance,
-          // VAT บนค่างวด (Leasing/Lease Other) — เก็บไว้ทำรายงาน · 0 เมื่อไม่คิด VAT
-          vat: r.vat ?? 0,
-          total_inc_vat: r.totalIncVat ?? r.payment,
-          note: r.note ?? null,
-        }));
+        // ดอกเบี้ยรอตัดบัญชีคงเหลือ = ดอกรวมทั้งสัญญา − ดอกสะสมถึงงวดนั้น (คำนวณแบบเดียวกับที่โชว์ในตาราง)
+        // เดิมไม่ได้เขียนค่านี้ลง lease_schedules → Lease Movement report โชว์ Deferred = 0
+        const totalInt = schedule.reduce((s, r) => s + Number(r.interest || 0), 0);
+        let accumInt = 0;
+        const rows = schedule.map((r) => {
+          accumInt += Number(r.interest || 0);
+          const deferredBal = Math.max(0, Math.round((totalInt - accumInt) * 100) / 100);
+          return {
+            lease_id: result.id,
+            period: r.period,
+            due_date: r.date,
+            begin_balance: r.beginBalance,
+            payment: r.payment,
+            interest: r.interest,
+            principal: r.principal,
+            end_balance: r.endBalance,
+            deferred_interest_balance: deferredBal,
+            // VAT บนค่างวด (Leasing/Lease Other) — เก็บไว้ทำรายงาน · 0 เมื่อไม่คิด VAT
+            vat: r.vat ?? 0,
+            total_inc_vat: r.totalIncVat ?? r.payment,
+            note: r.note ?? null,
+          };
+        });
         const { error: schedErr } = await supabase.from('lease_schedules').insert(rows);
         if (schedErr) throw schedErr;
       }
