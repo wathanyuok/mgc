@@ -1449,7 +1449,7 @@ type PNRoleKey = 'cash' | 'note' | 'intExp' | 'accr';
 const PN_ROLES: Record<PNRoleKey, { type: string; fb: string; prefixes?: string[]; codes?: string[] }> = {
   cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0', prefixes: ['1001', '1014'] },
   note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน', codes: ['2142101'] },
-  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', codes: ['5512109', '5512110'] },
+  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN', codes: ['5512109'] },
   accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน', codes: ['2197109'] },
 };
 
