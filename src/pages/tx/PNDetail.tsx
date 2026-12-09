@@ -19,7 +19,7 @@ import { useFacilityTypesMap } from '@/lib/facility-types';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
 import { RateCards, rateCardDupStartError, effectiveRate, type RateCard } from '@/components/tx/RateCards';
-import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
+import { GLCombo, useGLOptions, ACCT_TYPE_TH, type AcctCard } from '@/components/tx/AcctCards';
 import { DocumentTabGeneric } from '@/components/ma/DocumentTabGeneric';
 import { InheritedDocs } from '@/components/tx/InheritedDocs';
 import { ThTip, TipLabel } from '@/components/tx/TipHelpers';
@@ -638,43 +638,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     {
       key: 'accounting',
       label: 'Accounting',
-      render: () => {
-        // ตั้งค่าตาม role (บัญชีละครั้ง) · preview ด้านล่างดึง DR/CR ต่อ event จาก role อัตโนมัติ
-        const acc = (type: string, fb: string) => { const g = glFor(type, fb); return `${g.code} ${g.name}`.trim(); };
-        const cash = acc('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
-        const note = acc('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน');
-        const intExp = acc('INTEREST EXPENSE ACCOUNT', '5512109 ดอกเบี้ยจ่าย-PN');
-        const accr = acc('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน');
-        const events: { ev: string; dr: string; cr: string }[] = [
-          { ev: 'เบิกเงิน', dr: cash, cr: note },
-          { ev: 'ดอกเบี้ยรายงวด', dr: intExp, cr: accr },
-          { ev: 'กลับดอกเบี้ยค้าง (ต้นเดือนถัดไป)', dr: accr, cr: intExp },
-          { ev: 'Roll Over (ต่ออายุ)', dr: `${note} + ${accr}`, cr: `${note} (ตั๋วใหม่)` },
-        ];
-        return (
-          <div>
-            <AcctCards accounts={form.acct_cards} onChange={(n) => setForm((f) => ({ ...f, acct_cards: n }))} types={['CASH / BANK ACCOUNT', 'NOTE PAYABLE ACCOUNT', 'INTEREST EXPENSE ACCOUNT', 'ACCRUED INTEREST ACCOUNT']} />
-            <div className="mt-6">
-              <p className="mb-1 text-sm font-semibold text-gray-700">ตัวอย่างการลงบัญชีตามเหตุการณ์ (P/N)</p>
-              <p className="mb-2 text-[11px] italic text-muted">สร้างจากบัญชี 4 role ด้านบนอัตโนมัติ · ฝั่ง DR/CR ตัดสินตามเหตุการณ์ (ดูอย่างเดียว แก้ที่การ์ดด้านบน)</p>
-              <table className="table-base">
-                <thead>
-                  <tr><th>เหตุการณ์</th><th>เดบิต (Dr)</th><th>เครดิต (Cr)</th></tr>
-                </thead>
-                <tbody>
-                  {events.map((e) => (
-                    <tr key={e.ev}>
-                      <td className="font-medium">{e.ev}</td>
-                      <td className="text-xs">{e.dr}</td>
-                      <td className="text-xs">{e.cr}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-      },
+      render: () => <PNAccountingTab form={form} setForm={setForm} glFor={glFor} />,
     },
     {
       key: 'chassis',
@@ -1471,6 +1435,93 @@ function RolloverHistory({ currentId, parentId, accrued }: { currentId: string; 
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// ── Accounting tab (P/N) — การ์ดตามเหตุการณ์ เลือกบัญชีได้จริง ──────────────
+// แต่ละช่อง DR/CR ผูกกับ "role" (CASH/NOTE/INTEXP/ACCR) · แก้ช่องไหน = แก้ role นั้น
+// บัญชี role เดียวกันที่โผล่หลายเหตุการณ์จะอัปเดตพร้อมกัน (ถูกต้อง — 1 role = 1 บัญชี)
+type PNRoleKey = 'cash' | 'note' | 'intExp' | 'accr';
+const PN_ROLES: Record<PNRoleKey, { type: string; fb: string }> = {
+  cash: { type: 'CASH / BANK ACCOUNT', fb: '1001201 C/A - BBL#181-3-11063-0' },
+  note: { type: 'NOTE PAYABLE ACCOUNT', fb: '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน' },
+  intExp: { type: 'INTEREST EXPENSE ACCOUNT', fb: '5512109 ดอกเบี้ยจ่าย-PN' },
+  accr: { type: 'ACCRUED INTEREST ACCOUNT', fb: '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน' },
+};
+
+function PNAccountingTab({ form, setForm, glFor }: {
+  form: { acct_cards: AcctCard[] };
+  setForm: (fn: (f: any) => any) => void;
+  glFor: (type: string, fallback: string) => { code: string; name: string };
+}) {
+  const ro = useReadOnly();
+  const glOptions = useGLOptions();
+
+  // ค่าปัจจุบันของ role (รูปแบบ "code name") — ใช้ค่าที่เลือกไว้ หรือ fallback
+  const roleValue = (k: PNRoleKey): string => {
+    const r = PN_ROLES[k];
+    const g = glFor(r.type, r.fb);
+    return `${g.code} ${g.name}`.trim();
+  };
+
+  // เขียนค่ากลับเข้า acct_cards ตาม role (มี card อยู่แล้วอัปเดต, ไม่มีเพิ่มใหม่)
+  const setRole = (k: PNRoleKey, gl: string) => setForm((f: any) => {
+    const type = PN_ROLES[k].type;
+    const cards: AcctCard[] = [...((f.acct_cards as AcctCard[]) ?? [])];
+    const idx = cards.findIndex((c) => c.type === type);
+    if (idx >= 0) cards[idx] = { ...cards[idx], gl };
+    else cards.push({ id: crypto.randomUUID(), type, gl });
+    return { ...f, acct_cards: cards };
+  });
+
+  type Slot = { r: PNRoleKey; suffix?: string };
+  const events: { ev: string; dr: Slot[]; cr: Slot[] }[] = [
+    { ev: 'เบิกเงิน', dr: [{ r: 'cash' }], cr: [{ r: 'note' }] },
+    { ev: 'ดอกเบี้ยรายงวด', dr: [{ r: 'intExp' }], cr: [{ r: 'accr' }] },
+    { ev: 'กลับดอกเบี้ยค้าง (ต้นเดือนถัดไป)', dr: [{ r: 'accr' }], cr: [{ r: 'intExp' }] },
+    { ev: 'Roll Over (ต่ออายุ)', dr: [{ r: 'note' }, { r: 'accr' }], cr: [{ r: 'note', suffix: '(ตั๋วใหม่)' }] },
+  ];
+
+  const slotRow = (s: Slot, i: number) => {
+    const th = ACCT_TYPE_TH[PN_ROLES[s.r].type] ?? PN_ROLES[s.r].type;
+    return (
+      <div key={i}>
+        <div className="mb-0.5 flex items-center gap-1 text-[10px] text-muted">
+          <span>{th}</span>
+          {s.suffix && <span className="rounded bg-amber-50 px-1 text-amber-700">{s.suffix}</span>}
+        </div>
+        <div className="flex">
+          <GLCombo value={roleValue(s.r)} options={glOptions} disabled={ro} onChange={(v) => setRole(s.r, v)} />
+        </div>
+      </div>
+    );
+  };
+
+  const side = (label: string, color: string, slots: Slot[]) => (
+    <div>
+      <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${color}`}>{label}</span>
+      <div className="mt-1 space-y-2">{slots.map(slotRow)}</div>
+    </div>
+  );
+
+  return (
+    <div>
+      <p className="mb-1 text-sm font-semibold text-gray-700">การลงบัญชีตามเหตุการณ์ (P/N)</p>
+      <p className="mb-3 text-[11px] italic text-muted">
+        เลือกบัญชีได้ในแต่ละช่อง DR/CR · บัญชีเดียวกันที่ใช้ในหลายเหตุการณ์ (เช่น เงินกู้ยืม) จะเปลี่ยนพร้อมกัน เพราะเป็นบัญชีเดียวกัน
+      </p>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {events.map((e) => (
+          <div key={e.ev} className="overflow-hidden rounded border border-line">
+            <div className="border-b border-line bg-soft px-3 py-1.5 text-sm font-semibold text-brand">{e.ev}</div>
+            <div className="grid grid-cols-2 gap-3 p-3">
+              {side('DR', 'bg-emerald-50 text-emerald-700', e.dr)}
+              {side('CR', 'bg-rose-50 text-rose-700', e.cr)}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

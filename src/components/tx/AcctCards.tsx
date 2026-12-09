@@ -9,7 +9,7 @@ import { useReadOnly } from '@/lib/readonly';
 // Searchable GL combobox — click shows the full list (pick a new value directly,
 // no need to clear first); typing filters. Dropdown rendered via Portal at
 // document.body so it escapes parent overflow/stacking contexts (Tabs, Cards, etc.).
-function GLCombo({ value, options, disabled, onChange }: {
+export function GLCombo({ value, options, disabled, onChange }: {
   value: string; options: string[]; disabled: boolean; onChange: (v: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -239,7 +239,7 @@ export function newAcctCard(): AcctCard {
  * จึง "ดึงมาทั้งหมดครั้งเดียว" แล้วกรองฝั่ง client — แยก comma + เทียบแบบไม่สนตัวพิมพ์
  * (match เป๊ะใน DB เอาไม่อยู่ เพราะ eq ไม่ติด list และ case-sensitive)
  */
-function useGLOptions(company?: string | null): string[] {
+export function useGLOptions(company?: string | null): string[] {
   const co = (company ?? '').trim().toUpperCase();
   const { data } = useQuery({
     queryKey: ['gl-accounts-all'],
