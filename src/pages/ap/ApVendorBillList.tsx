@@ -171,11 +171,11 @@ export function ApVendorBillList() {
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <FieldLabel>DUE DATE — ตั้งแต่</FieldLabel>
-              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
             </div>
             <div>
               <FieldLabel>ถึง</FieldLabel>
-              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+              <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
             </div>
             <Button variant="primary" disabled={!canEdit || gen.isPending} onClick={() => gen.mutate()}>
               <Search className="w-4 h-4" /> {gen.isPending ? 'กำลังกวาด...' : 'กวาดงวด + สร้าง Draft'}
@@ -209,9 +209,11 @@ export function ApVendorBillList() {
               onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="max-w-[220px]" />
             <div className="flex items-center gap-1 text-xs text-muted">
               <span>Due</span>
-              <Input type="date" value={dueFrom} onChange={(e) => { setDueFrom(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ตั้งแต่" />
+              <Input type="date" value={dueFrom} max={dueTo || undefined}
+                onChange={(e) => { setDueFrom(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ตั้งแต่" />
               <span>–</span>
-              <Input type="date" value={dueTo} onChange={(e) => { setDueTo(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ถึง" />
+              <Input type="date" value={dueTo} min={dueFrom || undefined}
+                onChange={(e) => { setDueTo(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ถึง" />
               {(dueFrom || dueTo) && (
                 <button type="button" onClick={() => { setDueFrom(''); setDueTo(''); setPage(1); }}
                   className="rounded border border-gray-200 px-1.5 py-0.5 hover:bg-gray-50">ล้าง</button>
