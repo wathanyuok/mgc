@@ -48,7 +48,7 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
   vehicle: [
     { key: 'asset_no', label: 'NS FA ASSET NO', type: 'text' },
     { key: 'desc', label: 'COLLATERAL DESCRIPTION', type: 'text' },
-    { key: 'chassis_no', label: 'CHASSIS NO', type: 'text', req: true },
+    { key: 'chassis_no', label: 'CHASSIS NO', type: 'text' },  // ไม่บังคับ — FA Master ไม่ส่ง chassis มา (มติ 30 ก.ย.) กรอกเองได้
     { key: 'vreg', label: 'VEHICLE REG NO', type: 'text' },
     { key: 'vmodel', label: 'MODEL / YEAR', type: 'text' },
     { key: 'value', label: 'VALUE', type: 'num' },
