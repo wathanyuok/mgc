@@ -68,12 +68,28 @@ export function ApVendorBillList() {
 
   // Type ที่แสดง — LEASE แตกเป็น HP / Leasing / Lease Other ตาม leases.mode
   const LEASE_MODE_LABEL: Record<string, string> = { hp: 'HP', lease: 'Leasing', other: 'Lease Other' };
+  // ใบ orphan (lease ถูกลบ → หา mode ไม่เจอ) เดาจากเลขสัญญา: HP → Hire Purchase · LSO → Lease Other · LSE → Leasing
+  const guessLeaseLabel = (contractNo: string | null) => {
+    const c = (contractNo ?? '').toUpperCase();
+    if (c.includes('HP')) return 'HP';
+    if (c.includes('LSO')) return 'Lease Other';
+    if (c.includes('LSE')) return 'Leasing';
+    return 'Lease Other';
+  };
   const subType = (b: VendorBill) =>
-    b.facility_code === 'LEASE' ? (LEASE_MODE_LABEL[(b as any).lease_mode] ?? 'LEASE') : b.facility_code;
+    b.facility_code === 'LEASE'
+      ? (LEASE_MODE_LABEL[(b as any).lease_mode] ?? guessLeaseLabel(b.contract_no))
+      : b.facility_code;
 
   // ชนิดสัญญา (Type) ที่มีอยู่จริงในรายการ — ใช้เติม dropdown
+  // ลำดับ Type ตามเมนู Sidebar (Transactions)
+  const TYPE_ORDER = ['PN', 'LG', 'LC', 'FP', 'OD', 'TR', 'FX', 'LOAN', 'HP', 'Leasing', 'Lease Other'];
   const typeOptions = useMemo(
-    () => [...new Set(bills.map((b) => subType(b)).filter(Boolean))].sort(),
+    () => [...new Set(bills.map((b) => subType(b)).filter(Boolean))]
+      .sort((a, b) => {
+        const ia = TYPE_ORDER.indexOf(a), ib = TYPE_ORDER.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+      }),
     [bills],
   );
 
