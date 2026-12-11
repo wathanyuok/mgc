@@ -31,6 +31,9 @@ export async function syncAccountsFromNetSuite(): Promise<AccountSyncResult> {
   // const rows = await fetchNetSuiteAccounts();            // GET F10 type=account (หรือ F12)
   // for (const r of rows) {
   //   upsert gl_accounts by (code, company) → set netsuite_account_id = r.netsuite_id, active
+  //   ⚠️ company ต้องเป็น subsidiaries.code (เช่น 'XMP') ไม่ใช่ชื่อเต็ม ('X Mobility Plus')
+  //      ถ้า NetSuite ส่ง subsidiary เป็นชื่อ/ internal id → map เข้า subsidiaries.code ก่อน upsert
+  //      (align ตาม migration 0172 — company = code เพื่อเชื่อม subsidiaries master / MAIN / vendor.subsidiary)
   // }
 
   console.log(`🔵 [Account Sync Stub] total=${total} · unmapped=${unmapped} — รอ NetSuite account master`);
