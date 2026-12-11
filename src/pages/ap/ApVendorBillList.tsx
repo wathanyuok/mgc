@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Send, Search, FileText } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { Button, Card, CardContent, Input, Select, Badge, FieldLabel } from '@/components/ui';
+import { Button, Card, CardContent, Input, Select, Badge } from '@/components/ui';
 import { fmtMoney, fmtDate } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import {
@@ -170,12 +170,14 @@ export function ApVendorBillList() {
           <div className="text-sm font-semibold text-brand mb-2">สร้างใบตั้งหนี้รอบใหม่ (กวาดงวดครบกำหนด)</div>
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <FieldLabel>DUE DATE — ตั้งแต่</FieldLabel>
-              <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">DUE DATE — ตั้งแต่</p>
+              <Input type="date" value={from} max={to || undefined}
+                onChange={(e) => { const v = e.target.value; setFrom(v); if (v && to && v > to) setTo(v); }} />
             </div>
             <div>
-              <FieldLabel>ถึง</FieldLabel>
-              <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">ถึง</p>
+              <Input type="date" value={to} min={from || undefined}
+                onChange={(e) => { const v = e.target.value; setTo(v); if (v && from && v < from) setFrom(v); }} />
             </div>
             <Button variant="primary" disabled={!canEdit || gen.isPending} onClick={() => gen.mutate()}>
               <Search className="w-4 h-4" /> {gen.isPending ? 'กำลังกวาด...' : 'กวาดงวด + สร้าง Draft'}
@@ -190,40 +192,64 @@ export function ApVendorBillList() {
       {/* รายการ + ส่งตั้งหนี้ */}
       <Card>
         <CardContent className="p-0">
-          <div className="flex flex-wrap items-center gap-3 p-3 border-b border-line">
-            <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="max-w-[150px]">
-              <option value="">– ทุกสถานะ –</option>
-              <option value="draft">Draft</option>
-              <option value="sent">Sent</option>
-              <option value="failed">ส่งไม่สำเร็จ</option>
-            </Select>
-            <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} className="max-w-[140px]">
-              <option value="">– ทุก Type –</option>
-              {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
-            </Select>
-            <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="max-w-[170px]">
-              <option value="">– ทุกวิธีจ่าย –</option>
-              {pmOptions.map(([k, label]) => <option key={k} value={k}>{pmShort(label)}</option>)}
-            </Select>
-            <Input placeholder="ค้นหาเลขสัญญา / Bill No" value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="max-w-[220px]" />
-            <div className="flex items-center gap-1 text-xs text-muted">
-              <span>Due</span>
-              <Input type="date" value={dueFrom} max={dueTo || undefined}
-                onChange={(e) => { setDueFrom(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ตั้งแต่" />
-              <span>–</span>
-              <Input type="date" value={dueTo} min={dueFrom || undefined}
-                onChange={(e) => { setDueTo(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ถึง" />
-              {(dueFrom || dueTo) && (
-                <button type="button" onClick={() => { setDueFrom(''); setDueTo(''); setPage(1); }}
-                  className="rounded border border-gray-200 px-1.5 py-0.5 hover:bg-gray-50">ล้าง</button>
-              )}
+          {/* ตัวกรอง — เรียงตามมาตรฐาน Standard Report: กล่องเทา + label บน · Search → dropdowns → date range → ล้างตัวกรอง */}
+          <div className="p-3 border-b border-line space-y-3">
+            <div className="rounded-xl bg-gray-50/70 p-3">
+              <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
+                <div className="flex flex-col">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Search</p>
+                  <Input placeholder="เลขสัญญา / Bill No" value={search}
+                    onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="w-52" />
+                </div>
+                <div className="flex flex-col">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">สถานะ</p>
+                  <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="min-w-[130px]">
+                    <option value="">All</option>
+                    <option value="draft">Draft</option>
+                    <option value="sent">Sent</option>
+                    <option value="failed">ส่งไม่สำเร็จ</option>
+                  </Select>
+                </div>
+                <div className="flex flex-col">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Type</p>
+                  <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} className="min-w-[120px]">
+                    <option value="">All</option>
+                    {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </Select>
+                </div>
+                <div className="flex flex-col">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">วิธีจ่าย</p>
+                  <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="min-w-[150px]">
+                    <option value="">All</option>
+                    {pmOptions.map(([k, label]) => <option key={k} value={k}>{pmShort(label)}</option>)}
+                  </Select>
+                </div>
+                <div className="flex flex-col">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Due date</p>
+                  <div className="flex items-center gap-1">
+                    <Input type="date" value={dueFrom} max={dueTo || undefined}
+                      onChange={(e) => { const v = e.target.value; setDueFrom(v); if (v && dueTo && v > dueTo) setDueTo(v); setPage(1); }} className="w-[150px]" />
+                    <span className="text-muted">–</span>
+                    <Input type="date" value={dueTo} min={dueFrom || undefined}
+                      onChange={(e) => { const v = e.target.value; setDueTo(v); if (v && dueFrom && v < dueFrom) setDueFrom(v); setPage(1); }} className="w-[150px]" />
+                  </div>
+                </div>
+                {(search || statusFilter || typeFilter || paymentFilter || dueFrom || dueTo) && (
+                  <button type="button"
+                    onClick={() => { setSearch(''); setStatusFilter(''); setTypeFilter(''); setPaymentFilter(''); setDueFrom(''); setDueTo(''); setPage(1); }}
+                    className="h-9 self-end rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-600 transition hover:border-gray-300 hover:bg-gray-50">
+                    ล้างตัวกรองทั้งหมด
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex-1" />
-            <span className="text-xs text-muted">{selectedDraftCount > 0 ? `เลือก ${selectedDraftCount} รายการ` : ''}</span>
-            <Button variant="primary" disabled={!canEdit || push.isPending || selectedDraftCount === 0} onClick={() => push.mutate()}>
-              <Send className="w-4 h-4" /> {push.isPending ? 'กำลังส่ง...' : 'ส่งตั้งหนี้ AP (Vendor Bill)'}
-            </Button>
+            <div className="flex items-center gap-3">
+              <div className="flex-1" />
+              <span className="text-xs text-muted">{selectedDraftCount > 0 ? `เลือก ${selectedDraftCount} รายการ` : ''}</span>
+              <Button variant="primary" disabled={!canEdit || push.isPending || selectedDraftCount === 0} onClick={() => push.mutate()}>
+                <Send className="w-4 h-4" /> {push.isPending ? 'กำลังส่ง...' : 'ส่งตั้งหนี้ AP (Vendor Bill)'}
+              </Button>
+            </div>
           </div>
 
           {isLoading ? (
