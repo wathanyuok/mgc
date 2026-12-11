@@ -35,6 +35,7 @@ export function ApVendorBillList() {
   const [to, setTo] = useState(def.to);
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
@@ -55,14 +56,21 @@ export function ApVendorBillList() {
     },
   });
 
+  // ชนิดสัญญา (Type) ที่มีอยู่จริงในรายการ — ใช้เติม dropdown
+  const typeOptions = useMemo(
+    () => [...new Set(bills.map((b) => b.facility_code).filter(Boolean))].sort(),
+    [bills],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return bills.filter((b) =>
       (!statusFilter || (statusFilter === 'failed' ? b.sync_status === 'failed' : b.status === statusFilter)) &&
       (!paymentFilter || b.payment_method === paymentFilter) &&
+      (!typeFilter || b.facility_code === typeFilter) &&
       (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
     );
-  }, [bills, statusFilter, paymentFilter, search]);
+  }, [bills, statusFilter, paymentFilter, typeFilter, search]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const curPage = Math.min(page, pageCount);
   const rows = filtered.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
@@ -184,6 +192,10 @@ export function ApVendorBillList() {
               <option value="draft">Draft</option>
               <option value="sent">Sent</option>
               <option value="failed">ส่งไม่สำเร็จ</option>
+            </Select>
+            <Select value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(1); }} className="max-w-[140px]">
+              <option value="">– ทุก Type –</option>
+              {typeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
             </Select>
             <Select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className="max-w-[170px]">
               <option value="">– ทุกวิธีจ่าย –</option>
