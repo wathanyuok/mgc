@@ -31,6 +31,11 @@ export function ApVendorBillList() {
   const { options: pmOptions } = usePaymentMethods();   // ช่องทางจ่ายจาก master
   const pmShort = (label: string) => label.split(' (')[0];   // ตัดวงเล็บออกให้สั้น
   const def = useMemo(monthRange, []);
+  // จำกัดการกวาดงวดย้อนหลังได้ไม่เกิน 1 ปี (กันเผลอกวาดงวดเก่าค้างจำนวนมาก · งวดค้างเกิน 1 ปีควรเช็คเป็น data issue)
+  const minSweep = useMemo(() => {
+    const d = new Date(); d.setFullYear(d.getFullYear() - 1);
+    return d.toISOString().slice(0, 10);
+  }, []);
   const [from, setFrom] = useState(def.from);
   const [to, setTo] = useState(def.to);
   const [statusFilter, setStatusFilter] = useState('');
@@ -200,19 +205,19 @@ export function ApVendorBillList() {
           <div className="flex flex-wrap items-end gap-3">
             <div>
               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">DUE DATE — ตั้งแต่</p>
-              <Input type="date" value={from} max={to || undefined}
-                onChange={(e) => { const v = e.target.value; setFrom(v); if (v && to && v > to) setTo(v); }} />
+              <Input type="date" value={from} min={minSweep} max={to || undefined}
+                onChange={(e) => { let v = e.target.value; if (v && v < minSweep) v = minSweep; setFrom(v); if (v && to && v > to) setTo(v); }} />
             </div>
             <div>
               <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">ถึง</p>
-              <Input type="date" value={to} min={from || undefined}
-                onChange={(e) => { const v = e.target.value; setTo(v); if (v && from && v < from) setFrom(v); }} />
+              <Input type="date" value={to} min={from || minSweep}
+                onChange={(e) => { let v = e.target.value; if (v && v < minSweep) v = minSweep; setTo(v); if (v && from && v < from) setFrom(v); }} />
             </div>
             <Button variant="primary" disabled={!canEdit || gen.isPending} onClick={() => gen.mutate()}>
               <Search className="w-4 h-4" /> {gen.isPending ? 'กำลังกวาด...' : 'กวาดงวด + สร้าง Draft'}
             </Button>
             <span className="text-xs text-muted">
-              กวาดงวดที่ครบกำหนดในช่วงนี้ (ยังไม่จ่าย · ยังไม่เคยตั้งหนี้) จากทุกสัญญา · default = เดือนปัจจุบัน
+              กวาดงวดที่ครบกำหนดในช่วงนี้ (ยังไม่จ่าย · ยังไม่เคยตั้งหนี้) จากทุกสัญญา · default = เดือนปัจจุบัน · ย้อนหลังได้ไม่เกิน 1 ปี
             </span>
           </div>
         </CardContent>
