@@ -52,17 +52,22 @@ function facilityKind(sourceTypeUpper: string): string {
  */
 async function resolveVendorByFI(
   fi: string | null,
+  subsidiary?: string | null,   // NetSuite vendor เป็น per-subsidiary (KBANK มีหลายชุด) → เลือกชุดที่ตรง sub ของ JE
 ): Promise<{ vendor_id: string | null; vendor_type: string | null }> {
   if (!fi) return { vendor_id: null, vendor_type: null };
   const candidates = [fi, `BANK-${fi}`, `LESSOR-${fi}`, `SUP-${fi}`];
   const { data } = await supabase
     .from('vendors')
-    .select('code, netsuite_vendor_id, vendor_type')
+    .select('code, netsuite_vendor_id, vendor_type, subsidiary')
     .in('code', candidates);
   if (!data || data.length === 0) return { vendor_id: null, vendor_type: null };
+  // per-subsidiary: ถ้ามี vendor ชุดที่ตรง subsidiary ให้ใช้ชุดนั้นก่อน (เมื่อ subsidiary ถูก populate แล้ว)
+  // ⚠️ TODO(NetSuite): format ของ vendors.subsidiary (code vs internal id) ต้องตรงกับที่ NS ส่งมาใน F1 Vendor
+  //   ตอนนี้ subsidiary ยัง null ทุก row → เงื่อนไขนี้ไม่ทำงาน = พฤติกรรมเดิม (ปลอดภัย)
+  const bySub = subsidiary ? data.find((v: any) => v.subsidiary === subsidiary) : undefined;
   const exact = data.find((v: any) => v.code === fi);
   const withId = data.find((v: any) => v.netsuite_vendor_id);
-  const pick: any = exact ?? withId ?? data[0];
+  const pick: any = bySub ?? exact ?? withId ?? data[0];
   return { vendor_id: pick.netsuite_vendor_id ?? null, vendor_type: pick.vendor_type ?? null };
 }
 
