@@ -7,12 +7,26 @@ import { FINANCE_INSTITUTIONS } from '@/types/database';
 export async function fetchBankCodes(): Promise<string[]> {
   const { data, error } = await supabase
     .from('vendors')
-    .select('code')
+    .select('code, name, tax_id')
     .eq('vendor_type', 'bank')
     .eq('active', true)
     .order('code');
   if (error || !data?.length) return [...FINANCE_INSTITUTIONS];
-  return data.map((r: any) => String(r.code).replace(/^BANK-/, ''));
+  // Dedupe — NetSuite maintain vendor per-subsidiary (KBANK มี 4 ชุดตาม sub) → แสดงธนาคารละตัว
+  //   key: tax_id (ธนาคารเดียว = tax id เดียวทุก sub) · ไม่งั้นตัด suffix " (sub)"/"-sub" จากชื่อ
+  //   ⚠️ TODO(NetSuite): รอยืนยัน format vendor จาก NS (code=logical/entityid · ชื่อมี suffix sub ไหม)
+  //   ตอนนี้ธนาคารละ 1 row (code=ชื่อย่อ) → dedupe เป็น no-op · เตรียมรองรับตอน sync 4 ชุด
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of data as any[]) {
+    const label = String(r.code).replace(/^BANK-/, '');
+    const baseName = String(r.name ?? label).replace(/\s*[\(\-].*$/, '').trim();
+    const key = (r.tax_id && String(r.tax_id).trim()) || baseName.toUpperCase() || label.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+  }
+  return out;
 }
 
 /** Hook — ชื่อย่อธนาคารจาก Vendor Master (fallback เป็น list เดิมถ้าอ่านไม่ได้) */
