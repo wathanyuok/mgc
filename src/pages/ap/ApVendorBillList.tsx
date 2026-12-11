@@ -36,6 +36,8 @@ export function ApVendorBillList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [dueFrom, setDueFrom] = useState('');   // กรองรายการตามช่วง due date (คนละตัวกับช่วงกวาดงวดด้านบน)
+  const [dueTo, setDueTo] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
@@ -68,9 +70,11 @@ export function ApVendorBillList() {
       (!statusFilter || (statusFilter === 'failed' ? b.sync_status === 'failed' : b.status === statusFilter)) &&
       (!paymentFilter || b.payment_method === paymentFilter) &&
       (!typeFilter || b.facility_code === typeFilter) &&
+      (!dueFrom || (b.due_date ?? '') >= dueFrom) &&
+      (!dueTo || (b.due_date ?? '') <= dueTo) &&
       (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
     );
-  }, [bills, statusFilter, paymentFilter, typeFilter, search]);
+  }, [bills, statusFilter, paymentFilter, typeFilter, dueFrom, dueTo, search]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const curPage = Math.min(page, pageCount);
   const rows = filtered.slice((curPage - 1) * PAGE_SIZE, curPage * PAGE_SIZE);
@@ -203,6 +207,16 @@ export function ApVendorBillList() {
             </Select>
             <Input placeholder="ค้นหาเลขสัญญา / Bill No" value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="max-w-[220px]" />
+            <div className="flex items-center gap-1 text-xs text-muted">
+              <span>Due</span>
+              <Input type="date" value={dueFrom} onChange={(e) => { setDueFrom(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ตั้งแต่" />
+              <span>–</span>
+              <Input type="date" value={dueTo} onChange={(e) => { setDueTo(e.target.value); setPage(1); }} className="max-w-[150px]" title="Due date ถึง" />
+              {(dueFrom || dueTo) && (
+                <button type="button" onClick={() => { setDueFrom(''); setDueTo(''); setPage(1); }}
+                  className="rounded border border-gray-200 px-1.5 py-0.5 hover:bg-gray-50">ล้าง</button>
+              )}
+            </div>
             <div className="flex-1" />
             <span className="text-xs text-muted">{selectedDraftCount > 0 ? `เลือก ${selectedDraftCount} รายการ` : ''}</span>
             <Button variant="primary" disabled={!canEdit || push.isPending || selectedDraftCount === 0} onClick={() => push.mutate()}>
