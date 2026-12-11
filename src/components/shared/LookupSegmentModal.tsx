@@ -34,7 +34,7 @@ const LABELS: Record<SegmentType, { title: string; nsCol: string }> = {
   subsidiary: { title: 'Lookup Subsidiary',   nsCol: 'col 7 Subsidiary' },
   department: { title: 'Lookup Department',   nsCol: 'col 13 Department' },
   location:   { title: 'Lookup Location',     nsCol: 'col 12 Location' },
-  class:      { title: 'Lookup Class',        nsCol: 'col 17 Business Type' },
+  class:      { title: 'Lookup Business Type', nsCol: 'col 17 Business Type' },
 };
 
 export function LookupSegmentModal({

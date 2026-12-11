@@ -206,7 +206,7 @@ export function ClassificationCard({
         {/* CLASS — default at CA · override at Transaction */}
         {(level === 'ca' || level === 'transaction') && (
           <FieldRow
-            label="Class (Business Type)"
+            label="Business Type"
             tooltip="ประเภทธุรกิจสำหรับลงบัญชี"
             value={klass ?? inherited?.klass}
             editable={!disabled}

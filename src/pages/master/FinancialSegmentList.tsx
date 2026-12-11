@@ -189,7 +189,7 @@ export function FinancialSegmentList() {
       ),
     },
     {
-      key: 'classes', label: 'Class (ประเภทธุรกิจ)',
+      key: 'classes', label: 'Business Type',
       render: () => (
         <SegmentTable
           table="classes"
