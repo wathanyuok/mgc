@@ -250,6 +250,11 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     // Custom body fields — match GL template column names (NetSuite uses 'Chasis' — typo preserved
     // for direct mapping with template import logic per NetSuite admin)
     custbody_facility_no: entity.facility_no,
+    // NetSuite ขอเพิ่ม 3 field — ชนิดสัญญา · ชนิด+event (concat) · งวดผ่อน
+    // ⚠️ TODO(NetSuite): ชื่อ field id เป็น placeholder · รอ NetSuite ยืนยัน custom field id จริง (ข้อมูลพร้อมแล้วใน hdr)
+    custbody_facility_type:  facilityKind(hdr.data.source_type ?? ''),  // เช่น "LOAN"
+    custbody_facility_event: hdr.data.source_type,                       // เช่น "LOAN_DRAWDOWN" (facility + event)
+    custbody_period:         hdr.data.source_period ?? null,             // งวดผ่อน (null ถ้าไม่ใช่รายงวด เช่น LG off-balance)
     custbody_chasis: entity.chassis_no,
     // Migration 0049-0051 — Financial Segment fields per MoM §6 + meeting transcript
     // Cascade: MA (Subsidiary, RPT) → CA (Class) → Transaction (Department, Location)
