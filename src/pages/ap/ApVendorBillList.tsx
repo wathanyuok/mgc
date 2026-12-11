@@ -54,13 +54,26 @@ export function ApVendorBillList() {
         .order('created_at', { ascending: false })
         .limit(2000);
       if (error) throw error;
-      return (data ?? []) as VendorBill[];
+      const list = (data ?? []) as VendorBill[];
+      // แยก lease ย่อย (hp/lease/other) — ดึง leases.mode มาแปะ (facility_code = 'LEASE' รวมทั้ง 3)
+      const leaseIds = [...new Set(list.filter((b) => b.facility_code === 'LEASE').map((b) => b.facility_id))];
+      if (leaseIds.length) {
+        const { data: ls } = await supabase.from('leases').select('id, mode').in('id', leaseIds);
+        const modeMap = new Map(((ls ?? []) as any[]).map((l) => [l.id, l.mode]));
+        for (const b of list) if (b.facility_code === 'LEASE') (b as any).lease_mode = modeMap.get(b.facility_id) ?? null;
+      }
+      return list;
     },
   });
 
+  // Type ที่แสดง — LEASE แตกเป็น HP / Leasing / Lease Other ตาม leases.mode
+  const LEASE_MODE_LABEL: Record<string, string> = { hp: 'HP', lease: 'Leasing', other: 'Lease Other' };
+  const subType = (b: VendorBill) =>
+    b.facility_code === 'LEASE' ? (LEASE_MODE_LABEL[(b as any).lease_mode] ?? 'LEASE') : b.facility_code;
+
   // ชนิดสัญญา (Type) ที่มีอยู่จริงในรายการ — ใช้เติม dropdown
   const typeOptions = useMemo(
-    () => [...new Set(bills.map((b) => b.facility_code).filter(Boolean))].sort(),
+    () => [...new Set(bills.map((b) => subType(b)).filter(Boolean))].sort(),
     [bills],
   );
 
@@ -69,7 +82,7 @@ export function ApVendorBillList() {
     return bills.filter((b) =>
       (!statusFilter || (statusFilter === 'failed' ? b.sync_status === 'failed' : b.status === statusFilter)) &&
       (!paymentFilter || b.payment_method === paymentFilter) &&
-      (!typeFilter || b.facility_code === typeFilter) &&
+      (!typeFilter || subType(b) === typeFilter) &&
       (!dueFrom || (b.due_date ?? '') >= dueFrom) &&
       (!dueTo || (b.due_date ?? '') <= dueTo) &&
       (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
@@ -288,7 +301,7 @@ export function ApVendorBillList() {
                           onChange={() => toggle(b.id)} />
                       </td>
                       <td className="tabular-nums font-medium">{b.bill_no ?? '—'}</td>
-                      <td><Badge variant="default">{b.facility_code}</Badge></td>
+                      <td><Badge variant="default">{subType(b)}</Badge></td>
                       <td>{b.contract_no ?? '—'}</td>
                       <td className="text-center tabular-nums">{b.period}</td>
                       <td>{fmtDate(b.due_date)}</td>
