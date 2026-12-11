@@ -1322,6 +1322,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                     {form.schedule_mode === 'bmw' && <ThTip align="right">Curtailment</ThTip>}
                     <ThTip align="right">Interest Rate</ThTip>
                     <ThTip align="right">Interest</ThTip>
+                    <ThTip align="right">Total Payment</ThTip>
                     <ThTip align="right">Principal Balance</ThTip>
                     <ThTip align="right">Interest Balance</ThTip>
                     <ThTip>Bank</ThTip>
@@ -1387,12 +1388,14 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                           <>
                             {/* แก้ตารางเอง: ดอก / เงินต้นคงเหลือ (ไหลต่อเนื่อง) / ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) */}
                             <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.interest * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', v)} /></td>
+                            <td className="text-right tabular-nums font-medium">{fmtMoney((r.interest || 0) + (r.curtailAmount || 0))}</td>
                             <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.principalBalance * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'principalBalance', v)} /></td>
                             <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.interestBalance * 100) / 100} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', Math.round(((r.interestBalance + r.interest) - v) * 100) / 100)} /></td>
                           </>
                         ) : (
                           <>
                             <td className="text-right tabular-nums">{fmtMoney(r.interest)}</td>
+                            <td className="text-right tabular-nums font-medium">{(r.interest || 0) + (r.curtailAmount || 0) > 0.005 ? fmtMoney((r.interest || 0) + (r.curtailAmount || 0)) : '—'}</td>
                             <td className="text-right tabular-nums font-medium">{fmtMoney(r.principalBalance)}</td>
                             <td className="text-right tabular-nums">{fmtMoney(r.interestBalance)}</td>
                           </>
@@ -1443,7 +1446,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                               ? <div className="w-28 ml-auto"><NumInput value={round2(amt)} decimals={2} onChange={(v: number) => setChassisCurtail(r.period, c.chassis_no, v)} /></div>
                               : fmtMoney(amt)}
                           </td>
-                          <td colSpan={2}></td>
+                          <td colSpan={3}></td>
                           <td className="text-right tabular-nums" title="ยอดคงเหลือของคันนี้หลังงวดนี้">{fmtMoney(outstanding < 0.005 ? 0 : outstanding)}</td>
                           <td></td>
                           <td className="text-xs whitespace-nowrap">
@@ -1483,6 +1486,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                     )}
                     <td />
                     <td className="text-right tabular-nums">{fmtMoney(totalInt)}</td>
+                    <td className="text-right tabular-nums">{fmtMoney(totalInt + totalCurtail)}</td>
                     <td />
                     <td />
                     <td />
