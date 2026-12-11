@@ -211,7 +211,6 @@ export function ClassificationCard({
             value={klass ?? inherited?.klass}
             editable={!disabled}
             onPick={() => setPicker('class')}
-            inherited={level === 'transaction' && !klass}
           />
         )}
 
