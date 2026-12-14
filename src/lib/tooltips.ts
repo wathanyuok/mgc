@@ -474,7 +474,7 @@ export const TOOLTIPS: Record<string, string> = {
   "RATE": "อัตราดอกเบี้ย / คิดลด ของเวอร์ชันนั้น",
   "GAIN/(LOSS)": "กำไร/(ขาดทุน) จากการ Re-measurement — ผลต่างที่ลงกำไรขาดทุน (วงเล็บ = ขาดทุน)",
   "EVENT": "เหตุการณ์ในประวัติสัญญา — สร้างสัญญา / Roll Over / ปิดก่อนกำหนด (Rebate)",
-  "TRANSFER DATE": "วันที่โอนทรัพย์สิน (ROU → PPE / IP / Sale / OL / PPE → IP) — ใช้เป็น cut-off สำหรับค่าเสื่อมและ JE",
+  "TRANSFER DATE": "วันที่โอนทรัพย์สิน (ROU → PPE / IP / OL / PPE → IP) — ใช้เป็น cut-off สำหรับค่าเสื่อมและ JE",
   "CARRYING AMOUNT": "มูลค่าตามบัญชี ณ วันที่โอน (NBV) = Gross Asset − Accumulated Depreciation",
   "COMPONENT": "องค์ประกอบของยอดที่ต้องชำระเมื่อปิดก่อนกำหนด — เงินต้น (ไม่ลด) · ดอกเบี้ยที่เหลือ (ลดได้) · VAT ที่เหลือ (ลดได้)",
   "REBATE %": "เปอร์เซ็นต์ส่วนลดที่ธนาคารให้ — ใช้กับดอกเบี้ยและ VAT · เงินต้นไม่ลด",
@@ -515,7 +515,7 @@ export const TOOLTIPS: Record<string, string> = {
 
   // ─── Lease — IFRS 16 ROU / Asset Transfer ───────────────
   "ROU USEFUL LIFE": "อายุการใช้งานของ ROU Asset (เดือน) เพื่อตัดค่าเสื่อมแบบเส้นตรง — อาจไม่เท่ากับอายุภาระหนี้ (Lease Liability) · เว้นว่าง = เท่าอายุสัญญา",
-  "SCENARIO": "รูปแบบการโอนเปลี่ยนประเภทสินทรัพย์ ROU: ROU→PPE / IP / รอขาย / Operating Lease หรือ PPE→IP",
+  "SCENARIO": "รูปแบบการโอนเปลี่ยนประเภทสินทรัพย์ ROU: ROU→PPE / IP / Operating Lease (ให้เช่าต่อ) หรือ PPE→IP",
   "มูลค่าโอน — NBV (บาท)": "มูลค่าตามบัญชี (Net Book Value) ที่จะโอน = ROU ตั้งต้น − ค่าเสื่อมสะสมที่ Post แล้ว",
 
   // ─── Loan — payment timing / prepayment / modify ──────────────────

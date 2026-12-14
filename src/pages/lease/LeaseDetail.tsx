@@ -93,7 +93,6 @@ const HP_GL = {
   // Asset Transfer targets
   ppe: { code: '1391111', name: 'ยานพาหนะ' },
   investmentProperty: { code: '1381101', name: 'อสังหาริมทรัพย์เพื่อการลงทุน-ที่ดิน' },
-  assetHeldForSale: { code: '1152101', name: 'ยานพาหนะให้เช่ารอการขาย' },
   olAsset: { code: '1391112', name: 'ยานพาหนะเพื่อเช่า' },
   cash: { code: '1001201', name: 'C/A - BBL#181-3-11063-0' },
 };
@@ -167,11 +166,10 @@ function resolveLeaseGL(cards: AcctCard[], mode?: 'hp' | 'lease' | 'other'): Rec
   return out;
 }
 
-// Asset Transfer — 5 scenarios.
+// Asset Transfer — scenarios (ตาม meeting: ROU → PPE / IP / ให้เช่าต่อ · "รอขาย" ตัดออก ไม่มีใน requirement)
 const ASSET_TRANSFERS = [
   { key: 'ROU_PPE', label: 'ROU → PPE (Owned Asset)', when: 'ครบสัญญาเช่า แล้วซื้อต่อ', from: 'ROU Asset', to: 'PPE (Owned Asset)', drGl: 'ppe', crGl: 'asset' },
   { key: 'ROU_IP', label: 'ROU → Investment Property (IP)', when: 'เปลี่ยนวัตถุประสงค์เป็นปล่อยให้เช่า', from: 'ROU Asset', to: 'Investment Property', drGl: 'investmentProperty', crGl: 'asset' },
-  { key: 'ROU_HELD_SALE', label: 'ROU → Asset Held for Sale (รอขาย)', when: 'หยุดเช่า ตั้งใจขาย', from: 'ROU Asset', to: 'Asset Held for Sale', drGl: 'assetHeldForSale', crGl: 'asset' },
   { key: 'ROU_OL', label: 'ROU → Operating Lease (ให้เช่าต่อ)', when: 'เปลี่ยนเป็นการ sublease', from: 'ROU Asset', to: 'Operating Lease Asset', drGl: 'olAsset', crGl: 'asset' },
   { key: 'PPE_IP', label: 'PPE → Investment Property', when: 'เปลี่ยนวัตถุประสงค์ Owned → ให้เช่า', from: 'PPE (Owned Asset)', to: 'Investment Property', drGl: 'investmentProperty', crGl: 'ppe' },
 ] as const;
