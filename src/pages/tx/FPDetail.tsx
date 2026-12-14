@@ -6,7 +6,7 @@ import { subsidiaryOfCa } from '@/lib/scope-filter';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, FileText, Plus, RefreshCw, Repeat2, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, FileText, Plus, Repeat2, Save, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
@@ -676,7 +676,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
         .eq('status', 'Posted')
         .eq('is_reversal', false);
       if (existing && existing.length > 0) {
-        throw new Error(`JE มีอยู่แล้ว: ${existing[0].je_number} — กด Regenerate ถ้าจะแทนที่`);
+        throw new Error(`JE มีอยู่แล้ว: ${existing[0].je_number} — กลับรายการ (Reverse) ใบเดิมก่อน ถ้าจะลงใหม่`);
       }
 
       await buildAndPostDrawdownJE(id, form, totalInv, totalAp);
@@ -690,41 +690,6 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       qc.invalidateQueries({ queryKey: ['je-list'] });
       setForm((f) => ({ ...f, status: 'Active' }));
       toast.success('✓ Posted Drawdown JE · Status → Active');
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
-
-  // ── Regenerate JE: reverse all active + post fresh ──
-  const regenerateJE = useMutation({
-    mutationFn: async () => {
-      if (!id) throw new Error('Save Floor Plan ก่อน Regenerate JE');
-      // สร้างใบสำคัญใหม่ = กลับรายการของเดิมแล้วลงใหม่ · ทำกับสัญญาที่ปิดไปแล้วไม่ได้
-      if (!lock.canPostJE) throw new Error(`สัญญาสถานะ ${form.status} — สร้างใบสำคัญใหม่ไม่ได้`);
-      if (form.status !== 'Approved' && form.status !== 'Active') {
-        throw new Error(`สร้างใบสำคัญใหม่ได้เฉพาะสัญญาที่ยังใช้งานอยู่ — สถานะปัจจุบัน: "${form.status}"`);
-      }
-      if (chassis.length === 0) throw new Error('เพิ่ม Chassis ก่อน Regenerate JE');
-      const totalInv = chassis.reduce((s, c) => s + (c.amount || 0), 0);
-      const totalAp = totalInv;
-      if (totalAp <= 0) throw new Error('Chassis ต้องมียอดทุนมากกว่า 0');
-
-      const { data: actives } = await supabase
-        .from('journal_entries')
-        .select('id')
-        .eq('source_type', 'FP_DRAWDOWN')
-        .eq('source_id', id)
-        .eq('status', 'Posted')
-        .eq('is_reversal', false);
-      for (const je of actives ?? []) {
-        await reverseJE(je.id, 'user');
-      }
-
-      await buildAndPostDrawdownJE(id, form, totalInv, totalAp);
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['fp-je', id] });
-      qc.invalidateQueries({ queryKey: ['je-list'] });
-      toast.success('✓ Regenerated Journal Entry');
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -1172,17 +1137,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
           fpJEs={fpJEs ?? []}
           hasActiveJE={hasActiveJE}
           onPost={() => postDrawdownJE.mutate()}
-          onRegenerate={() => {
-            // ถามก่อน — ปุ่มนี้กลับรายการใบสำคัญเดิมทั้งหมดแล้วลงใหม่ ไม่ใช่การกดเล่นๆ
-            const ok = confirm(
-              `สร้างใบสำคัญวันเบิกเงินใหม่?\n\n` +
-              `ระบบจะกลับรายการใบสำคัญเดิมทั้งหมดของสัญญานี้ แล้วลงใหม่ตามข้อมูลรถล่าสุด\n` +
-              `ยอดใหม่ = ${fmtMoney(chassisSum)} บาท`,
-            );
-            if (ok) regenerateJE.mutate();
-          }}
           posting={postDrawdownJE.isPending}
-          regenerating={regenerateJE.isPending}
           fpId={id}
           fpStatus={form.status}
           rateCards={form.rate_cards as RateCard[]}
@@ -2120,7 +2075,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
   );
 }
 
-// ====== Chassis tab WRAPPER — 3 sub-tabs + Workflow + Regenerate JE + JE list ======
+// ====== Chassis tab WRAPPER — 3 sub-tabs + Workflow + Post JE + JE list ======
 function ChassisWithBillsTab({
   chassis,
   onChangeChassis,
@@ -2131,9 +2086,7 @@ function ChassisWithBillsTab({
   fpJEs,
   hasActiveJE,
   onPost,
-  onRegenerate,
   posting,
-  regenerating,
   fpId,
   fpStatus,
   rateCards,
@@ -2152,9 +2105,7 @@ function ChassisWithBillsTab({
   fpJEs: any[];
   hasActiveJE: boolean;
   onPost: () => void;
-  onRegenerate: () => void;
   posting: boolean;
-  regenerating: boolean;
   fpId: string | undefined;
   fpStatus: string;
   rateCards: RateCard[];
@@ -2196,12 +2147,12 @@ function ChassisWithBillsTab({
       {sub === 'arbill' && <ArBillSubTab arBills={arBills} onChange={onChangeAr} />}
       {sub === 'rental' && <RentalUnitSubTab chassis={chassis} rateCards={rateCards} effRate={effRate} startDate={startDate} maturityDate={maturityDate} />}
 
-      {/* ── Post / Regenerate JE buttons — แสดงเฉพาะ Chassis sub-tab (Rental = report view) ── */}
+      {/* ── Post JE button — แสดงเฉพาะ Chassis sub-tab (Rental = report view) · มี JE แล้ว = disabled (reverse ก่อน) ── */}
       {sub === 'chassis' && (
         <div className="mt-4 flex justify-between items-center">
           <div className="text-xs italic">
             {hasActiveJE ? (
-              <span className="text-muted">💡 มี JE Posted แล้ว — กด Regenerate เพื่อ reverse + post ใหม่ตามข้อมูลล่าสุด</span>
+              <span className="text-muted">💡 มี JE Posted แล้ว — ถ้าจะลงใหม่ ให้กลับรายการ (Reverse) ใบเดิมก่อน แล้วค่อยกดลงบัญชีอีกครั้ง</span>
             ) : (() => {
               // แสดงเหตุผลที่ปุ่มยังกดไม่ได้ให้เห็นเลย (tooltip บนปุ่ม disabled ไม่ขึ้นในหลายเบราว์เซอร์)
               const reason = !fpId
@@ -2216,45 +2167,30 @@ function ChassisWithBillsTab({
                 : <span className="text-muted">💡 JE ยังไม่ได้โพสต์ — กด Post เพื่อสร้าง JE Drawdown</span>;
             })()}
           </div>
-          {hasActiveJE ? (
-            <Button
-              onClick={onRegenerate}
-              disabled={!fpId || regenerating || chassis.length === 0}
-              title={
-                !fpId
-                  ? 'Save Floor Plan ก่อน'
+          {/* ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element) */}
+          {/* มี JE แล้ว → ปุ่ม Post disabled · ต้องกลับรายการ (Reverse) ใบเดิมก่อนถึงจะลงใหม่ได้ (เหมือนหน้าอื่น) */}
+          <span
+            className="inline-block"
+            title={
+              !fpId
+                ? 'บันทึก Floor Plan ก่อน'
+                : !(fpStatus === 'Approved' || fpStatus === 'Active')
+                  ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
                   : chassis.length === 0
-                    ? 'เพิ่ม Chassis ก่อน'
-                    : 'Reverse JE ปัจจุบัน + สร้างใหม่จากข้อมูลล่าสุด'
-              }
-              className="bg-gray-700 text-white border-gray-700 hover:bg-gray-800 disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${regenerating ? 'animate-spin' : ''}`} />
-              {regenerating ? 'Regenerating...' : 'Regenerate Journal Entry'}
-            </Button>
-          ) : (
-            // ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element)
-            <span
-              className="inline-block"
-              title={
-                !fpId
-                  ? 'บันทึก Floor Plan ก่อน'
-                  : !(fpStatus === 'Approved' || fpStatus === 'Active')
-                    ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
-                    : chassis.length === 0
-                      ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
+                    ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
+                    : hasActiveJE
+                      ? 'มี JE แล้ว — กลับรายการ (Reverse) ใบเดิมก่อน ถ้าจะลงใหม่'
                       : 'ลงบัญชีวันเบิกเงิน แล้วเปลี่ยนสถานะเป็น Active'
-              }
+            }
+          >
+            <Button
+              variant="primary"
+              onClick={onPost}
+              disabled={!fpId || posting || chassis.length === 0 || hasActiveJE || !(fpStatus === 'Approved' || fpStatus === 'Active')}
             >
-              <Button
-                variant="primary"
-                onClick={onPost}
-                disabled={!fpId || posting || chassis.length === 0 || !(fpStatus === 'Approved' || fpStatus === 'Active')}
-              >
-                📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
-              </Button>
-            </span>
-          )}
+              📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
+            </Button>
+          </span>
         </div>
       )}
 
