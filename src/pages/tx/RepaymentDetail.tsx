@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput } from '@/components/ui';
 import { fmtMoney, fmtDateISO} from '@/lib/format';
 import { createJE, postJE } from '@/lib/je';
+import { facilitiesMissingDrawdown } from '@/lib/drawdown-guard';
 import {
   principalGLFor, accruedSourceTypeFor, ACCRUED_INTEREST_GL, interestExpenseGLFor,
 } from '@/lib/repayment-gl';
@@ -1157,7 +1158,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (totals.total <= 0) throw new Error('กรอกยอดที่ตัดชำระก่อน — ยอดรวมต้องมากกว่า 0');
 
       // สัญญาปลายทางต้อง Active ก่อนจึงตัดชำระจริงได้ — กันตัดชำระสัญญาที่ยัง Draft/รออนุมัติ
-      const [facTable] = FACILITY_TABLE[header.facility_type] ?? ['', ''];
+      const [facTable, noCol] = FACILITY_TABLE[header.facility_type] ?? ['', ''];
       if (facTable && allocatedFacilityIds.length > 0) {
         const { data: facs } = await supabase.from(facTable).select('status').in('id', allocatedFacilityIds as string[]);
         const notActive = [...new Set((facs ?? [])
@@ -1166,6 +1167,18 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         if (notActive.length > 0) {
           throw new Error(`ตัดชำระไม่ได้ — สัญญาปลายทางยังไม่มีผล (${notActive.join(', ')}) · ต้องอนุมัติให้สัญญา Active ก่อนจึงลงบัญชีตัดชำระได้`);
         }
+      }
+
+      // drawdown guard — เงินต้นล้างหนี้สินที่ตั้งตอนเบิก → ต้องลงบัญชีวันเบิกเงินก่อน
+      //   เฉพาะชนิดที่มี drawdown (Loan/PN/FP/TR/Lease/HP) · OD/LG/LC/FXF ข้ามเอง
+      const missingDrawdown = await facilitiesMissingDrawdown(header.facility_type, allocatedFacilityIds as string[]);
+      if (missingDrawdown.length > 0) {
+        let labels: string[] = missingDrawdown;
+        if (facTable && noCol) {
+          const { data: rows } = await supabase.from(facTable).select(`id, ${noCol}`).in('id', missingDrawdown);
+          labels = (rows ?? []).map((r: any) => r[noCol] ?? r.id);
+        }
+        throw new Error(`ตัดชำระไม่ได้ — ยังไม่ได้ลงบัญชีวันเบิกเงิน: ${labels.join(', ')} · ต้องลงบัญชีวันเบิกเงิน (drawdown) ก่อนจึงลงบัญชีตัดชำระได้`);
       }
 
       const rid = await persist();
