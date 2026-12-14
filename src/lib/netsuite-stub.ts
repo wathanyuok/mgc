@@ -232,6 +232,18 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
   // BR-SEG-05 — แปลง internal id → netsuite_*_id ก่อนส่ง (NetSuite รู้จักเฉพาะรหัสฝั่งตัวเอง)
   const nsSeg = await toNetSuiteSegmentIds(entity);
 
+  // ใบกลับรายการ (F5) — หาเลขใบเดิมที่ถูกกลับ เพื่อให้ NS แยกออกจาก JE ปกติ/Repayment
+  //   (ใบเดิมชี้ใบกลับผ่าน reversed_by_je_id → query ย้อนกลับ) · ส่ง tranid ถ้ามี ไม่งั้น je_number
+  let reversalOf: string | null = null;
+  if (hdr.data.is_reversal) {
+    const { data: origRow } = await supabase
+      .from('journal_entries')
+      .select('je_number, netsuite_tranid')
+      .eq('reversed_by_je_id', hdr.data.id)
+      .maybeSingle();
+    reversalOf = (origRow as any)?.netsuite_tranid ?? (origRow as any)?.je_number ?? null;
+  }
+
   // Build NetSuite payload (SuiteTalk REST shape — aligned with GL Opening Account template V01R00_01)
   // Template column order: External ID · Date · Reverse Date · Currency · Exchange Rate · Memo (Main) ·
   //                       Subsidiary · Account · Debit · Credit · Name (Entity) · Location · Profit/Cost ·
@@ -267,6 +279,9 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     custbody_gljv_ll_trans_source: (hdr.data as any).facility_types?.code ?? facilityKind(hdr.data.source_type ?? ''),
     custbody_gljv_ll_trans_type:   hdr.data.source_type,                       // Transaction Type — source_type (code) เช่น "LOAN_DRAWDOWN" (ดู TODO b)
     custbody_gljv_ll_period_no:    hdr.data.source_period ?? null,             // Period — งวดผ่อน (null ถ้าไม่ใช่รายงวด เช่น LG off-balance)
+    // F5 Reverse flag — แยกใบกลับรายการออกจาก JE ปกติ/Repayment (trans_type ของใบกลับ = เหมือนใบเดิม จึงต้องมี flag นี้)
+    custbody_gljv_ll_is_reversal:  hdr.data.is_reversal ?? false,              // เป็นใบกลับรายการไหม (T/F)
+    custbody_gljv_ll_reversal_of:  reversalOf,                                 // กลับใบไหน — เลขใบเดิม (tranid/je_number) · null ถ้าไม่ใช่ใบกลับ
     custbody_chasis: entity.chassis_no,
     // Migration 0049-0051 — Financial Segment fields per MoM §6 + meeting transcript
     // Cascade: MA (Subsidiary, RPT) → CA (Class) → Transaction (Department, Location)
