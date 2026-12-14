@@ -220,7 +220,7 @@ async function toNetSuiteSegmentIds(e: {
 export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuiteSyncResult> {
   const startMs = Date.now();
   const [hdr, lines] = await Promise.all([
-    supabase.from('journal_entries').select('*').eq('id', jeId).single(),
+    supabase.from('journal_entries').select('*, facility_types(code)').eq('id', jeId).single(),
     supabase.from('je_lines').select('*').eq('je_id', jeId).order('line_no'),
   ]);
   if (hdr.error) throw hdr.error;
@@ -255,11 +255,17 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     // Custom body fields — match GL template column names (NetSuite uses 'Chasis' — typo preserved
     // for direct mapping with template import logic per NetSuite admin)
     custbody_facility_no: entity.facility_no,
-    // NetSuite ขอเพิ่ม 3 field — ชนิดสัญญา · ชนิด+event (concat) · งวดผ่อน
-    // ⚠️ TODO(NetSuite): ชื่อ field id เป็น placeholder · รอ NetSuite ยืนยัน custom field id จริง (ข้อมูลพร้อมแล้วใน hdr)
-    custbody_facility_type:  facilityKind(hdr.data.source_type ?? ''),  // เช่น "LOAN"
-    custbody_facility_event: hdr.data.source_type,                       // เช่น "LOAN_DRAWDOWN" (facility + event)
-    custbody_period:         hdr.data.source_period ?? null,             // งวดผ่อน (null ถ้าไม่ใช่รายงวด เช่น LG off-balance)
+    // NetSuite เพิ่ม 3 field (F4 spec: Transaction Source / Transaction Type / Period) — field id ยืนยันแล้ว
+    //   ⚠️ TODO(value): ยังรอ NetSuite เคลียร์ "ค่า" 2 จุดก่อน format สุดท้าย —
+    //   (a) trans_source: ตอนนี้ส่ง facilityKind = "LOAN"/"PN"/"HP"... (ชนิดสัญญา 11 แบบ)
+    //       แต่ NS ยกตัวอย่าง "Loan"/"Lease" (โมดูล 2 แบบ) → ถ้า NS ต้องการระดับโมดูล ต้อง map facility→module
+    //   (b) trans_type: ส่ง source_type เป็น code ("LOAN_DRAWDOWN") แต่ NS ยกตัวอย่างไทย ("P/N เบิกเงิน")
+    //       → รอยืนยันว่ารับ code ได้ หรือต้อง map เป็นคำไทยก่อนส่ง
+    // Transaction Source — facility type: อ่านจาก column facility_type_id (0173) ที่ trigger populate ให้
+    //   fallback เป็น facilityKind(source_type) เผื่อแถวเก่า/ยังไม่ backfill หรือ source ที่ map ไม่ได้ (REPAYMENT ฯลฯ)
+    custbody_gljv_ll_trans_source: (hdr.data as any).facility_types?.code ?? facilityKind(hdr.data.source_type ?? ''),
+    custbody_gljv_ll_trans_type:   hdr.data.source_type,                       // Transaction Type — source_type (code) เช่น "LOAN_DRAWDOWN" (ดู TODO b)
+    custbody_gljv_ll_period_no:    hdr.data.source_period ?? null,             // Period — งวดผ่อน (null ถ้าไม่ใช่รายงวด เช่น LG off-balance)
     custbody_chasis: entity.chassis_no,
     // Migration 0049-0051 — Financial Segment fields per MoM §6 + meeting transcript
     // Cascade: MA (Subsidiary, RPT) → CA (Class) → Transaction (Department, Location)
