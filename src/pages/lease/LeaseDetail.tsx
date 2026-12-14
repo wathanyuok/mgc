@@ -3731,8 +3731,10 @@ export function LeaseDetail({
           </div>
           {(() => {
             const sc = ASSET_TRANSFERS.find((s) => s.key === transferKey)!;
-            const drGl = (HP_GL as any)[sc.drGl];
-            const crGl = (HP_GL as any)[sc.crGl];
+            // ต้องตรงกับ mutation assetTransfer — บัญชี ROU (asset) ใช้ชุดตาม mode (Lease=1431104 · HP=1431106)
+            // เดิม preview hardcode HP_GL → โชว์ 1431106 ผิดสำหรับ Leasing/Lease Other (แต่ JE จริงลงถูก)
+            const drGl = (GL as any)[sc.drGl] ?? (HP_GL as any)[sc.drGl];
+            const crGl = (GL as any)[sc.crGl] ?? (HP_GL as any)[sc.crGl];
             return (
               <div className="rounded border border-line bg-soft p-3">
                 <div className="text-xs font-semibold text-muted uppercase mb-1">JE Preview</div>
