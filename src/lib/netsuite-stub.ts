@@ -239,7 +239,8 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
   //                       Project · Internal Adjustment · Memo Line
   const payload = {
     externalid: `LL-${hdr.data.je_number}`,
-    tranid: hdr.data.je_number,
+    // tranid (ENTRY NO. / document no.) — NetSuite gen อัตโนมัติ (Auto Running No.) · ไม่ต้องส่ง
+    //   เก็บค่าที่ NS ส่งกลับไว้ที่ journal_entries.netsuite_tranid (migration 0174)
     trandate: hdr.data.je_date,
     // Reverse Date — intentionally OMITTED. NetSuite's Reverse Date triggers auto-reverse on a future date,
     // but our system creates reversal JEs explicitly (see reverseJE() in lib/je.ts). Sending Reverse Date
@@ -291,10 +292,12 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
   let responseStatus = 200;
   let errorMessage: string | null = null;
   let mockNsId = '';
+  let mockNsTranid = '';  // ENTRY NO. ที่ NS gen กลับมา (stub mock — ของจริง NS จะส่งมาใน response)
   try {
     await new Promise((r) => setTimeout(r, 400)); // simulate network latency
     mockNsId = `NS-JE-${Date.now()}`;
-    console.log(`✅ [NetSuite Stub] Created with ID: ${mockNsId}`);
+    mockNsTranid = `JVLL${String(new Date().getFullYear()).slice(2)}${String(Date.now()).slice(-8)}`;
+    console.log(`✅ [NetSuite Stub] Created with ID: ${mockNsId} · tranid: ${mockNsTranid}`);
   } catch (e: any) {
     syncStatus = 'failed';
     responseStatus = 500;
@@ -324,7 +327,7 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
       triggered_by: u?.user?.email ?? u?.user?.id ?? 'unknown',
       request_payload: payload,
       response_status: responseStatus,
-      response_body: { netsuite_je_id: mockNsId },
+      response_body: { netsuite_je_id: mockNsId, netsuite_tranid: mockNsTranid },
       netsuite_je_id: mockNsId,
       sync_status: syncStatus,
       error_message: errorMessage,
@@ -347,6 +350,7 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     .from('journal_entries')
     .update({
       netsuite_je_id: mockNsId,
+      netsuite_tranid: mockNsTranid,   // ENTRY NO. ที่ NS gen กลับมา (0174)
       netsuite_synced_at: synced_at,
       sync_status: 'synced',
     })

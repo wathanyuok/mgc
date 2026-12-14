@@ -1026,6 +1026,8 @@ export interface JournalEntry {
   is_reversal: boolean;
   remark: string | null;
   netsuite_je_id: string | null;
+  /** ENTRY NO. / document no. ที่ NetSuite gen กลับมา (Auto Running No.) — migration 0174 · ต่างจาก netsuite_je_id (internal id) */
+  netsuite_tranid: string | null;
   netsuite_synced_at: string | null;
   /**
    * สถานะการส่งข้อมูลเข้า NetSuite — ค่าว่างคือยังไม่เคยส่ง (คอลัมน์ไม่มีค่าตั้งต้น)
