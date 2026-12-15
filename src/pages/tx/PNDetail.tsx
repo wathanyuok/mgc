@@ -29,6 +29,7 @@ import { ApprovalActions, ApprovalNote, PENDING_STATUS, filterStatusOptions, bui
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
 import { buildPNSchedule, accruedInterest, totalInterest, totalDays } from '@/lib/pn-schedule';
+import { checkRollover, isRolloverMaxedByTimes, maxRolloverMaturityISO } from '@/lib/rollover-guard';
 import { ReconcileTab, type ReconcileScheduleRow } from '@/components/tx/ReconcileTab';
 import { createJE, postJE } from '@/lib/je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
@@ -540,31 +541,22 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
   });
 
-  // Roll Over validation
+  // Roll Over validation — แบบ A (per-note tenor): ตั๋วใหม่เกิด = maturity ตั๋วเดิม
   const rolloverValidation = useMemo(() => {
-    if (!rolloverContext) return { canRollover: true, errors: [] as string[], warnings: [] as string[] };
-    const errors: string[] = [];
-    const warnings: string[] = [];
-    const newCount = rolloverContext.rolloverCount + 1;
-
-    if (rolloverContext.rollover_max_times != null && newCount > rolloverContext.rollover_max_times) {
-      errors.push(`เกิน Maximum Roll Over (${rolloverContext.rollover_max_times} ครั้ง จาก CA)`);
-    }
-    if (rolloverContext.rollover_max_days && rolloverNew.new_maturity) {
-      const start = new Date(rolloverContext.originalTxDate);
-      const end = new Date(rolloverNew.new_maturity);
-      const days = Math.round((end.getTime() - start.getTime()) / 86400000);
-      if (days > rolloverContext.rollover_max_days) {
-        errors.push(`อายุรวม ${days} วัน เกินจำกัด ${rolloverContext.rollover_max_days} วัน (จาก CA)`);
-      } else if (days > rolloverContext.rollover_max_days * 0.9) {
-        warnings.push(`อายุรวม ${days} วัน ใกล้เพดาน ${rolloverContext.rollover_max_days} วัน`);
-      }
-    }
-    return { canRollover: errors.length === 0, errors, warnings, newCount };
-  }, [rolloverContext, rolloverNew.new_maturity]);
+    if (!rolloverContext) return { canRollover: true, errors: [] as string[], warnings: [] as string[], newCount: 1 };
+    const newTermDays = form.maturity_date && rolloverNew.new_maturity
+      ? diffDaysISO(form.maturity_date, rolloverNew.new_maturity)
+      : null;
+    return checkRollover({
+      chainCount: rolloverContext.rolloverCount,
+      newTermDays,
+      limits: { max_times: rolloverContext.rollover_max_times, max_days: rolloverContext.rollover_max_days },
+    });
+  }, [rolloverContext, rolloverNew.new_maturity, form.maturity_date]);
   // ปุ่ม Roll Over ปิดเมื่อ CA กำหนดจำนวนครั้งสูงสุดแล้วถึงเพดาน (รวมกรณี max = 0)
-  const pnRolloverMaxed = rolloverContext?.rollover_max_times != null
-    && (rolloverContext.rolloverCount + 1) > rolloverContext.rollover_max_times;
+  const pnRolloverMaxed = isRolloverMaxedByTimes(rolloverContext?.rolloverCount ?? 0, rolloverContext?.rollover_max_times ?? null);
+  // Maturity ใหม่สูงสุดที่เลือกได้ = maturity เดิม + max_days (per-note)
+  const rolloverMaxMaturity = maxRolloverMaturityISO(form.maturity_date, rolloverContext?.rollover_max_days ?? null);
 
   // Auto-suggest new name based on count
   useEffect(() => {
@@ -1037,11 +1029,20 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <Tr
                   label="Maturity Date ใหม่"
                   value={
-                    <Input
-                      type="date"
-                      value={rolloverNew.new_maturity}
-                      onChange={(e) => setRolloverNew((s) => ({ ...s, new_maturity: e.target.value }))}
-                    />
+                    <div>
+                      <Input
+                        type="date"
+                        value={rolloverNew.new_maturity}
+                        min={form.maturity_date ?? undefined}
+                        max={rolloverMaxMaturity ?? undefined}
+                        onChange={(e) => setRolloverNew((s) => ({ ...s, new_maturity: e.target.value }))}
+                      />
+                      {rolloverMaxMaturity && (
+                        <p className="text-xs text-muted mt-1">
+                          เลือกได้ถึง {fmtDate(rolloverMaxMaturity)} (อายุต่อใบไม่เกิน {rolloverContext?.rollover_max_days} วัน)
+                        </p>
+                      )}
+                    </div>
                   }
                 />
                 <Tr

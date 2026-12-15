@@ -13,6 +13,7 @@ import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
+import { checkRollover, isRolloverMaxedByTimes } from '@/lib/rollover-guard';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import {
   type FloorPlan,
@@ -992,7 +993,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { count, usedDays, earliestStart, max_times, max_days };
     },
   });
-  const fpRolloverMaxed = rolloverContext?.max_times != null && (rolloverContext.count ?? 0) >= rolloverContext.max_times;
+  const fpRolloverMaxed = isRolloverMaxedByTimes(rolloverContext?.count ?? 0, rolloverContext?.max_times ?? null);
 
   const rollover = useMutation({
     mutationFn: async () => {
@@ -1004,14 +1005,13 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error('Term (Days) ต้องมากกว่า 0');
       }
 
-      // Validate against CA limits
-      const ctx = rolloverContext;
-      if (ctx?.max_times != null && ctx.count >= ctx.max_times) {
-        throw new Error(`เกินจำนวน Roll Over สูงสุด (${ctx.max_times} ครั้ง) ที่กำหนดใน CA`);
-      }
-      if (ctx?.max_days != null && ctx.usedDays + rolloverNew.new_term_days > ctx.max_days) {
-        throw new Error(`รวมระยะเวลาเกิน ${ctx.max_days} วันที่ CA กำหนด — ใช้ไป ${ctx.usedDays}, ขอเพิ่ม ${rolloverNew.new_term_days}`);
-      }
+      // Validate against CA limits — แบบ A (per-note): FP ใหม่เกิดวันนี้ อายุ = new_term_days
+      const _roChk = checkRollover({
+        chainCount: rolloverContext?.count ?? 0,
+        newTermDays: rolloverNew.new_term_days,
+        limits: { max_times: rolloverContext?.max_times ?? null, max_days: rolloverContext?.max_days ?? null },
+      });
+      if (!_roChk.canRollover) throw new Error(_roChk.errors.join(' / '));
 
       // Today as new transaction date; maturity = today + new_term_days
       const today = fmtDateISO(new Date());
@@ -2031,11 +2031,10 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                   )}
                 </li>
                 <li>
-                  Maximum Term (Days):{' '}
-                  <strong>{rolloverContext.max_days ?? 'ไม่จำกัด'}</strong> วัน — ใช้ไปแล้ว{' '}
-                  <strong className="text-brand">{rolloverContext.usedDays}</strong> วัน
+                  Maximum Term ต่อใบ (Days):{' '}
+                  <strong>{rolloverContext.max_days ?? 'ไม่จำกัด'}</strong> วัน
                   {rolloverContext.max_days != null && (
-                    <> · เหลือ <strong>{Math.max(0, rolloverContext.max_days - rolloverContext.usedDays)}</strong> วัน</>
+                    <> · ตั๋วใหม่กรอก Term ได้ไม่เกินค่านี้</>
                   )}
                 </li>
               </ul>
@@ -2065,6 +2064,12 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                   onChange={(v) => setRolloverNew((r) => ({ ...r, new_term_days: v }))}
                   className="text-right tabular-nums"
                 />
+                {rolloverContext?.max_days != null && (
+                  <p className={`text-xs mt-1 ${rolloverNew.new_term_days > rolloverContext.max_days ? 'text-danger font-semibold' : 'text-muted'}`}>
+                    อายุต่อใบไม่เกิน {rolloverContext.max_days} วัน (จาก CA)
+                    {rolloverNew.new_term_days > rolloverContext.max_days && ' — เกินเพดาน!'}
+                  </p>
+                )}
               </div>
             </div>
           </div>
