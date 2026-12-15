@@ -218,6 +218,10 @@ export interface Lease {
   balloon_pattern: string | null;
   upfront_payment: number | null;
   grace_periods: number | null;
+  payment_timing?: string;  // 'arrears' (ปลายงวด) | 'advance' (ต้นงวด) — ให้เหมือน Loan
+  interest_basis?: string;  // HP: 'Monthly' (÷12 flat · default) | 'Daily' (actual/365)
+  vehicle_reg_no?: string | null;  // เลขทะเบียนรถ (HP) — optional · แก้ทีหลัง · auto-fill จาก FA — Migration 0143
+  step_phases?: { fromPeriod: number; installment: number }[] | null; // Step Payment หลายช่วง
   prepaid_periods: number | null;
   /** เงินของงวดท้ายที่จ่ายไปแล้ววันแรก — ไม่อยู่ในหนี้สิน แต่รวมในสิทธิการใช้สินทรัพย์ */
   prepaid_amount?: number | null;
@@ -228,10 +232,12 @@ export interface Lease {
   calc_interest_end: boolean;
   include_balloon_installment: boolean;
   pay_eom: boolean;
-  /** ค่าเช่าแยกตามช่วงงวด — ว่าง = เท่ากันทุกงวด */
+  /** ค่าเช่าแยกตามช่วงงวด — ว่าง = เท่ากันทุกงวด (ของเดิม · ย้ายไป step_phases แล้ว) */
   rent_steps?: { fromPeriod: number; toPeriod: number; amount: number }[] | null;
   /** ค่างวดตายตัวที่กำหนดเอง (ต่อหนึ่งงวด) — ว่าง/0 = ให้ระบบคำนวณจากเงินต้น · migration 0144 */
   installment_amount?: number | null;
+  schedule_manual?: boolean;   // แก้ตาราง Schedule Calculate เอง · migration 0136
+  schedule_overrides?: { period: number; field: string; value: number }[]; // ช่องที่พิมพ์ทับรายงวด
   schedule_snapshot?: any;     // freeze ตารางผ่อน ณ วันปิด/ต่อสัญญา · migration 0146
   acct_cards: any[];
   rollover_parent_id: string | null;
@@ -267,6 +273,7 @@ export interface PromissoryNote {
   id: string;
   name: string;
   pn_number: string | null;
+  bank_ref?: string | null;  // เลขอ้างอิงธนาคาร (match Bank Statement) — Migration 0142
   ca_id: string | null;
   finance_institution: string;
   /** FK → facility_types(id) — Migration 0075. Replaces old free-text facility_type enum. */
@@ -282,6 +289,8 @@ export interface PromissoryNote {
   status: 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | 'Roll Over' | 'Repaid' | 'Cancelled' | 'Rejected';
   remark: string | null;
   reference_transaction_id: string | null;
+  schedule_manual?: boolean;    // แก้ตารางรายงวดเอง (แบบ Loan) · migration 0130
+  schedule_overrides?: { period: number; interest?: number; principalBalance?: number }[];
   created_at: string;
   updated_at: string;
 }
@@ -296,8 +305,8 @@ export const PAYMENT_CYCLES = ['Monthly', 'Quarterly', 'Semi-Annual', 'Annual', 
 
 export interface LetterGuarantee {
   id: string;
-  lg_no: string; // Number — bank reference
-  bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0142)
+  lg_no: string; // L/G number (bank-issued)
+  bank_ref?: string | null;  // เลขอ้างอิงธนาคาร (match Bank Statement) — Migration 0142
   name: string | null; // internal name e.g. BGBBL001
   lg_type: string; // B/G | L/G | SBLC
   ca_id: string | null;
@@ -321,6 +330,8 @@ export interface LetterGuarantee {
   fee_amount: number | null;
   rollover_parent_id: string | null;
   acct_cards: any[];
+  schedule_manual?: boolean;    // แก้ตารางค่าธรรมเนียมรายงวดเอง (แบบ Loan/PN) · migration 0131
+  schedule_overrides?: { period: number; feeAmount?: number; guaranteeAmount?: number }[];
   created_at: string;
   updated_at: string;
 }
@@ -347,14 +358,13 @@ export interface FloorPlan {
   ca_id: string | null;
   finance_institution: string;
   vendor: string | null;
-  curtail_type: string | null;
   schedule_mode: 'bmw' | 'other';
+  // ประเภทรถ (Curtailment Type) — เลือกชุดลดต้นเมื่อ vendor มีหลายชุด (New/Used) · MoM บ.1635-1639
+  curtail_type?: string | null;
   // ยอดลดต้นต่อคันต่องวดที่แก้เอง (override) — ว่าง = ใช้ค่าตั้งต้น (ยอดเบิกคัน × %)
   curtail_chassis?: { period: number; chassis_no: string; amount: number }[];
   // บันทึกการลงบัญชี (JE) ลดต้นรายคัน — งวดไหน คันไหน posted แล้ว + เลข JE
   curtail_chassis_posted?: { period: number; chassis_no: string; je_id: string }[];
-  schedule_manual?: boolean;    // แก้ตารางรายงวดเอง (แบบ Loan/PN) · migration 0132
-  schedule_overrides?: { period: number; interest?: number; curtailAmount?: number; principalBalance?: number }[];
   start_date: string;
   end_date: string | null;
   transaction_date: string | null;
@@ -376,11 +386,14 @@ export interface FloorPlan {
   cap_pct: number;
   bank_ref: string | null; // Migration 0062 — bank's contract reference for Bank Statement auto-link
   po_ref?: string | null;  // Auto Gen PO — Migration 0083
+  schedule_manual?: boolean;    // แก้ตารางรายงวดเอง (แบบ Loan/PN) · migration 0132
+  schedule_overrides?: { period: number; interest?: number; curtailAmount?: number; principalBalance?: number }[];
   created_at: string;
   updated_at: string;
 }
 
-// Unified chassis row — ใช้ร่วมหลายโมดูล (ChassisSubTab · Multi-PO · MoM ข้อ 4)
+// แถว Chassis กลาง — ใช้ร่วมกันทุกโมดูลที่มี grid หลายคัน (FP / PN / Loan) ผ่าน <ChassisSubTab/>
+// โครงเดียวกับ FPChassis (ยกเว้น fk ของแต่ละโมดูล) เพื่อให้ component ตัวเดียวรองรับได้ทั้งหมด
 export interface ChassisRow {
   id: string;
   chassis_no: string;
@@ -390,8 +403,10 @@ export interface ChassisRow {
   model: string | null;
   sub_model?: string | null; // รุ่นย่อย/trim (NetSuite Inventory) — ใช้แสดงในตาราง sub-LC
   receive_date: string | null;
-  amount: number;                                 // ยอดเบิก (default = cap% × ราคารถ)
-  chassis_price?: number | null;                  // Snapshot ราคารถ ณ Lookup — ฐานคิด cap_pct
+  amount: number;                                 // ยอดเบิก (default = cap% × ราคารถ · Loan/PN ใช้ cap 100% = ราคาเต็ม)
+  /** Snapshot of chassis cost at Lookup time — basis for cap_pct (MoM §12.1) */
+  chassis_price?: number | null;
+  // MoM ข้อ 4: แยกมูลค่ารถเป็น ไม่รวม VAT / VAT (แก้ไขได้) · รวม VAT = ex + vat
   price_ex_vat?: number | null;  // ราคาไม่รวม VAT
   vat_amount?: number | null;    // VAT
   curtail_id: string | null;
@@ -400,32 +415,12 @@ export interface ChassisRow {
   original_location: string | null;
   current_location: string | null;
   location_modified_at: string | null;
-  sold_date?: string | null;                      // FR-FP-022 — วันที่รถถูกขาย
+  sold_date?: string | null;                      // FR-FP-022 — วันที่รถถูกขาย (NetSuite/manual)
   sold_source?: 'netsuite' | 'manual' | null;
 }
 
-export interface FPChassis {
-  id: string;
+export interface FPChassis extends ChassisRow {
   fp_id: string;
-  chassis_no: string;
-  po_ref?: string | null;          // Multi-PO (migration 0149)
-  invoice?: string | null;         // เลข Invoice จาก NetSuite (migration 0152)
-  price_ex_vat?: number | null;    // ราคาไม่รวม VAT
-  vat_amount?: number | null;      // VAT
-  engine_no: string | null; // เลขเครื่อง
-  model: string | null;
-  receive_date: string | null;
-  amount: number;
-  /** Snapshot of chassis cost at Lookup time — basis for cap_pct (MoM §12.1) */
-  chassis_price?: number | null;
-  curtail_id: string | null;
-  status: string;
-  sort_order: number;
-  original_location: string | null;
-  current_location: string | null;
-  location_modified_at: string | null;
-  sold_date?: string | null;                    // FR-FP-022 — วันที่รถถูกขาย (NetSuite/manual)
-  sold_source?: 'netsuite' | 'manual' | null;
 }
 
 export interface FPApBill {
@@ -473,6 +468,8 @@ export interface Overdraft {
   reference_contract: string | null;  // อ้างอิงเอกสารภายนอก (migration 0148)
   rate_cards: any[];
   acct_cards: any[];
+  schedule_manual?: boolean;    // แก้ดอกเบี้ยรายวันเอง (OD อิงยอดเดินบัญชีจริง) · migration 0133
+  schedule_overrides?: { date: string; interest: number }[]; // วันที่พิมพ์ทับดอกให้ตรงแบงก์
   created_at: string;
   updated_at: string;
 }
@@ -529,8 +526,8 @@ export interface LetterOfCredit {
   payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   lc_no: string;
-  bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0141)
   name: string | null;
+  bank_ref?: string | null;  // เลขอ้างอิงธนาคาร (match Bank Statement) — Migration 0141
   ca_id: string | null;
   finance_institution: string;
   lc_type: string; // 'LC' | 'SBLC'
@@ -548,15 +545,16 @@ export interface LetterOfCredit {
   estimated_arrival_date: string | null;
   actual_arrival_date: string | null;
   deal_of_lending_days: number;  // default 60
-  // MoM 30Sep2026 #8 — ทบทวน Logic วันที่ L/C (migration 0113)
-  departure_date: string | null;   // วันเรือออกจากต้นทาง — ใช้เป็นฐานนับวันได้
-  maturity_date: string | null;    // วันครบกำหนดจ่ายจริง — แยกจาก expiry_date
-  day_count_base: string;          // 'issue' | 'departure' · default 'issue'
+  // MoM 30Sep2026 #8 — ทบทวน Logic วันที่ L/C (ฟิลด์ใหม่ รอ Reconfirm)
+  departure_date: string | null;         // วันเรือออกจากต้นทาง — ฐานนับวันได้
+  maturity_date: string | null;          // วันครบกำหนดจ่ายจริง — แยกจาก expiry_date
+  day_count_base: string | null;         // 'issue' | 'departure'
   fee_mode: string; // 'full_term' | 'engagement_prorated'
   fee_rate: number; // %
   engagement_fee: number;
   fee_amount: number;
-  fee_schedule_adj?: Record<string, number> | null;   // แก้ FEE AMOUNT ต่องวด (ยึดตามแบงก์) · MoM 30Sep2026
+  // MoM 30Sep2026 — Schedule Calculate แก้ไขได้: ยอด FEE AMOUNT ต่องวดที่แก้เอง {period: amount} · รอ Reconfirm
+  fee_schedule_adj?: Record<string, number> | null;
   reference_fxf_id: string | null;
   parent_lc_id?: string | null;   // LC Split — FK ไป LC ตัวแม่ (null = LC ปกติ/ตัวแม่) · Migration 0082
   // Bank Confirm (Migration 0154) — ธนาคารยืนยันเอกสารครบ · ใช้เฉพาะ sub-LC
@@ -589,8 +587,8 @@ export interface TrustReceipt {
   payment_method: string | null;   // bank_statement (Direct Debit) | cheque · Migration 0157
   id: string;
   tr_no: string;
-  bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0141)
   name: string | null;
+  bank_ref?: string | null;  // เลขอ้างอิงธนาคาร (match Bank Statement) — Migration 0141
   ca_id: string | null;
   finance_institution: string;
   supplier: string | null;
@@ -613,10 +611,13 @@ export interface TrustReceipt {
   remark: string | null;
   rate_cards: any[];
   acct_cards: any[];
+  schedule_manual?: boolean;    // แก้ตารางรายงวดเอง (แบบ PN) · migration 0134
+  schedule_overrides?: { period: number; interest?: number; principalBalance?: number }[];
   created_at: string;
   updated_at: string;
 }
 
+// แถวสินค้านำเข้า (ใช้ร่วมกันระหว่าง T/R และ L/C ผ่านคอมโพเนนต์กลาง ImportedGoodsTab)
 export interface ImportedGoodsRow {
   id: string;
   reference_no: string;
@@ -641,8 +642,8 @@ export type FXFStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Active' | '
 export interface FXForward {
   id: string;
   fxf_no: string;
-  bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0141)
   name: string | null;
+  bank_ref?: string | null;  // เลขอ้างอิงธนาคาร (match Bank Statement) — Migration 0141
   ca_id: string | null;
   finance_institution: string;
   deal_date: string;
@@ -770,11 +771,20 @@ export interface Loan {
   installment: number | null;
   residual_value: number;
   include_rv_in_installment: boolean;
-  step_period: number | null; // Step-Up/Down boundary
-  step_residual: number | null; // RV target at end of phase 1
+  step_period: number | null; // Step-Up/Down boundary (โมเดลเก่า)
+  step_residual: number | null; // RV target at end of phase 1 (โมเดลเก่า)
+  // Multi-phase Step Payment (MoM 30Sep2026) — ค่างวดต่อช่วง หลายช่วง (jsonb)
+  // [{ fromPeriod: number, installment: number }]
+  step_phases: { fromPeriod: number; installment: number }[] | null;
   balloon_option: string | null;
   effective_rate: number | null;
   irr_month: number | null;
+  installment_manual: boolean;  // MoM 30Sep2026: ผู้ใช้แก้ค่างวด/เดือนเอง (Fix installment)
+  vat_rate?: number;            // VAT บนค่างวด (แสดงในตาราง · ยังไม่ผูก JE)
+  collaterals?: any[];          // หลักประกัน (Fixed Asset) · jsonb · inherit จาก CA ได้ (MoM 30Sep §97)
+  guarantors?: any[];           // ผู้ค้ำประกัน · jsonb · inherit จาก CA ได้ (MoM 30Sep §13)
+  schedule_manual: boolean;     // แก้ตารางรายงวดเอง (Step/Principle ไม่คงที่)
+  schedule_overrides: { period: number; principal?: number; interest?: number }[]; // งวดที่พิมพ์ทับ
   allow_prepayment: string;
   prepayment_fee_base: string;
   rollover_parent_id: string | null;
@@ -808,18 +818,8 @@ export interface LoanPrepayment {
   created_at: string;
 }
 
-export interface LoanChassis {
-  id: string;
+export interface LoanChassis extends ChassisRow {
   loan_id: string;
-  chassis_no: string;
-  po_ref?: string | null;   // Multi-PO
-  invoice?: string | null;  // เลข Invoice จาก NetSuite (migration 0152)
-  engine_no: string | null; // เลขเครื่อง
-  car_model: string | null;
-  location: string | null;
-  cost: number;
-  status: string;
-  sort_order: number;
 }
 
 export interface LoanSchedule {

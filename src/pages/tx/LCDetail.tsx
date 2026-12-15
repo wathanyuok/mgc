@@ -88,7 +88,6 @@ const blank: Form = {
   fee_rate: 1.48,
   engagement_fee: 0,
   fee_amount: 0,
-  bank_ref: null,
   fee_schedule_adj: null,
   reference_fxf_id: null,
   reference_contract: null,

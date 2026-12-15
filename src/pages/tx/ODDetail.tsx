@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
 import { filterCaOptions } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
 import { subsidiaryOfCa } from '@/lib/scope-filter';
@@ -8,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Textarea } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
@@ -43,10 +42,10 @@ import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inhe
 import {
   buildODDailyRows,
   applyODOverrides,
-  expandODDailyPerDay,
   buildODMonthSummary,
   odTotalInterest,
   odLastEndingBalance,
+  expandODDailyPerDay,
 } from '@/lib/od-schedule';
 import { useBankCodes } from '@/lib/banks';
 import { ApprovalActions, ApprovalNote, filterStatusOptions, buildAutoSaveSubmit } from '@/components/shared/ApprovalActions';
@@ -64,7 +63,7 @@ const POST_APPROVAL_STATUSES: string[] = ['Suspended', 'Closed'];
 // สถานะที่ยังไม่ผ่านการอนุมัติ — ใช้ตัดสินว่าจะซ่อนตัวเลือกข้างบนหรือไม่
 const NOT_YET_APPROVED: string[] = ['Draft', 'Pending Approval', 'Cancelled'];
 
-type Form = Omit<Overdraft, 'id' | 'created_at' | 'updated_at'> & { schedule_manual?: boolean; schedule_overrides?: any[] };
+type Form = Omit<Overdraft, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
   payment_method: 'bank_statement',
@@ -83,12 +82,13 @@ const blank: Form = {
   account_no: null,
   status: 'Draft',
   rollover_parent_id: null,
-  schedule_manual: false, schedule_overrides: [],
   currency: 'THB',
   remark: null,
   reference_contract: null,
   rate_cards: [],
   acct_cards: [],
+  schedule_manual: false,   // แก้ดอกเบี้ยรายวันเอง (ให้ตรงแบงก์)
+  schedule_overrides: [],
 };
 
 const statusVariant: Record<string, any> = {
@@ -190,7 +190,7 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('credit_agreements')
-        .select('id, ca_name, contract_number, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
+        .select('id, ca_name, contract_number, finance_institution, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
         .order('ca_name');
       // เห็นเฉพาะวงเงินของบริษัทที่ตัวเองดูแล
       return filterCaOptions(scope, data ?? []);
@@ -262,26 +262,28 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
     return ovl > 0 ? ovl : effRate;
   }, [activeRateCard, effRate]);
 
-  // Daily rows + monthly summary (now uses AMOUNT as facility limit + overlimit rate)
-  // แก้ตารางเอง — พิมพ์ทับดอก O/D ต่อวันให้ตรงใบแบงก์ (keyed by วันที่ · migration 0133)
+  // แก้ตารางเอง — พิมพ์ทับดอกเบี้ยต่อวันให้ตรงดอก O/D ที่แบงก์คิดจริง (keyed by วันที่)
   const scheduleManual = !!(form as any).schedule_manual;
-  const baseDailyRows = useMemo(
-    () => buildODDailyRows(bankTxs, effRate, form.amount || 0, overlimitRate),
-    [bankTxs, effRate, form.amount, overlimitRate],
-  );
-  const dailyRows = useMemo(
-    () => (scheduleManual ? applyODOverrides(baseDailyRows, (form as any).schedule_overrides) : baseDailyRows),
-    [baseDailyRows, scheduleManual, (form as any).schedule_overrides],
-  );
-  const setScheduleOverride = (date: string, interest: number) => {
+  const setOverride = (date: string, interest: number) => {
     setForm((f) => {
       const list = [...(((f as any).schedule_overrides ?? []) as any[])];
-      const i = list.findIndex((o: any) => o.date === date);
+      const i = list.findIndex((o) => o.date === date);
       if (i >= 0) list[i] = { ...list[i], interest };
       else list.push({ date, interest });
       return { ...f, schedule_overrides: list } as any;
     });
   };
+
+  // Daily rows + monthly summary (now uses AMOUNT as facility limit + overlimit rate)
+  const baseDailyRows = useMemo(
+    () => buildODDailyRows(bankTxs, effRate, form.amount || 0, overlimitRate),
+    [bankTxs, effRate, form.amount, overlimitRate],
+  );
+  // พิมพ์ทับดอกเองเมื่อเปิดโหมดแก้ตาราง — ยอดรวมรายเดือน/JE อัปเดตตาม เพราะทุกตัวอ่านจาก dailyRows ชุดนี้
+  const dailyRows = useMemo(
+    () => (scheduleManual ? applyODOverrides(baseDailyRows, (form as any).schedule_overrides) : baseDailyRows),
+    [baseDailyRows, scheduleManual, (form as any).schedule_overrides],
+  );
   const monthSummary = useMemo(() => buildODMonthSummary(dailyRows), [dailyRows]);
   const totalInterest = useMemo(() => odTotalInterest(dailyRows), [dailyRows]);
   const lastBalance = useMemo(() => odLastEndingBalance(dailyRows), [dailyRows]);
@@ -334,6 +336,9 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`O/D สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('OD', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      await assertCaDateCoverage(form.ca_id, form.transaction_date);
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
       // ตัวตรวจช่องบังคับไม่ถือว่าเลข 0 คือช่องว่าง จึงต้องกันเองตรงนี้
       // ถ้าปล่อยให้เป็น 0 การตรวจวงเงินจะถูกข้ามไปเงียบๆ และการตรวจเบิกเกินวงเงินก็ปิดตัวเองด้วย
       if (!form.amount || form.amount <= 0) throw new Error('กรอกจำนวนเงิน (AMOUNT) ให้มากกว่า 0 ก่อนบันทึก');
@@ -372,7 +377,6 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
         }
       }
 
-      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'overdrafts', id });
       // Auto-fill od_no + name if blank (avoids unique-constraint conflict on empty string)
       // Also backfills existing records with empty name → fresh running no
@@ -398,9 +402,10 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
         used_amount: Math.max(0, -odLastEndingBalance(dailyRows)),
         updated_by: userLabel,
       };
+      // ไม่เปิดแก้ตาราง → ไม่ส่ง 2 คอลัมน์นี้ (กันพังถ้า DB ยังไม่ได้ migrate 0133)
+      if (!(form as any).schedule_manual) { delete (payload as any).schedule_manual; delete (payload as any).schedule_overrides; }
       // ส่งสถานะไปเฉพาะตอนที่ผู้ใช้ตั้งใจเปลี่ยนเองในหน้านี้เท่านั้น
       if (mode === 'new' || form.status !== savedStatus) payload.status = form.status;
-      if (!(form as any).schedule_manual) { delete payload.schedule_manual; delete payload.schedule_overrides; }
       let odId = id;
       if (mode === 'new') {
         const { data, error } = await supabase.from('overdrafts').insert({ ...payload, created_by: userLabel }).select().single();
@@ -435,9 +440,11 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (!checkRequiredFields()) throw new Error('กรอกข้อมูลที่จำเป็นให้ครบก่อนแนบไฟล์');
     const odNo = (form.od_no ?? '').trim() || `DRAFT-${Date.now()}`;
     const name = (form.name ?? '').trim() || (id ? odNo : await nextRunningNo(RUNNING_PREFIX.od));
+    const draftPayload: any = { ...toDbPayload(form), od_no: odNo, name, status: 'Draft', effective_rate: effRate };
+    if (!(form as any).schedule_manual) { delete draftPayload.schedule_manual; delete draftPayload.schedule_overrides; }
     const { data, error } = await supabase
       .from('overdrafts')
-      .insert({ ...(() => { const pl: any = toDbPayload(form); delete pl.schedule_manual; delete pl.schedule_overrides; return pl; })(), od_no: odNo, name, status: 'Draft', effective_rate: effRate })
+      .insert(draftPayload)
       .select()
       .single();
     if (error) throw new Error(friendlySaveError(error));
@@ -617,14 +624,14 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
       label: 'Schedule Calculate',
       render: () => (
         <ScheduleCalcTab
-          scheduleManual={scheduleManual}
-          onToggleManual={(v: boolean) => setForm((f) => ({ ...f, schedule_manual: v } as any))}
-          onOverride={setScheduleOverride}
-          overrides={((form as any).schedule_overrides ?? []) as any[]}
           dailyRows={dailyRows}
           monthSummary={monthSummary}
           totalInterest={totalInterest}
           lastBalance={lastBalance}
+          scheduleManual={scheduleManual}
+          onToggleManual={(v) => setForm((f) => ({ ...f, schedule_manual: v } as any))}
+          onOverride={setOverride}
+          overrides={((form as any).schedule_overrides ?? []) as any[]}
           postedPeriods={postedPeriods}
           onPostMonth={(m) => postMonthJE.mutate(m)}
           posting={postMonthJE.isPending}
@@ -732,7 +739,7 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
               <SearchableSelect
                 value={form.finance_institution}
-                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions ?? [], e.target.value, f.ca_id) }))}
               >
                 <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => (
@@ -1059,14 +1066,14 @@ function BankTransactionTab({ accountNo }: { accountNo: string | null }) {
 
 // ============== Schedule Calculate Tab ==============
 function ScheduleCalcTab({
-  scheduleManual,
-  onToggleManual,
-  onOverride,
-  overrides,
   dailyRows,
   monthSummary,
   totalInterest,
   lastBalance,
+  scheduleManual,
+  onToggleManual,
+  onOverride,
+  overrides,
   postedPeriods,
   onPostMonth,
   posting,
@@ -1079,14 +1086,14 @@ function ScheduleCalcTab({
   viewOnly,
   acctCards,
 }: {
-  scheduleManual: boolean;
-  onToggleManual: (v: boolean) => void;
-  onOverride: (date: string, interest: number) => void;
-  overrides: any[];
   dailyRows: any[];
   monthSummary: any[];
   totalInterest: number;
   lastBalance: number;
+  scheduleManual: boolean;
+  onToggleManual: (v: boolean) => void;
+  onOverride: (date: string, interest: number) => void;
+  overrides: { date: string; interest: number }[];
   postedPeriods: Map<string, { id: string; je_number: string }>;
   onPostMonth: (m: any) => void;
   posting: boolean;
@@ -1100,14 +1107,15 @@ function ScheduleCalcTab({
   acctCards: AcctCard[];
 }) {
   const [sub, setSub] = useState<'daily' | 'summary'>('daily');
-  const totalEnding = lastBalance - totalInterest;
-  const round2 = (n: number) => Math.round(n * 100) / 100;
-  const overriddenDates = new Set((overrides ?? []).filter((o: any) => o.interest != null).map((o: any) => o.date));
-  // MoM บ.2003/2005 — OD Schedule เป็นรายวัน (1 แถว/วัน · DAYS=1) default เปิด · toggle สลับเป็นแบบจับกลุ่มได้
-  // โหมดแก้ตารางเองผูกดอกกับวันเริ่มกลุ่ม จึงบังคับแบบจับกลุ่ม (ไม่งั้น key วันที่ไม่ตรง)
+  // MoM บ.2003/2005 — OD Schedule ต้องเป็นรายวัน (1 แถว/วัน · DAYS=1) → default เปิดทีละวัน
+  //   toggle ยังคงไว้ให้สลับกลับเป็นแบบจับกลุ่ม (สรุปสั้น) ได้
   const [perDay, setPerDay] = useState(true);
+  // แก้ตารางเองผูกดอกกับ "วันเริ่มกลุ่ม" (dailyRows) — ตอนแก้จึงต้องโชว์แบบจับกลุ่ม ไม่งั้น key วันที่ไม่ตรง
   const effectivePerDay = scheduleManual ? false : perDay;
   const displayRows = effectivePerDay ? expandODDailyPerDay(dailyRows) : dailyRows;
+  const round2 = (n: number) => parseFloat((Number(n) || 0).toFixed(2));
+  const overriddenDates = new Set((overrides ?? []).map((o) => o.date));
+  const totalEnding = lastBalance - totalInterest;
 
   // ช่วงวันที่ที่ตารางรายวันครอบคลุมจริง — เดิมหัวตารางบอกเดือนของแถวสุดท้ายเดือนเดียว
   // ทั้งที่ตารางแสดงทุกเดือนที่มีรายการเดินบัญชี
@@ -1177,14 +1185,19 @@ function ScheduleCalcTab({
                 แสดงทีละวัน (1 แถว/วัน)
               </label>
             </div>
+            {/* แก้ตารางเอง — พิมพ์ทับดอก O/D ต่อวัน/กลุ่มให้ตรงใบแบงก์ (ยอดเดินบัญชี/เรท/สถานะ คำนวณให้เหมือนเดิม) */}
             <label className="flex items-center gap-2 text-sm mb-2 w-fit">
-              <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-                onChange={(e) => onToggleManual(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={scheduleManual}
+                disabled={viewOnly}
+                onChange={(e) => onToggleManual(e.target.checked)}
+              />
               <span className="text-red-600 font-medium">แก้ตารางเอง (Interest) — ให้ตรงดอก O/D ที่แบงก์คิดจริง</span>
             </label>
             {scheduleManual && (
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2">
-                พิมพ์ทับได้เฉพาะช่อง Interest (ดอกต่อวัน) · Ending Balance มาจากยอดเดินบัญชีจริงจึงแก้ไม่ได้ · ยอดรวมดอกรายเดือนที่ลงบัญชีอัปเดตตาม · ค่าที่แก้จะเป็นสีแดง
+                พิมพ์ทับได้เฉพาะช่อง <strong>Interest</strong> (ดอกต่อวัน/กลุ่ม) · Ending Balance มาจากยอดเดินบัญชีจริงจึงแก้ไม่ได้ · ยอดรวมดอกรายเดือนที่เอาไปลงบัญชีจะอัปเดตตาม · โหมดนี้แสดงแบบจับกลุ่มเพื่อผูกดอกกับวันที่ให้ถูกต้อง
               </p>
             )}
             <div className="overflow-x-auto max-h-[520px] border border-line rounded">
@@ -1241,7 +1254,17 @@ function ScheduleCalcTab({
                             )}
                           </td>
                           {scheduleManual ? (
-                            <td className="text-center tabular-nums bg-amber-50"><NumInput className={SCHED_EDIT_CLS + (overriddenDates.has(r.date) ? ' [&_.MuiInputBase-input]:!text-red-600 [&_.MuiInputBase-input]:!font-semibold' : '')} value={round2(r.interest)} decimals={2} onChange={(v: number) => onOverride(r.date, v)} /></td>
+                            <td className="text-center tabular-nums bg-amber-50">
+                              <div className="w-28 mx-auto">
+                                {/* แดง = วันที่ถูกพิมพ์ทับดอกเอง */}
+                                <NumInput
+                                  value={round2(r.interest)}
+                                  decimals={2}
+                                  onChange={(v: number) => onOverride(r.date, v)}
+                                  className={overriddenDates.has(r.date) ? 'text-red-600 font-semibold' : ''}
+                                />
+                              </div>
+                            </td>
                           ) : (
                             <td className="text-center tabular-nums">{fmtMoney(r.interest)}</td>
                           )}

@@ -8,7 +8,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, ChevronDown, Plus, Repeat2, Save, Trash2, XCircle, FileText } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { syncScheduleFor } from '@/lib/schedule-store';
+import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, NumInput } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
@@ -52,11 +53,8 @@ import { checkRequiredFields } from '@/lib/required-check';
 import { logSave } from '@/lib/audit-trail';
 import { toDbPayload } from '@/lib/save-payload';
 type Form = Omit<LetterGuarantee, 'id' | 'created_at' | 'updated_at'> & {
-  schedule_manual?: boolean;
-  schedule_overrides?: any[];
   rate_cards: RateCard[];
   acct_cards: AcctCard[];
-  bank_ref: string | null;
 };
 
 // Off-Balance GL accounts for LG/BG (Contingent Liability — memo accounts)
@@ -84,7 +82,6 @@ const CYCLE_MONTHS: Record<string, number> = {
 
 const blank: Form = {
   lg_no: '',
-  bank_ref: null,
   name: '',
   lg_type: 'B/G',
   ca_id: null,
@@ -92,7 +89,6 @@ const blank: Form = {
   beneficiary: '',
   subject: null,
   amount: 0,
-  schedule_manual: false, schedule_overrides: [],
   amount_foreign: null,
   currency: 'THB',
   conversion_date: null,
@@ -109,6 +105,8 @@ const blank: Form = {
   fee_amount: null,
   rollover_parent_id: null,
   acct_cards: [],
+  schedule_manual: false,
+  schedule_overrides: [],
 };
 
 export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
@@ -128,7 +126,7 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
   const { data: caOptions } = useQuery({
     queryKey: ['ca-options-for-lg'],
     queryFn: async () => {
-      const { data } = await supabase.from('credit_agreements').select('id, ca_name, subsidiary, start_date, end_date').eq('status', 'Approved').order('ca_name');
+      const { data } = await supabase.from('credit_agreements').select('id, ca_name, finance_institution, subsidiary, start_date, end_date').eq('status', 'Approved').order('ca_name');
       // เห็นเฉพาะวงเงินของบริษัทที่ตัวเองดูแล
       return filterCaOptions(scope, (data ?? []) as { id: string; ca_name: string; subsidiary: string | null }[]);
     },
@@ -321,19 +319,6 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
     [form.rate_cards, feeRateDate],
   );
 
-  // แก้ตารางเอง — Fee / Guarantee / Remaining รายงวด (migration 0131)
-  const scheduleManual = !!(form as any).schedule_manual;
-  const lgSetOverride = (period: number, field: 'feeAmount' | 'guaranteeAmount', v: number) => {
-    setForm((f) => {
-      const list = [...(((f as any).schedule_overrides ?? []) as any[])];
-      const i = list.findIndex((o) => o.period === period);
-      if (i >= 0) list[i] = { ...list[i], [field]: v };
-      else list.push({ period, [field]: v });
-      return { ...f, schedule_overrides: list } as any;
-    });
-  };
-  const dbForm = () => { const pl: any = toDbPayload(form); if (!(form as any).schedule_manual) { delete pl.schedule_manual; delete pl.schedule_overrides; } return pl; };
-
   // สกุลเงินต่างประเทศ: ยอดบาท = ยอดสกุลต่างประเทศ × อัตราแลกเปลี่ยน (วิธีเดียวกับหนังสือเครดิต)
   // เดิม 3 ช่องนี้กรอกทิ้งไว้เฉยๆ ไม่ถูกนำไปคำนวณที่ไหนเลย
   useEffect(() => {
@@ -351,9 +336,11 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (id) return id;
     const lgNo = form.lg_no.trim() || `DRAFT-${Date.now()}`;
     const name = form.name?.trim() || lgNo;
+    const draftPayload: any = { ...toDbPayload(form), lg_no: lgNo, name, status: 'Draft' };
+    if (!(form as any).schedule_manual) { delete draftPayload.schedule_manual; delete draftPayload.schedule_overrides; }
     const { data, error } = await supabase
       .from('letter_guarantees')
-      .insert({ ...dbForm(), lg_no: lgNo, name, status: 'Draft' })
+      .insert(draftPayload)
       .select()
       .single();
     if (error) throw error;
@@ -365,6 +352,17 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   const userLabel = useCurrentUserLabel();
   const viewOnly = useReadOnly();
+  // แก้ตารางเอง (แบบ Loan/PN) — Fee / Guarantee / Remaining รายงวด ให้ตรงใบธนาคาร
+  const lgScheduleManual = !!(form as any).schedule_manual;
+  const setLgOverride = (period: number, field: 'feeAmount' | 'guaranteeAmount', v: number) => {
+    setForm((f) => {
+      const list = [...(((f as any).schedule_overrides ?? []) as any[])];
+      const i = list.findIndex((o) => o.period === period);
+      if (i >= 0) list[i] = { ...list[i], [field]: v };
+      else list.push({ period, [field]: v });
+      return { ...f, schedule_overrides: list } as any;
+    });
+  };
   // Fetch inherited segments (Subsidiary, RPT, Class) จาก parent CA → MA
   const [inheritedSeg, setInheritedSeg] = useState<InheritedSegments>({});
   useEffect(() => {
@@ -406,6 +404,9 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`LG/BG สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('LG', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      await assertCaDateCoverage(form.ca_id, form.issue_date);
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
       if (!form.lg_no.trim()) throw new Error('กรอก LG/BG Number');
       // วงเงินค้ำประกันต้องมีจำนวนจริง — เดิมบันทึกยอด 0 ผ่านได้ แล้วไปติดตอนลงบัญชี
       if (!form.amount || form.amount <= 0) {
@@ -424,19 +425,22 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
           throw new Error(`เลือกสกุลเงิน ${form.currency} — ต้องกรอก CONVERSION RATE`);
         }
       }
-      await assertCaDateCoverage(form.ca_id, form.issue_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'letter_guarantees', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'letter_guarantees', id });
 
+      // แก้ตารางเอง: ส่ง column ใหม่เฉพาะเมื่อเปิดใช้ (กันพังก่อนรัน migration 0131)
+      const lgPayload: any = toDbPayload(form);
+      if (!(form as any).schedule_manual) { delete lgPayload.schedule_manual; delete lgPayload.schedule_overrides; }
+
       let lgId = id;
       if (mode === 'new') {
         const nm = (form.name ?? '').trim() || await nextRunningNo(runningPrefixFor(form.lg_type));
-        const { data, error } = await supabase.from('letter_guarantees').insert({ ...dbForm(), name: nm, created_by: userLabel, updated_by: userLabel }).select().single();
+        const { data, error } = await supabase.from('letter_guarantees').insert({ ...lgPayload, name: nm, created_by: userLabel, updated_by: userLabel }).select().single();
         if (error) throw error;
         lgId = data.id;
       } else {
-        const { error } = await supabase.from('letter_guarantees').update({ ...dbForm(), updated_by: userLabel, updated_at: new Date().toISOString() }).eq('id', lgId!);
+        const { error } = await supabase.from('letter_guarantees').update({ ...lgPayload, updated_by: userLabel, updated_at: new Date().toISOString() }).eq('id', lgId!);
         if (error) throw error;
       }
       // Replace fees
@@ -459,6 +463,8 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
     },
     onSuccess: (lgId: any) => {
       logSave('letter_guarantees', lgId ?? id, form.lg_no, mode === 'new');
+      // sync ตารางค่าธรรมเนียมรายงวด → installment_schedules (ให้ Repayment ดึงงวดได้)
+      void syncScheduleFor('LG', lgId ?? id);
       qc.invalidateQueries({ queryKey: ['lg-list'] });
       qc.invalidateQueries({ queryKey: ['lg', lgId] });
       // Save happened in this session → unlock the "ส่งขออนุมัติ" button.
@@ -544,6 +550,9 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
     notification_date: fmtDateISO(new Date()),
     lead_time_days: 30,
     refund_schedule: 'One-time' as 'One-time' | 'Quarterly' | 'Semi-annual' | 'Other',
+    // MoM 30Sep2026 ย่อหน้า 61: รับคืนค่าธรรมเนียม "ใช้ตัวเลขจากธนาคาร ไม่คำนวณใหม่"
+    // null = ใช้ยอด pro-rata ที่ระบบคำนวณ · ถ้ากรอก = ใช้ยอดที่ธนาคารคืนจริง
+    bank_refund_amount: null as number | null,
   });
 
   // Auto-compute Effective Cancel Date = Notification + Lead Time
@@ -573,6 +582,9 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
       : 0;
     return { totalDays, daysUsed, daysRemaining, refundAmount, note: '' };
   }, [form.issue_date, form.expiry_date, form.fee_amount, form.prepaid, effectiveCancelDate]);
+
+  // ยอดรับคืนจริง = ยอดที่ธนาคารคืน (ถ้ากรอก) · ไม่งั้นใช้ pro-rata ที่ระบบคำนวณ — MoM §61
+  const effectiveRefund = termForm.bank_refund_amount != null ? termForm.bank_refund_amount : refundCalc.refundAmount;
 
   // ── ขอยกเลิก (Maker) ─────────────────────────────────────────────
   // ไม่ลง JE — แค่บันทึกคำขอ + เปลี่ยนสถานะเป็น Pending Termination รอผู้อนุมัติ
@@ -645,23 +657,24 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
       }
       if (!termForm.notification_date) throw new Error('ไม่พบข้อมูลคำขอยกเลิก');
 
-      // Create Refund JE only if Prepaid Mode + refund > 0
+      // Create Refund JE only if Prepaid Mode + refund > 0 · ใช้ยอดที่ธนาคารคืนจริง (MoM §61)
       let refundJeNo = '';
-      if (form.prepaid && refundCalc.refundAmount > 0) {
+      if (form.prepaid && effectiveRefund > 0) {
         const refundAcct = (form.acct_cards as AcctCard[]).find((a) => a.type === 'CASH / BANK ACCOUNT');
         const refundGL = refundAcct?.gl ?? '1001201 C/A - BBL#181-3-11063-0';
         const sp = refundGL.indexOf(' ');
         const cashCode = sp > 0 ? refundGL.slice(0, sp) : '';
         const cashName = sp > 0 ? refundGL.slice(sp + 1) : refundGL;
+        const refundSource = termForm.bank_refund_amount != null ? 'ยอดธนาคารคืนจริง' : `Pro-rata (${refundCalc.daysRemaining}/${refundCalc.totalDays} วัน)`;
         const je = await createJE({
           source_type: 'LG_REFUND',
           source_id: id,
           je_date: effectiveCancelDate,
           description: `${form.name ?? form.lg_no} — Early Termination Refund`,
-          remark: `Notification: ${termForm.notification_date} · Lead: ${termForm.lead_time_days}d · ${refundCalc.daysRemaining}/${refundCalc.totalDays} วันคงเหลือ · ${termForm.refund_schedule}`,
+          remark: `Notification: ${termForm.notification_date} · Lead: ${termForm.lead_time_days}d · ${refundSource} · ${termForm.refund_schedule}`,
           lines: [
-            { account_code: cashCode, account_name: cashName, dr: refundCalc.refundAmount, description: `Pro-rata refund (${termForm.refund_schedule})` },
-            { account_code: '1191405', account_name: 'Prepaid Expenses - L/G, B/G', cr: refundCalc.refundAmount, description: 'Reverse remaining prepaid balance' },
+            { account_code: cashCode, account_name: cashName, dr: effectiveRefund, description: `Fee refund (${refundSource})` },
+            { account_code: '1191405', account_name: 'Prepaid Expenses - L/G, B/G', cr: effectiveRefund, description: 'Reverse remaining prepaid balance' },
           ],
         });
         await postJE(je.id, 'user');
@@ -690,7 +703,7 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
         .from('letter_guarantees')
         .update({
           status: 'Terminated',
-          remark: `Early Terminated · Effective ${effectiveCancelDate} · Refund ${refundCalc.refundAmount.toLocaleString()} (${termForm.refund_schedule})${refundJeNo ? ` · ${refundJeNo}` : ''}${reverseJeNo ? ` · Off-Balance reversed (${reverseJeNo})` : ''} · ขอโดย ${termRequestedBy ?? '-'} · อนุมัติโดย ${userLabel}`,
+          remark: `Early Terminated · Effective ${effectiveCancelDate} · Refund ${effectiveRefund.toLocaleString()} (${termForm.refund_schedule})${refundJeNo ? ` · ${refundJeNo}` : ''}${reverseJeNo ? ` · Off-Balance reversed (${reverseJeNo})` : ''} · ขอโดย ${termRequestedBy ?? '-'} · อนุมัติโดย ${userLabel}`,
           // ล้างพารามิเตอร์คำขอเมื่อดำเนินการเสร็จ
           termination_requested_by: null,
           termination_requested_at: null,
@@ -700,7 +713,7 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
         })
         .eq('id', id);
       if (error) throw error;
-      return { refundJeNo, refundAmount: refundCalc.refundAmount, reverseJeNo };
+      return { refundJeNo, refundAmount: effectiveRefund, reverseJeNo };
     },
     onSuccess: ({ refundJeNo, refundAmount, reverseJeNo }: any) => {
       qc.invalidateQueries({ queryKey: ['lg', id] });
@@ -1127,6 +1140,11 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
                 : '(ติ๊ก ☐ PREPAID ใน Primary เพื่อดูตารางตัดบัญชีรายเดือน)'}
             </span>
           </div>
+          {form.prepaid && (
+            <h3 className="text-sm font-semibold text-red-600 mb-2">
+              📅 Amortization Table — ตัดค่าใช้จ่าย “รายเดือนทุกกรณี” (คิดตามวันจริง · แยกจากรอบจ่าย) — เพิ่มใหม่ ตาม MoM
+            </h3>
+          )}
           {!form.prepaid ? (
             <div className="bg-soft border border-line rounded p-6 text-center text-muted text-sm">
               <div className="text-3xl text-gray-400 mb-2">📭</div>
@@ -1137,23 +1155,29 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
           ) : (
             <>
-            <label className="flex items-center gap-2 text-sm mb-3 w-fit">
-              <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-                onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
-              <span className="text-red-600 font-medium">แก้ตารางเอง (Fee Amount / Guarantee Amount / Remaining)</span>
-            </label>
-            {scheduleManual && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2 max-w-3xl">
-                พิมพ์ทับได้: ค่าธรรมเนียมต่องวด · วงเงินค้ำคงเหลือ · Remaining (ถอดกลับเป็นค่าธรรมเนียมงวดนั้น) · งวดสุดท้ายระบบปิดยอดให้
-              </p>
-            )}
-            <PrepaidSchedule
-              form={form}
-              totalFee={form.fee_amount || totalFee || 0}
-              effFeeRate={effFeeRate}
-              lgId={id}
-              onOverride={lgSetOverride}
-            />
+              {/* แก้ตารางเอง (แบบ Loan/PN) — Fee / Guarantee / Remaining รายงวด */}
+              <label className="flex items-center gap-2 text-sm mb-3 w-fit">
+                <input
+                  type="checkbox"
+                  checked={lgScheduleManual}
+                  disabled={viewOnly}
+                  onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))}
+                />
+                <span className="text-red-600 font-medium">แก้ตารางเอง (Fee Amount / Guarantee Amount / Remaining) — เพิ่มใหม่</span>
+              </label>
+              {lgScheduleManual && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-2">
+                  พิมพ์ทับได้: ค่าธรรมเนียมต่องวด (Fee Amount) · วงเงินค้ำคงเหลือ (Guarantee Amount · ไหลต่อเนื่อง) · คงเหลือ (Remaining → ถอดกลับเป็นค่าธรรมเนียมงวดนั้น) · งวดที่ลงบัญชีแล้วแก้ไม่ได้
+                </p>
+              )}
+              <PrepaidSchedule
+                form={form}
+                totalFee={form.fee_amount || totalFee || 0}
+                effFeeRate={effFeeRate}
+                lgId={id}
+                scheduleManual={lgScheduleManual}
+                onOverride={setLgOverride}
+              />
             </>
           )}
         </div>
@@ -1538,15 +1562,42 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <div>Days Used (Issue → Effective Cancel): <strong>{refundCalc.daysUsed}</strong> วัน</div>
                 <div>Days Remaining: <strong>{refundCalc.daysRemaining}</strong> วัน</div>
                 <div className="border-t border-amber-300 mt-1 pt-1">
-                  Refund = {fmtMoney(form.fee_amount ?? 0)} × ({refundCalc.daysRemaining} ÷ {refundCalc.totalDays}) = <strong className="text-amber-900 text-base">{fmtMoney(refundCalc.refundAmount)} {form.currency}</strong>
+                  Refund (pro-rata) = {fmtMoney(form.fee_amount ?? 0)} × ({refundCalc.daysRemaining} ÷ {refundCalc.totalDays}) = <strong className="text-amber-900 text-base">{fmtMoney(refundCalc.refundAmount)} {form.currency}</strong>
                 </div>
               </>
             )}
           </div>
 
+          {/* MoM 30Sep2026 ย่อหน้า 61: รับคืนค่าธรรมเนียม "ใช้ตัวเลขจากธนาคาร ไม่คำนวณใหม่" */}
+          {form.prepaid && (
+            <div className="border border-red-200 bg-red-50 p-3 rounded">
+              <FieldLabel className="text-red-600">ยอดรับคืนจากธนาคารจริง (บาท) — เพิ่มใหม่</FieldLabel>
+              <div className="flex items-center gap-2">
+                <div className="w-44">
+                  <NumInput
+                    value={termForm.bank_refund_amount ?? refundCalc.refundAmount}
+                    onChange={(v) => setTermForm((s) => ({ ...s, bank_refund_amount: v }))}
+                  />
+                </div>
+                {termForm.bank_refund_amount != null && (
+                  <button type="button" className="text-xs text-brand hover:underline"
+                    onClick={() => setTermForm((s) => ({ ...s, bank_refund_amount: null }))}>
+                    ↺ ใช้ค่า pro-rata
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted mt-1 italic">
+                ตาม MoM — เงินที่ธนาคารคืนจริงอาจไม่เท่า pro-rata · กรอกยอดที่ธนาคารคืนจริง ระบบจะลง JE ด้วยยอดนี้ (เว้น/กด ↺ = ใช้ค่าที่ระบบคำนวณ)
+              </p>
+              <div className="text-xs mt-1">ยอดที่จะลง JE จริง: <strong className="text-red-700 text-sm">{fmtMoney(effectiveRefund)} {form.currency}</strong>
+                {termForm.bank_refund_amount != null && <span className="text-muted"> (ยอดธนาคาร)</span>}
+              </div>
+            </div>
+          )}
+
           <div className="text-xs text-muted italic">
-            หลัง Confirm: {form.prepaid && refundCalc.refundAmount > 0
-              ? 'สร้าง LG_REFUND JE (Dr Cash / Cr Prepaid)'
+            หลัง Confirm: {form.prepaid && effectiveRefund > 0
+              ? `สร้าง LG_REFUND JE (Dr Cash / Cr Prepaid) ${fmtMoney(effectiveRefund)}`
               : 'ไม่มี Refund JE'} · Status: → <strong>Terminated</strong>
           </div>
         </div>
@@ -1569,7 +1620,7 @@ function PrimaryInfo({
 }: {
   form: Form;
   setForm: React.Dispatch<React.SetStateAction<Form>>;
-  caOptions: { id: string; ca_name: string }[];
+  caOptions: { id: string; ca_name: string; finance_institution?: string | null }[];
   /** โหมดดูอย่างเดียวของ "ช่องสถานะ" เท่านั้น — ไม่รวมการล็อกจากสถานะที่ปิดแล้ว */
   statusReadOnly?: boolean;
   /** สถานะที่ save จริงใน DB — ฐานคำนวณตัวเลือก dropdown (กันติดกับก่อน save) */
@@ -1592,7 +1643,7 @@ function PrimaryInfo({
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
           <SearchableSelect
             value={form.finance_institution}
-            onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value }))}
+            onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions, e.target.value, f.ca_id) }))}
           >
             <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => (
@@ -1610,7 +1661,7 @@ function PrimaryInfo({
               </option>
             ))}
           </SearchableSelect>
-          <CaDateCoverageNote ca={(caOptions).find((c:any)=>c.id===form.ca_id)} txDate={form.issue_date} />
+          <CaDateCoverageNote ca={(caOptions ?? []).find((c:any)=>c.id===form.ca_id)} txDate={form.issue_date} />
         </div>
         <div>
           <FieldLabel>NAME (auto)</FieldLabel>
@@ -1793,7 +1844,13 @@ interface SchedRow {
  * - งวด 1..N: ตัดตามรอบชำระที่เลือก (รายเดือน/ราย 3 เดือน/ราย 6 เดือน/รายปี/ครั้งเดียว)
  *   เดิมแบ่งเป็นรายเดือนเสมอ รอบชำระที่เลือกไว้ไม่มีผลอะไรเลย
  */
-interface LGScheduleOverride { period: number; feeAmount?: number; guaranteeAmount?: number; }
+/** งวดที่ผู้ใช้พิมพ์ทับ (แก้ตารางเอง แบบ Loan/PN) */
+export interface LGScheduleOverride {
+  period: number;
+  feeAmount?: number;        // ค่าธรรมเนียมต่องวด (Fee Amount)
+  guaranteeAmount?: number;  // วงเงินค้ำคงเหลือ (Guarantee Amount)
+}
+
 function buildLGSchedule(
   issueDate: string,
   expiryDate: string,
@@ -1830,11 +1887,15 @@ function buildLGSchedule(
   let cur = new Date(start);
   let remaining = totalFee;
   let p = 1;
-  // จำนวนเดือนต่องวดตามรอบชำระ · 0 = จ่ายครั้งเดียว → ตัดเป็นงวดเดียวยาวถึงวันสิ้นสุด
-  const cycleMonths = CYCLE_MONTHS[paymentCycle ?? 'Monthly'] ?? 1;
+  // MoM 30Sep2026 ย่อหน้า 58/60: ตัดค่าใช้จ่าย (amortize) เป็น "รายเดือนทุกกรณี"
+  //   แยกออกจากรอบการจ่าย (Payment Cycle) — จ่ายรายไตรมาส/ปี แต่ตัดค่าใช้จ่ายรายเดือนเสมอ
+  const cycleMonths = 1;
+  // รอบจ่ายจริง (Payment Cycle) — ใช้ "ติ๊กวันจ่าย" บนงวดที่ตรงรอบ (คอลัมน์ Payment Date)
+  //   เพื่อให้ตารางสื่อถึงรอบจ่าย เช่น Quarterly = โชว์วันจ่ายทุก 3 เดือน · One-Time (0) = จ่ายครั้งแรกครั้งเดียว
+  const payCycleMonths = CYCLE_MONTHS[paymentCycle ?? 'Monthly'] ?? 1;
   const ovMap = new Map((overrides ?? []).map((o) => [o.period, o]));
   const hasOv = (overrides ?? []).length > 0;
-  let runningGuar = guaranteeAmount;
+  let runningGuar = guaranteeAmount; // Guarantee Amount ไหลต่อเนื่อง (carry forward) แบบ Loan/PN
 
   while (cur < end) {
     // สิ้นงวดตามรอบที่เลือก หรือวันสิ้นสุดสัญญาถ้ามาถึงก่อน
@@ -1842,23 +1903,29 @@ function buildLGSchedule(
       ? new Date(cur.getFullYear(), cur.getMonth() + cycleMonths, 0)
       : end;
     const periodEnd = cycleEnd > end ? end : cycleEnd;
-    // Exclusive day count for Period 1; Period 2+ uses +1 to avoid losing the boundary day
-    const days = Math.round((periodEnd.getTime() - cur.getTime()) / 86400000) + (p === 1 ? 0 : 1);
     const actualDays =
       p === 1
         ? Math.round((periodEnd.getTime() - start.getTime()) / 86400000)
         : Math.round((periodEnd.getTime() - cur.getTime()) / 86400000) + 1;
     const amtBase = parseFloat((dailyRate * actualDays).toFixed(2));
+    // ผู้ใช้พิมพ์ทับ: ค่าธรรมเนียม / วงเงินค้ำคงเหลือ
     const ov = ovMap.get(p);
     const amt = ov?.feeAmount != null ? parseFloat(ov.feeAmount.toFixed(2)) : amtBase;
-    const guar = ov?.guaranteeAmount != null ? parseFloat(ov.guaranteeAmount.toFixed(2)) : runningGuar;
-    runningGuar = guar;
     remaining = parseFloat((remaining - amt).toFixed(2));
     if (remaining < 0) remaining = 0;
+    const guar = ov?.guaranteeAmount != null ? parseFloat(ov.guaranteeAmount.toFixed(2)) : runningGuar;
+    runningGuar = guar;
+
+    // งวดที่ตรง "รอบจ่าย" → โชว์วันจ่าย (เดือน 0,3,6,... สำหรับ Quarterly) · One-Time (0) = จ่ายครั้งแรกครั้งเดียว
+    //   วันจ่าย = วันครบรอบเดียวกับงวดแรก (รักษาวันที่ของวันเริ่ม เช่น 14/10 → 14/01 → 14/04) ไม่ใช่วันที่ 1
+    const monthsFromIssue = p - 1;
+    const isPayRound = payCycleMonths > 0 ? (monthsFromIssue % payCycleMonths === 0) : (p === 1);
+    const payAnchor = new Date(start.getFullYear(), start.getMonth() + monthsFromIssue, start.getDate());
+    const payDateStr = payAnchor > end ? fmtDateISO(end) : fmtDateISO(payAnchor);
 
     rows.push({
       period: p++,
-      paymentDate: null,
+      paymentDate: isPayRound ? payDateStr : null,
       startDate: fmtDateISO(cur),
       endDate: fmtDateISO(periodEnd),
       days: actualDays,
@@ -1885,18 +1952,20 @@ function PrepaidSchedule({
   totalFee,
   effFeeRate,
   lgId,
+  scheduleManual,
   onOverride,
 }: {
   form: Form;
   totalFee: number;
   effFeeRate: number;
   lgId?: string;
+  scheduleManual: boolean;
   onOverride: (period: number, field: 'feeAmount' | 'guaranteeAmount', v: number) => void;
 }) {
   const rows = useMemo(
     () => buildLGSchedule(form.issue_date, form.expiry_date, totalFee, effFeeRate, form.amount, form.payment_cycle,
-      (form as any).schedule_manual ? ((form as any).schedule_overrides ?? []) : undefined),
-    [form.issue_date, form.expiry_date, totalFee, effFeeRate, form.amount, form.payment_cycle, (form as any).schedule_manual, (form as any).schedule_overrides],
+      scheduleManual ? ((form as any).schedule_overrides ?? []) : undefined),
+    [form.issue_date, form.expiry_date, totalFee, effFeeRate, form.amount, form.payment_cycle, scheduleManual, (form as any).schedule_overrides],
   );
 
   if (rows.length === 0) {
@@ -1925,6 +1994,7 @@ function PrepaidSchedule({
       sampleRow={sampleRow}
       totalFee={totalFee}
       lgId={lgId}
+      scheduleManual={scheduleManual}
       onOverride={onOverride}
     />
   );
@@ -1935,18 +2005,21 @@ function PrepaidScheduleInner({
   rows,
   sampleRow,
   totalFee,
-  onOverride,
   lgId,
+  scheduleManual,
+  onOverride,
 }: {
   form: Form;
   rows: SchedRow[];
   sampleRow: SchedRow | undefined;
   totalFee: number;
   lgId?: string;
+  scheduleManual: boolean;
   onOverride: (period: number, field: 'feeAmount' | 'guaranteeAmount', v: number) => void;
 }) {
   const qc = useQueryClient();
   const innerLock = computeStatusLock('LG', form.status);
+  const round2 = (n: number) => Math.round(n * 100) / 100;
 
   // ผังบัญชีของการลงบัญชีรายงวด ต้องอ่านจากแท็บ Accounting เหมือนปุ่มค่าธรรมเนียมแรกเข้า
   // เดิมฝังรหัสบัญชีไว้ตายตัว → ตั้งค่าผังบัญชีไว้อย่าง แต่ใบสำคัญรายงวดออกอีกอย่าง
@@ -2057,11 +2130,12 @@ function PrepaidScheduleInner({
                   <td>{r.endDate ? fmtDate(r.endDate) : '—'}</td>
                   <td className="text-right tabular-nums">{r.days ?? '—'}</td>
                   <td className="text-right tabular-nums">{r.feeRate.toFixed(2)}</td>
-                  {(form as any).schedule_manual && r.period > 0 ? (
+                  {scheduleManual && r.period > 0 && !isPosted ? (
                     <>
-                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.feeAmount*100)/100} decimals={2} onChange={(v: number) => onOverride(r.period, 'feeAmount', v)} /></td>
-                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.guaranteeAmount*100)/100} decimals={2} onChange={(v: number) => onOverride(r.period, 'guaranteeAmount', v)} /></td>
-                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={Math.round(r.remaining*100)/100} decimals={2} onChange={(v: number) => onOverride(r.period, 'feeAmount', Math.round(((r.remaining + r.feeAmount) - v)*100)/100)} /></td>
+                      {/* แก้ตารางเอง: Fee / Guarantee / Remaining · Remaining ถอดกลับเป็นค่าธรรมเนียมงวดนั้น */}
+                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.feeAmount)} decimals={2} onChange={(v: number) => onOverride(r.period, 'feeAmount', v)} /></td>
+                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.guaranteeAmount)} decimals={2} onChange={(v: number) => onOverride(r.period, 'guaranteeAmount', v)} /></td>
+                      <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.remaining)} decimals={2} onChange={(v: number) => onOverride(r.period, 'feeAmount', round2((r.remaining + r.feeAmount) - v))} /></td>
                     </>
                   ) : (
                     <>
@@ -2101,6 +2175,15 @@ function PrepaidScheduleInner({
               );
             })}
           </tbody>
+          <tfoot>
+            <tr className="font-semibold bg-soft border-t border-line">
+              <td colSpan={6} className="text-right px-2 py-1 text-red-600">Total — เพิ่มใหม่</td>
+              <td className="text-right tabular-nums px-2 py-1">{fmtMoney(rows.filter((r) => r.period > 0).reduce((s, r) => s + r.feeAmount, 0))}</td>
+              <td className="px-2 py-1" />
+              <td className="text-right tabular-nums text-muted px-2 py-1">—</td>
+              <td className="px-2 py-1" />
+            </tr>
+          </tfoot>
         </table>
       </div>
 

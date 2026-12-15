@@ -6,6 +6,7 @@ import {
   ArrowLeftRight, Banknote, HandCoins, CarFront, Building, Percent, BadgePercent, ReceiptText,
   Landmark, BookOpen, BookText, Bell, ScrollText, LayoutDashboard, FileBarChart,
   Users, Shield, Upload, ChevronDown, CalendarClock, Layers, AlertTriangle, KeyRound,
+  PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/cn';
@@ -33,7 +34,7 @@ const REPORT_ITEMS: LeafItem[] = [
   { to: '/reports/chassis_overlap', label: 'Chassis Cross-Facility', key: 'reports', icon: ic(Layers) },
   { to: '/reports/stock_intransit', label: 'Stock Intransit',       key: 'reports', icon: ic(Package), isNew: true },
   { to: '/reports/guarantor',       label: 'Guarantor',             key: 'reports', icon: ic(Users), isNew: true },
-  { to: '/reports/lease',           label: 'Lease Movement',         key: 'reports', icon: ic(FileBarChart) },
+  { to: '/reports/lease',           label: 'Lease Movement',         key: 'reports', icon: ic(FileBarChart), isNew: true },
 ];
 
 const LOAN_MANAGEMENT: LeafItem[] = [
@@ -107,52 +108,75 @@ export function Sidebar() {
   const { can } = useAuth();
   const visible = (items: LeafItem[]) => items.filter((i) => can(i.key, 'view'));
 
+  // หุบ sidebar เหลือแต่ icon — จำค่าไว้ข้ามการรีเฟรช
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('sidebar-collapsed') === '1'; } catch { return false; }
+  });
+  const toggle = () => setCollapsed((c) => {
+    const n = !c;
+    try { localStorage.setItem('sidebar-collapsed', n ? '1' : '0'); } catch { /* ignore */ }
+    return n;
+  });
+
   const reports = visible(REPORTS);
   const reportItems = visible(REPORT_ITEMS);
   const loanMgmt = visible(LOAN_MANAGEMENT);
   const alerts = visible(ALERTS);
 
   return (
-    <aside className="flex w-[268px] shrink-0 flex-col border-r border-gray-200/80 bg-white">
-      {/* Brand */}
-      <div className="px-4 py-4 border-b border-gray-100">
-        <img src="/mgc-asia-logo.png" alt="MGC-ASIA" className="h-6 w-auto" />
-        <p className="mt-1.5 text-[10.5px] text-gray-400">Loan &amp; Lease Module · NetSuite</p>
-      </div>
-
-      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        {reports.length > 0 && (
+    <aside className={cn('flex shrink-0 flex-col border-r border-gray-200/80 bg-white transition-[width] duration-200', collapsed ? 'w-[60px]' : 'w-[268px]')}>
+      {/* Brand + ปุ่มหุบ */}
+      <div className={cn('flex items-center border-b border-gray-100 py-4', collapsed ? 'justify-center px-0' : 'justify-between px-4')}>
+        {!collapsed && (
           <div>
-            <SectionLabel>Dashboard</SectionLabel>
-            <ul className="space-y-0.5">{reports.map((i) => <NavItem key={i.to} item={i} />)}</ul>
+            <img src="/mgc-asia-logo.png" alt="MGC-ASIA" className="h-6 w-auto" />
+            <p className="mt-1.5 text-[10.5px] text-gray-400">Loan &amp; Lease Module · NetSuite</p>
           </div>
         )}
-        {/* งานที่ระบบเตือนให้ไปทำต่อ — อยู่บนสุดเพราะผู้ใช้เปิดดูเป็นอย่างแรกของวัน
-            ไม่มีหัวข้อกลุ่มครอบ เพราะหัวข้อ "Alerts" กับเมนู "Notifications" แปลว่าเรื่องเดียวกัน
-            เหลือบรรทัดเดียวอ่านง่ายกว่า */}
+        <button
+          type="button"
+          onClick={toggle}
+          title={collapsed ? 'ขยายเมนู' : 'หุบเมนูเหลือไอคอน'}
+          className="shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+        >
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+        </button>
+      </div>
+
+      <nav className={cn('flex-1 overflow-y-auto overflow-x-hidden py-3 space-y-4', collapsed ? 'px-1.5' : 'px-2.5')}>
+        {reports.length > 0 && (
+          <div>
+            {!collapsed && <SectionLabel>Dashboard</SectionLabel>}
+            <ul className="space-y-0.5">{reports.map((i) => <NavItem key={i.to} item={i} collapsed={collapsed} />)}</ul>
+          </div>
+        )}
         {alerts.length > 0 && (
-          <ul className="space-y-0.5">{alerts.map((i) => <NavItem key={i.to} item={i} />)}</ul>
+          <ul className="space-y-0.5">{alerts.map((i) => <NavItem key={i.to} item={i} collapsed={collapsed} />)}</ul>
         )}
         {reportItems.length > 0 && (
-          <CollapsibleSection title="Reports" items={reportItems} defaultOpen={false} icon={ic(FileBarChart)} />
+          <CollapsibleSection title="Reports" items={reportItems} defaultOpen={false} icon={ic(FileBarChart)} collapsed={collapsed} />
         )}
         {loanMgmt.length > 0 && (
           <div>
-            <SectionLabel>Loan Management</SectionLabel>
-            <ul className="space-y-0.5">{loanMgmt.map((i) => <NavItem key={i.to} item={i} />)}</ul>
+            {!collapsed && <SectionLabel>Loan Management</SectionLabel>}
+            <ul className="space-y-0.5">{loanMgmt.map((i) => <NavItem key={i.to} item={i} collapsed={collapsed} />)}</ul>
           </div>
         )}
         {SECTIONS.map((sec) => {
           const items = visible(sec.items);
           if (items.length === 0) return null;
-          return <CollapsibleSection key={sec.title} title={sec.title} items={items} defaultOpen={sec.defaultOpen} icon={sec.icon} />;
+          return <CollapsibleSection key={sec.title} title={sec.title} items={items} defaultOpen={sec.defaultOpen} icon={sec.icon} collapsed={collapsed} />;
         })}
       </nav>
 
-      <div className="border-t border-gray-100 px-4 py-2.5">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> v0.1.0 · prototype
-        </span>
+      <div className={cn('border-t border-gray-100 py-2.5', collapsed ? 'px-0 flex justify-center' : 'px-4')}>
+        {collapsed ? (
+          <span className="h-2 w-2 rounded-full bg-emerald-500" title="v0.1.0 · prototype" />
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> v0.1.0 · prototype
+          </span>
+        )}
       </div>
     </aside>
   );
@@ -166,17 +190,19 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NavItem({ item }: { item: LeafItem }) {
+function NavItem({ item, collapsed }: { item: LeafItem; collapsed?: boolean }) {
   return (
     <li>
       <NavLink
         to={item.to}
+        title={item.label}
         className={({ isActive }) =>
           cn(
-            'group flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] font-medium transition-colors',
-            isActive
+            'group flex items-center rounded-lg text-[13px] font-medium transition-colors',
+            collapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-[7px]',
+            isActive                                                 // active = น้ำเงินปกติ
               ? 'bg-brand-light text-brand'
-              : item.isNew                                      // เมนูที่เพิ่มใหม่ (MoM) = label แดง ตอนยังไม่ active
+              : item.isNew                                           // เมนูที่เพิ่มใหม่ (MoM) = label แดง ตอนยังไม่ active
                 ? 'text-red-600 hover:bg-red-50 hover:text-red-700'
                 : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900',
           )
@@ -187,7 +213,7 @@ function NavItem({ item }: { item: LeafItem }) {
             <span className={cn('shrink-0 transition-colors', isActive ? 'text-brand' : item.isNew ? 'text-red-500' : 'text-gray-400 group-hover:text-gray-600')}>
               {item.icon}
             </span>
-            <span className="truncate" title={item.label}>{item.label}</span>
+            {!collapsed && <span className="truncate">{item.label}</span>}
           </>
         )}
       </NavLink>
@@ -195,8 +221,16 @@ function NavItem({ item }: { item: LeafItem }) {
   );
 }
 
-function CollapsibleSection({ title, items, defaultOpen = false, icon }: { title: string; items: LeafItem[]; defaultOpen?: boolean; icon?: React.ReactNode }) {
+function CollapsibleSection({ title, items, defaultOpen = false, icon, collapsed }: { title: string; items: LeafItem[]; defaultOpen?: boolean; icon?: React.ReactNode; collapsed?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  // โหมดหุบ: ไม่มีหัวข้อ/ปุ่มขยาย — โชว์เป็นไอคอนเรียงกันเลย
+  if (collapsed) {
+    return (
+      <ul className="space-y-0.5">
+        {items.map((i) => <NavItem key={i.to} item={i} collapsed />)}
+      </ul>
+    );
+  }
   return (
     <div>
       <button

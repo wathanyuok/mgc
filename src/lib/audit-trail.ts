@@ -38,6 +38,7 @@ export async function logAudit(opts: LogAuditOpts): Promise<void> {
   try {
     const who = await currentUser();
     // กันพลาด: บาง caller เผลอส่ง record ทั้งก้อน (object) แทน id/label → อย่าเก็บ JSON ลง record_id/label
+    //   recordId เป็น object → ดึง .id · recordLabel เป็น object → ทิ้ง (เหลือ null) · label ยาวเกิน → ตัด
     const rawId: any = opts.recordId;
     const recordId = rawId && typeof rawId === 'object' ? (rawId.id ?? null) : (rawId ?? null);
     const rawLabel: any = opts.recordLabel;

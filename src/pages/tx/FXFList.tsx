@@ -47,10 +47,13 @@ export function FXFList() {
         supabase.from('lc_fx_links').select('fxf_id, lc_id'),
         supabase.from('letters_of_credit').select('id, status, reference_fxf_id'),
       ]);
+      // เซ็ต LC ที่ยังมีผล (ไม่ Cancelled/Rejected)
       const aliveLc = new Set<string>();
       (lcs.data ?? []).forEach((l: any) => { if (!DEAD_LC.includes(l.status)) aliveLc.add(l.id); });
       const s = new Set<string>();
+      // ผูกหลายตัว (lc_fx_links) — นับเฉพาะ link ที่ LC ยังมีผล
       (links.data ?? []).forEach((r: any) => { if (r.fxf_id && aliveLc.has(r.lc_id)) s.add(r.fxf_id); });
+      // ผูกเดี่ยว (reference_fxf_id) — นับเฉพาะ LC ที่ยังมีผล
       (lcs.data ?? []).forEach((l: any) => {
         if (l.reference_fxf_id && !DEAD_LC.includes(l.status)) s.add(l.reference_fxf_id);
       });
@@ -123,10 +126,9 @@ export function FXFList() {
   // กรองตามสถานะการผูก L/C (ทำฝั่ง client เพราะอิง 2 ตารางรวมกัน)
   const filtered = useMemo(() => {
     if (!data) return data;
-    if (lcLink === 'linked') return data.filter((r: any) => isMapped(r.id));
-    if (lcLink === 'unlinked') return data.filter((r: any) => !isMapped(r.id));
+    if (lcLink === 'linked') return data.filter((r) => isMapped(r.id));
+    if (lcLink === 'unlinked') return data.filter((r) => !isMapped(r.id));
     return data;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, lcLink, mappedFxIds]);
 
   const pg = usePaged(filtered);   // แบ่งหน้ารายการ

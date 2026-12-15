@@ -97,7 +97,6 @@ export async function matchByBankRef(ref: string): Promise<FacilityMatch | null>
   return null;
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────
 // ตรวจ bank_ref ซ้ำข้ามสัญญา — ใช้ตอนบันทึกสัญญา (กันกรอก ref ที่สัญญาอื่นใช้แล้ว)
 //   normalize ด้วย refKey ก่อนเทียบ → format ต่างกัน (MCL vs เลขล้วน) ก็จับซ้ำได้

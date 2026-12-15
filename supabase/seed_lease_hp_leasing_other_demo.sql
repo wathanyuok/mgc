@@ -92,7 +92,7 @@ values
      {"id":"ac-3","type":"INTEREST EXPENSE ACCOUNT","gl":"5512113 ดอกเบี้ยจ่าย-Hire purchase"},
      {"id":"ac-4","type":"CASH / BANK ACCOUNT","gl":"1001201 C/A - BBL#181-3-11063-0"},
      {"id":"ac-5","type":"DEPRECIATION EXPENSE - ROU","gl":"5435304 ค่าเสื่อมราคา ROU-ยานพาหนะ"},
-     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432106 ค่าเสื่อมราคาสะสมทรัพย์สินตามสัญญาเช่าทางการเงิน-ยานพาหนะ(HP)"},
+     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432104 ค่าเสื่อมราคาสะสม-สิทธิการใช้ยานพาหนะ"},
      {"id":"ac-7","type":"GAIN(LOSS) ON MODIFICATION","gl":"4929101 รายได้อื่น (ใช้ชั่วคราว — Re-measure Gain/(Loss))"}
    ]'::jsonb,
    date '2026-01-01', date '2031-12-31','Approved',
@@ -155,7 +155,7 @@ values
      {"id":"ac-3","type":"INTEREST EXPENSE ACCOUNT","gl":"5512113 ดอกเบี้ยจ่าย-Hire purchase"},
      {"id":"ac-4","type":"CASH / BANK ACCOUNT","gl":"1001201 C/A - BBL#181-3-11063-0"},
      {"id":"ac-5","type":"DEPRECIATION EXPENSE - ROU","gl":"5435304 ค่าเสื่อมราคา ROU-ยานพาหนะ"},
-     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432106 ค่าเสื่อมราคาสะสมทรัพย์สินตามสัญญาเช่าทางการเงิน-ยานพาหนะ(HP)"},
+     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432104 ค่าเสื่อมราคาสะสม-สิทธิการใช้ยานพาหนะ"},
      {"id":"ac-7","type":"GAIN(LOSS) ON MODIFICATION","gl":"4929101 รายได้อื่น (ใช้ชั่วคราว — Re-measure Gain/(Loss))"}
    ]'::jsonb,
    null,'Draft','seed Leasing · เช่าการเงิน 800,000 · 4% · 36 งวด (net/ROU)','BANKREF-LEASE-001', now(), now());
@@ -183,7 +183,7 @@ values
      {"id":"ac-3","type":"INTEREST EXPENSE ACCOUNT","gl":"5512113 ดอกเบี้ยจ่าย-Hire purchase"},
      {"id":"ac-4","type":"CASH / BANK ACCOUNT","gl":"1001201 C/A - BBL#181-3-11063-0"},
      {"id":"ac-5","type":"DEPRECIATION EXPENSE - ROU","gl":"5435304 ค่าเสื่อมราคา ROU-ยานพาหนะ"},
-     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432106 ค่าเสื่อมราคาสะสมทรัพย์สินตามสัญญาเช่าทางการเงิน-ยานพาหนะ(HP)"},
+     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432104 ค่าเสื่อมราคาสะสม-สิทธิการใช้ยานพาหนะ"},
      {"id":"ac-7","type":"GAIN(LOSS) ON MODIFICATION","gl":"4929101 รายได้อื่น (ใช้ชั่วคราว — Re-measure Gain/(Loss))"}
    ]'::jsonb,
    null,'Draft','seed Lease Other · เช่าอาคาร 900,000 · discount 3.5% · 60 งวด · upfront 50,000 (net/ROU)','BANKREF-LSO-001', now(), now());

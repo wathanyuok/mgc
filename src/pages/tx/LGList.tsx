@@ -81,7 +81,7 @@ export function LGList() {
       let rows = (data ?? []) as LetterGuarantee[];
       if (search) {
         const s = search.toLowerCase();
-        rows = rows.filter((r) => r.lg_no.toLowerCase().includes(s) || r.beneficiary.toLowerCase().includes(s));
+        rows = rows.filter((r) => r.lg_no.toLowerCase().includes(s) || (r.name ?? '').toLowerCase().includes(s) || (r.beneficiary ?? '').toLowerCase().includes(s));
       }
       // จำกัดตามบริษัทที่ผู้ใช้ดูแล — บริษัทของรายการมาจากวงเงินย่อยที่ผูกอยู่
       const scoped = await filterByScope(rows as any[], scope);

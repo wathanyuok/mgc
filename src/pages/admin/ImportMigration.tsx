@@ -39,7 +39,8 @@ export function ImportMigration() {
         setRebuildMsg(`กำลังสร้าง ${done}/${total} สัญญา (${label})`);
       });
       const detail = Object.entries(res.byType).map(([k, v]) => `${k} ${v}`).join(' · ');
-      setRebuildMsg(`เสร็จแล้ว — ${res.total} สัญญา · ${res.rows} งวด${detail ? ` (${detail})` : ''}`);
+      const skipMsg = res.skipped ? ` · ข้าม ${res.skipped} ใบ (มีตารางอยู่แล้ว — ไม่ทับ)` : '';
+      setRebuildMsg(`เสร็จแล้ว — สร้างให้ ${res.total - res.skipped}/${res.total} สัญญา · ${res.rows} งวด${detail ? ` (${detail})` : ''}${skipMsg} · [ตารางเดิมใน DB: ${res.existing} ใบ]`);
     } catch (e: any) {
       setRebuildMsg(`ไม่สำเร็จ: ${e?.message ?? e}`);
     } finally {
@@ -75,11 +76,11 @@ export function ImportMigration() {
   };
 
   const counts = parsed ? [
-    ['01_Contract', parsed.contract.length],
-    ['02_Interest Rate', parsed.interest.length],
-    ['03_Repayment Terms', parsed.schedule.length],
-    ['04_Collateral', parsed.collateral.length],
-    ['05_Guarantor', parsed.guarantor.length],
+    ['สัญญา (MA+CA+TX)', parsed.contract.length],
+    ['Interest Rate', parsed.interest.length],
+    ['Repayment', parsed.schedule.length],
+    ['Collateral', parsed.collateral.length],
+    ['Guarantor', parsed.guarantor.length],
   ] as const : [];
 
   return (
@@ -87,7 +88,7 @@ export function ImportMigration() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold">Import Migration</h1>
-          <p className="text-sm text-muted">นำเข้าข้อมูลตั้งต้น ณ วัน Cut-Off จาก Data Migration Template (5 sheets)</p>
+          <p className="text-sm text-muted">นำเข้าข้อมูลตั้งต้น ณ วัน Cut-Off จาก Data Migration Template — รองรับแบบ <b>แยกต่อโมดูล (V2)</b> และแบบรวม (V1) เดิม</p>
         </div>
         {step !== 'upload' && (
           <Button variant="ghost" onClick={reset}><RotateCcw size={14} className="mr-1" /> เริ่มใหม่</Button>
@@ -102,7 +103,7 @@ export function ImportMigration() {
             <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
               ไล่สร้างตารางผ่อนของสัญญาที่มีอยู่แล้วทั้งระบบ (Floor Plan · ตั๋วสัญญาใช้เงิน · ทรัสต์รีซีท · เลตเตอร์ออฟเครดิต · เงินกู้ · สัญญาเช่า)
               เพื่อให้รายงานครบกำหนดชำระและค้างชำระมีข้อมูล · สัญญาที่บันทึกใหม่หลังจากนี้ระบบสร้างให้เองอัตโนมัติ
-              <br />รันซ้ำได้ — สถานะการชำระที่บันทึกไว้แล้วจะไม่หาย
+              <br /><b>สร้างเฉพาะใบที่ยังไม่มีตาราง</b> — ใบที่มีตาราง/ปรับไว้แล้วจะถูกข้าม ไม่คำนวณทับ · รันซ้ำได้ ปลอดภัย
             </p>
           </div>
           <Button variant="outline" onClick={doRebuild} disabled={rebuilding}>
@@ -236,8 +237,8 @@ export function ImportMigration() {
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <SummaryCard label="Master Agreement" value={`${summary.ma.created} สร้างใหม่`} sub={summary.ma.existing ? `${summary.ma.existing} มีอยู่แล้ว (ข้าม)` : undefined} to="/ma" />
-            <SummaryCard label="Credit Agreement" value={`${summary.ca.created} สร้างใหม่`} sub={summary.ca.existing ? `${summary.ca.existing} มีอยู่แล้ว (ข้าม)` : undefined} to="/ca" />
+            <SummaryCard label="Master Agreement" value={`${summary.ma.created} สร้างใหม่`} sub={summary.ma.existing ? `${summary.ma.existing} อัปเดตทับ` : undefined} to="/ma" />
+            <SummaryCard label="Credit Agreement" value={`${summary.ca.created} สร้างใหม่`} sub={summary.ca.existing ? `${summary.ca.existing} อัปเดตทับ` : undefined} to="/ca" />
             <SummaryCard label="อัตราดอกเบี้ย (rate cards)" value={`${summary.rates} รายการ`} />
             <SummaryCard label="หลักประกัน / ผู้ค้ำ" value={`${summary.collaterals} / ${summary.guarantors}`} />
             <SummaryCard label="รถรายคัน (Chassis)" value={`${summary.chassis} คัน`} />

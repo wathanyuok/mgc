@@ -1,0 +1,24 @@
+// ============================================================
+// app_users — อัปเดตเรื่อง User Login (username + password)
+// เอาบล็อก Table นี้ไปแทน/รวมในไฟล์ DBML หลักของคุณ แล้ว build ขึ้น dbdocs
+//   dbdocs build <your-schema>.dbml --project MGC-Lease-Loan
+// ============================================================
+
+Table app_users {
+  id            uuid         [pk, default: `gen_random_uuid()`]
+  name          text         [not null]
+  email         text         [not null, unique, note: 'ใช้เป็น identifier ล็อกอินได้']
+  username      text         [note: 'ชื่อผู้ใช้สำหรับล็อกอิน (unique) · เปลี่ยนไม่ได้หลังสร้าง']
+  password_hash text         [note: 'SHA-256 ของรหัสผ่าน — ไม่เก็บ plain · null = ยังไม่ตั้ง']
+  group_id      uuid         [ref: > permission_groups.id, note: 'กลุ่มสิทธิ์ (required ในฟอร์ม) · on delete set null']
+  status        text         [not null, default: 'Active', note: 'Active / Inactive — Inactive = ล็อกอินไม่ได้']
+  auth_user_id  uuid         [note: 'link to Supabase Auth (ภายหลัง)']
+  created_at    timestamptz  [default: `now()`]
+  updated_at    timestamptz  [default: `now()`]
+
+  indexes {
+    group_id
+    (username) [unique, name: 'idx_app_users_username']
+  }
+  Note: 'ผู้ใช้ระบบ · ล็อกอินด้วย email หรือ username · รหัสผ่านเก็บเป็น hash'
+}

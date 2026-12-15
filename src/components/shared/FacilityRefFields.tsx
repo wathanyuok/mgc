@@ -82,7 +82,7 @@ export function FacilityRefFields({
 
       {/* 2) เลขสัญญาจากธนาคาร — กรอกทีหลังได้ */}
       <div>
-        <FieldLabel tipKey={numberTipKey} className="text-red-600">{numberLabel}</FieldLabel>
+        <FieldLabel tipKey={numberTipKey}>{numberLabel}</FieldLabel>
         <Input
           value={numberValue ?? ''}
           onChange={(e) => onNumberChange(e.target.value)}

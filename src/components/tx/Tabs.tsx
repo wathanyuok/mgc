@@ -6,9 +6,15 @@ export interface TabDef {
   label: string;
   render: () => ReactNode;
   unmountOnHide?: boolean;
+  /** แท็บที่เพิ่มใหม่ (รอ Reconfirm) — แสดง label สีแดง */
+  isNew?: boolean;
 }
 
-export function Tabs({ tabs, defaultTab }: { tabs: TabDef[]; defaultTab?: string }) {
+// ซ่อนแท็บ "Accounting" ทุกหน้า — เปลี่ยนเป็น true เพื่อซ่อนอีกครั้ง
+const HIDE_ACCOUNTING_TAB = false;
+
+export function Tabs({ tabs: allTabs, defaultTab }: { tabs: TabDef[]; defaultTab?: string }) {
+  const tabs = HIDE_ACCOUNTING_TAB ? allTabs.filter((t) => t.label !== 'Accounting') : allTabs;
   const [active, setActive] = useState(defaultTab ?? tabs[0]?.key);
   return (
     <Box>
@@ -21,7 +27,8 @@ export function Tabs({ tabs, defaultTab }: { tabs: TabDef[]; defaultTab?: string
       >
         {tabs.map((t) => (
           // data-tab-btn — ให้ตัวตรวจช่องบังคับสลับมาแท็บนี้ได้เอง เมื่อพบช่องที่ยังไม่กรอกซ่อนอยู่ข้างใน
-          <Tab key={t.key} value={t.key} label={t.label} data-tab-btn={t.key} />
+          <Tab key={t.key} value={t.key} label={t.label} data-tab-btn={t.key}
+            sx={t.isNew ? { color: '#dc2626', '&.Mui-selected': { color: '#dc2626' } } : undefined} />
         ))}
       </MuiTabs>
       <Card sx={{ borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTop: 0 }}>

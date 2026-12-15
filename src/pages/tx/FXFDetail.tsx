@@ -7,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards } from '@/lib/ca-inherit';
+import { fetchCaCards, covenantBreachWarnings } from '@/lib/ca-inherit';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { CharCount, Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, HintButton } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
@@ -122,11 +122,10 @@ const APPROVAL_ONLY_COLUMNS = [
   'submitted_by', 'submitted_at', 'approved_by', 'approved_at', 'rejection_reason',
 ] as const;
 
-type Form = Omit<FXForward, 'id' | 'created_at' | 'updated_at'> & { bank_ref: string | null };
+type Form = Omit<FXForward, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
   fxf_no: '',
-  bank_ref: null,
   name: null,
   ca_id: null,
   finance_institution: '',
@@ -365,6 +364,8 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
 
       // วงเงินของสัญญาสินเชื่อ — ยอดที่กินวงเงินคือยอดบาทของสัญญา
       await assertWithinCreditLine(form.ca_id, form.amount_thb ?? 0, { table: 'fx_forwards', id });
+      // CR MA ข้อ 4 — เตือน covenant (D/E · DSCR) ถ้าบริษัท/วงเงินผิดเกณฑ์
+      for (const w of await covenantBreachWarnings(form.ca_id)) toast.warning(w, { duration: 6000 });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'fx_forwards', id });
 
@@ -846,7 +847,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input readOnly value={form.name ?? ''} placeholder="auto — running no. (สร้างเมื่อ Save)" className="bg-gray-50 text-muted" />
             </div>
             <div>
-              <FieldLabel required tipKey="TRANSACTION NUMBER" className="text-red-600">TRANSACTION NUMBER</FieldLabel>
+              <FieldLabel required tipKey="FXF TRANSACTION NUMBER">TRANSACTION NUMBER</FieldLabel>
               <Input
                 value={form.fxf_no}
                 onChange={(e) => edit((f) => ({ ...f, fxf_no: e.target.value }))}

@@ -16,6 +16,12 @@ export const isOpen = (status: string | null | undefined) => !CLOSED.includes(St
 const everDrew = (status: string | null | undefined) =>
   !(NEVER_DREW_STATUS_LIST as readonly string[]).includes(String(status ?? ''));
 
+// "มีผลจริง (Committed)" = เปิดอยู่ + ผ่านการอนุมัติแล้ว — ตัดฉบับร่าง/รออนุมัติที่ยังไม่มีผลออก
+// ใช้กับการ์ดพอร์ต (ประเภทสินเชื่อ) ที่ควรสะท้อนยอดคงค้างจริง ไม่รวม Draft/Pending ที่ยังไม่เบิก
+const PRE_COMMIT = ['draft', 'pending approval', 'pending'];
+export const isCommitted = (status: string | null | undefined) =>
+  isOpen(status) && !PRE_COMMIT.includes(String(status ?? '').trim().toLowerCase());
+
 const DAY = 86400000;
 
 // One row per product line. color = brand-aligned palette for charts.
@@ -62,7 +68,8 @@ export async function getPortfolioSummary(): Promise<ProductSummary[]> {
     let count = 0;
     let outstanding = 0;
     for (const r of (data ?? []) as any[]) {
-      if (!isOpen(r.status)) continue;
+      // พอร์ตคงค้าง = เฉพาะสัญญาที่มีผลจริง (Active/Modified/Approved) — ตัด Draft/รออนุมัติออก
+      if (!isCommitted(r.status)) continue;
       if (p.modeFilter && r.mode !== p.modeFilter) continue;
       count++;
       outstanding += Number(r[p.amountCol] ?? 0);
@@ -264,7 +271,8 @@ export interface LeaseMovementRow {
   rouNbv: number; // net book value (straight-line) approx
 }
 
-/** Lease Liability + ROU Asset movement. Derived from leases + lease_schedules. */
+/** Lease Liability + ROU Asset movement + Maturity Profile ณ As of Date (MoM 01).
+ *  Derived from leases + lease_schedules. asOfDate default = วันนี้. */
 export async function getLeaseMovement(asOfDate?: string): Promise<LeaseMovementRow[]> {
   const asOf = asOfDate || new Date().toISOString().slice(0, 10);
   const asOfD = new Date(asOf);

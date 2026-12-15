@@ -449,7 +449,7 @@ export function BankStatementDetail({ mode }: { mode: 'new' | 'edit' }) {
         });
         return;
       }
-      // เตือนถ้าเลขที่บัญชีในไฟล์ไม่ตรงกับใบนี้ — กันเอาไฟล์คนละบัญชีมาต่อท้ายกัน
+      // เตือนถ้าเลขที่บัญชีในไฟล์ไม่ตรงกับใบนี้ — กันเอาไฟล์คนละบัญชีมาปน
       if (form.account_no.trim() && parsed.account_no
           && form.account_no.trim() !== parsed.account_no.trim()) {
         const Swal = (await import('sweetalert2')).default;

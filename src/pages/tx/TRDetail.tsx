@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SCHED_EDIT_CLS } from '@/lib/schedule-edit-class';
 import { filterCaOptions } from '@/lib/subsidiary-scope';
 import { ScopeGuard } from '@/components/shared/ScopeGuard';
 import { subsidiaryOfCa } from '@/lib/scope-filter';
@@ -8,7 +7,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Plus, Repeat2, Save, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, Textarea, HelpDot } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
@@ -17,10 +16,11 @@ import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDays
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
 import {
   type TrustReceipt,
-  type TRImportedGoods,
+  type ImportedGoodsRow,
   type ChassisRow,
   type TRStatus,
 } from '@/types/database';
+import { ImportedGoodsTab } from '@/components/tx/ImportedGoodsTab';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
@@ -66,12 +66,11 @@ const CURRENCIES = ['THB', 'USD', 'EUR', 'JPY', 'GBP', 'CNY', 'SGD'];
 const POST_APPROVAL_STATUSES: string[] = ['Roll Over', 'Repaid', 'Closed'];
 const NOT_YET_APPROVED: string[] = ['Draft', 'Pending Approval', 'Cancelled'];
 
-type Form = Omit<TrustReceipt, 'id' | 'created_at' | 'updated_at'> & { bank_ref: string | null; schedule_manual?: boolean; schedule_overrides?: any[] };
+type Form = Omit<TrustReceipt, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
   payment_method: 'bank_statement',
   tr_no: '',
-  bank_ref: null,
   name: null,
   ca_id: null,
   finance_institution: '',
@@ -89,13 +88,14 @@ const blank: Form = {
   currency: 'THB',
   reference_contract: null,
   rollover_parent_id: null,
-  schedule_manual: false, schedule_overrides: [],
   interest_rate_id: null,
   effective_rate: null,
   status: 'Draft',
   remark: null,
   rate_cards: [],
   acct_cards: [],
+  schedule_manual: false,   // แก้ตารางรายงวดเอง (แบบ PN)
+  schedule_overrides: [],
 };
 
 const statusVariant: Record<string, any> = {
@@ -121,7 +121,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
   const [dirty, setDirty] = useState(false);
   const edit: typeof setForm = (updater) => { setDirty(true); setForm(updater); };
   const baseRateLookup = useBaseRateLookup(form.finance_institution);
-  const [goods, setGoods] = useState<TRImportedGoods[]>([]);
+  const [goods, setGoods] = useState<ImportedGoodsRow[]>([]);
   const [chassis, setChassis] = useState<ChassisRow[]>([]);
   const [showRollover, setShowRollover] = useState(false);
   const [rolloverNew, setRolloverNew] = useState({ new_name: '', new_tr_no: '', new_term_days: 60 });
@@ -143,7 +143,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (m.error) throw m.error;
       return {
         main: m.data as TrustReceipt,
-        goods: (g.data ?? []) as TRImportedGoods[],
+        goods: (g.data ?? []) as ImportedGoodsRow[],
         chassis: (ch.data ?? []) as ChassisRow[],
       };
     },
@@ -200,7 +200,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('credit_agreements')
-        .select('id, ca_name, contract_number, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
+        .select('id, ca_name, contract_number, finance_institution, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
         .order('ca_name');
       // เห็นเฉพาะวงเงินของบริษัทที่ตัวเองดูแล
       return filterCaOptions(scope, data ?? []);
@@ -235,9 +235,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     [form.rate_cards, form.effective_rate, form.transaction_date, form.invoice_date, form.due_date],
   );
 
-  // Schedule using PN-style (bullet — month-end accrual)
-  // แก้ตารางเอง (แบบ PN) — ปรับดอก/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร (migration 0134)
-  const round2 = (n: number) => Math.round(n * 100) / 100;
+  // แก้ตารางเอง (แบบ PN) — ปรับดอก/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร
   const scheduleManual = !!(form as any).schedule_manual;
   const setOverride = (period: number, field: 'interest' | 'principalBalance', v: number) => {
     setForm((f) => {
@@ -248,17 +246,20 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { ...f, schedule_overrides: list } as any;
     });
   };
-  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (ต้อง Reverse JE ก่อน)
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE แล้วไว้ (ต้อง Reverse JE ก่อนถึงจะล้างได้)
   const clearManualOverrides = () => {
     setForm((f) => {
       const kept = (((f as any).schedule_overrides ?? []) as any[]).filter((o) => !!postedPeriods.get(`TR_ACCRUED:${o.period}`));
       return { ...f, schedule_overrides: kept } as any;
     });
   };
+
+  const round2 = (n: number) => parseFloat((Number(n) || 0).toFixed(2));
   const ovList = ((form as any).schedule_overrides ?? []) as any[];
   const ovIntPeriods = new Set(ovList.filter((o) => o.interest != null).map((o) => o.period));
   const ovPrinPeriods = new Set(ovList.filter((o) => o.principalBalance != null).map((o) => o.period));
 
+  // Schedule using PN-style (bullet — month-end accrual)
   const schedule = useMemo(
     () =>
       buildPNSchedule(
@@ -340,6 +341,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`T/R สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('TR', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      await assertCaDateCoverage(form.ca_id, form.transaction_date);
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
       // ตัวตรวจช่องบังคับไม่ถือว่าเลข 0 คือช่องว่าง จึงต้องกันเองตรงนี้
       // ปล่อยให้เป็น 0 แล้วตารางดอกเบี้ยจะว่างเปล่า และการตรวจวงเงินจะถูกข้ามไปเงียบๆ
       if (!form.term_days || form.term_days <= 0) throw new Error('กรอกจำนวนวัน (TERM) ให้มากกว่า 0 ก่อนบันทึก');
@@ -363,13 +367,13 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         toast.warning(`ยอดสัญญานี้ (${(form.amount ?? 0).toLocaleString()}) มากกว่ายอดของเลตเตอร์ออฟเครดิตต้นทาง ${sourceLc.name ?? sourceLc.lc_no} (${sourceLc.amount.toLocaleString()}) — ตรวจอีกครั้งก่อนส่งอนุมัติ`);
       }
 
-      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'trust_receipts', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'trust_receipts', id });
       // Auto-fill name (running no) — also backfills existing T/R that had empty name
       const nameFilled = (form.name ?? '').trim() || await nextRunningNo(RUNNING_PREFIX.tr);
       const payload: any = { ...toDbPayload(form), name: nameFilled, effective_rate: effRate, updated_by: userLabel };
+      // ไม่เปิดแก้ตาราง → ไม่ส่ง 2 คอลัมน์นี้ (กันพังถ้า DB ยังไม่ได้ migrate 0134)
       if (!(form as any).schedule_manual) { delete payload.schedule_manual; delete payload.schedule_overrides; }
       let trId = id;
       if (mode === 'new') {
@@ -404,6 +408,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
             reference_no: g.reference_no,
             description: g.description,
             vendor: g.vendor,
+            import_code: g.import_code ?? null,
             amount_foreign: g.amount_foreign,
             sort_order: i,
           }));
@@ -421,10 +426,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         const crows = chassis
           .filter((c) => (c.chassis_no ?? '').trim() !== '')
           .map((c, i) => ({
-            tr_id: trId!, chassis_no: c.chassis_no, invoice: c.invoice ?? null, po_ref: c.po_ref ?? null,
-            engine_no: c.engine_no ?? null, model: c.model ?? null, receive_date: c.receive_date ?? null,
+            tr_id: trId!, chassis_no: c.chassis_no, invoice: c.invoice ?? null, engine_no: c.engine_no ?? null,
+            model: c.model ?? null, receive_date: c.receive_date ?? null,
             amount: c.amount ?? 0, chassis_price: c.chassis_price ?? c.amount ?? null,
-            price_ex_vat: c.price_ex_vat ?? null, vat_amount: c.vat_amount ?? null,
             curtail_id: c.curtail_id ?? null, status: c.status ?? 'In Stock', sort_order: i,
             original_location: c.original_location ?? null, current_location: c.current_location ?? null,
             location_modified_at: c.location_modified_at ?? null,
@@ -470,9 +474,11 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (!checkRequiredFields()) throw new Error('กรอกข้อมูลที่จำเป็นให้ครบก่อนแนบไฟล์');
     const trNo = (form.tr_no ?? '').trim() || `DRAFT-${Date.now()}`;
     const name = (form.name ?? '').trim() || (id ? trNo : await nextRunningNo(RUNNING_PREFIX.tr));
+    const draftPayload: any = { ...toDbPayload(form), tr_no: trNo, name, status: 'Draft', effective_rate: effRate };
+    if (!(form as any).schedule_manual) { delete draftPayload.schedule_manual; delete draftPayload.schedule_overrides; }
     const { data, error } = await supabase
       .from('trust_receipts')
-      .insert({ ...(() => { const pl: any = toDbPayload(form); delete pl.schedule_manual; delete pl.schedule_overrides; return pl; })(), tr_no: trNo, name, status: 'Draft', effective_rate: effRate })
+      .insert(draftPayload)
       .select()
       .single();
     if (error) throw new Error(friendlySaveError(error));
@@ -706,6 +712,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
 
       // Non-reversing accrual: ตั้งดอกเบี้ยค้างจ่ายไว้แล้ว "คงยอดไว้" จนกว่าจะตัดชำระ (ไม่กลับรายการ)
       //   → บัญชี 2197109 สะท้อนหนี้ดอกเบี้ยค้างจริง · ตอน Repayment จึงไป Dr ล้าง 2197109
+      //   (มาตรฐานเดียวกับ FP — เลิกวิธี reversing เดิมที่ล้าง 2197109 เป็น 0 ทันที)
       const { data: existingRows } = await supabase
         .from('journal_entries')
         .select('id, je_number, status')
@@ -817,7 +824,6 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       // toDbPayload — ตัดคีย์ที่มีไว้แสดงผลอย่างเดียวออก
       // เดิมจุดนี้ไม่ได้ตัด พอผู้ใช้แตะกล่องจัดประเภทก่อนต่อสัญญา จะพังด้วยข้อความดิบจากฐานข้อมูล
       const { id: _i, created_at: _c, updated_at: _u, ...rest } = toDbPayload(form) as any;
-      delete rest.schedule_manual; delete rest.schedule_overrides;
       const newPayload = {
         ...rest,
         tr_no: rolloverNew.new_tr_no.trim(),
@@ -840,6 +846,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         rejection_reason: null,
         created_by: userLabel,
       };
+      // สัญญาต่อใหม่เริ่มตารางสด — ไม่ยกค่าแก้ตารางเองของใบเดิมมา (ยอด/วันเปลี่ยน)
+      delete (newPayload as any).schedule_manual;
+      delete (newPayload as any).schedule_overrides;
       const { data: newTr, error: insErr } = await supabase
         .from('trust_receipts')
         .insert(newPayload)
@@ -924,6 +933,22 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       ),
     },
     {
+      // MoM 30Sep2026 — รถ 1 คันผูกได้ 4 วงเงิน (FP·PN·TR·Loan) · MoM ไม่ได้สั่ง TR ตรง ๆ → รอ Reconfirm
+      key: 'chassis',
+      label: 'Chassis 🔴',
+      render: () => (
+        <div className="space-y-3">
+          <div className="border border-danger/40 rounded p-2.5 bg-danger/5">
+            <p className="text-[11px] text-danger italic">
+              🔴 ฟีเจอร์ใหม่ — <strong>รอ Reconfirm กับลูกค้า</strong> · MoM 30 Sep 2026 ไม่ได้ระบุ T/R ตรง ๆ
+              แต่รถ 1 คันผูกได้ 4 วงเงิน (FP·PN·TR·Loan) · ตอน Convert จาก L/C ระบบยก Chassis มาให้อัตโนมัติ
+            </p>
+          </div>
+          <ChassisSubTab chassis={chassis} onChange={(n) => { setDirty(true); setChassis(n); }} module="TR" parentId={id} currentBank={form.finance_institution} capPct={100} allowPoImport excludeTable="trust_receipts" excludeId={id} />
+        </div>
+      ),
+    },
+    {
       key: 'goods',
       label: 'Imported Goods',
       render: () => (
@@ -931,24 +956,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
           goods={goods}
           onChange={(n) => { setDirty(true); setGoods(n); }}
           currency={form.currency}
-          trId={id}
-        />
-      ),
-    },
-    {
-      key: 'chassis',
-      label: 'Chassis',
-      render: () => (
-        <ChassisSubTab
-          chassis={chassis}
-          onChange={(n) => { setDirty(true); setChassis(n); }}
-          module="TR"
+          table="tr_imported_goods"
+          parentField="tr_id"
           parentId={id}
-          currentBank={form.finance_institution}
-          capPct={100}
-          allowPoImport
-          excludeTable="trust_receipts"
-          excludeId={id}
         />
       ),
     },
@@ -957,22 +967,31 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       label: 'Schedule Calculate',
       render: () => (
         <div>
+          {/* แก้ตารางเอง (แบบ PN) — ปรับดอก/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร */}
           <label className="flex items-center gap-2 text-sm mb-3 w-fit">
-            <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
+            <input
+              type="checkbox"
+              checked={scheduleManual}
+              disabled={viewOnly || savedLock.termsFrozen || formLock}
+              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))}
+            />
             <span className="text-red-600 font-medium">แก้ตารางเอง (Interest / Principal Bal. / Interest Bal.) — ให้ตรงใบธนาคาร</span>
           </label>
           {scheduleManual && (
             <div className="flex items-start gap-2 mb-2">
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
-                พิมพ์ทับได้: ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · ค่าที่แก้จะเป็นสีแดง · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
+                พิมพ์ทับได้: ดอกต่องวด (Interest) · เงินต้นคงเหลือ (Principal Bal.) · ดอกคงเหลือ (Interest Bal. → ถอดกลับเป็นดอกงวดนั้น) · ค่าที่แก้จะกลายเป็นสีแดง · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
               </p>
               {(() => {
                 const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !postedPeriods.get(`TR_ACCRUED:${o.period}`));
                 return (
-                  <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
+                  <button
+                    type="button"
+                    disabled={viewOnly || formLock || !clearable}
+                    onClick={clearManualOverrides}
                     className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)"
+                  >
                     ล้างค่าที่แก้ทั้งหมด
                   </button>
                 );
@@ -1034,9 +1053,10 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                         })()}</td>
                         {scheduleManual && p.period > 0 && !posted ? (
                           <>
-                            <td className="text-center tabular-nums bg-amber-50"><NumInput className={SCHED_EDIT_CLS + (ovIntPeriods.has(p.period) ? ' [&_.MuiInputBase-input]:!text-red-600 [&_.MuiInputBase-input]:!font-semibold' : '')} value={round2(p.interestPaid)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', v)} /></td>
-                            <td className="text-center tabular-nums bg-amber-50"><NumInput className={SCHED_EDIT_CLS + (ovPrinPeriods.has(p.period) ? ' [&_.MuiInputBase-input]:!text-red-600 [&_.MuiInputBase-input]:!font-semibold' : '')} value={round2(p.principalBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'principalBalance', v)} /></td>
-                            <td className="text-center tabular-nums bg-amber-50"><NumInput className={SCHED_EDIT_CLS + (ovIntPeriods.has(p.period) ? ' [&_.MuiInputBase-input]:!text-red-600 [&_.MuiInputBase-input]:!font-semibold' : '')} value={round2(p.interestBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', round2((p.interestBalance + p.interestPaid) - v))} /></td>
+                            {/* แก้ตารางเอง: ดอก/เงินต้นคงเหลือ/ดอกคงเหลือ · Interest Bal. ถอดกลับเป็นดอกงวดนั้น · แดง = ถูกแก้ · งวดที่ลง JE แล้วล็อก (Reverse ก่อน) */}
+                            <td className="text-center tabular-nums bg-amber-50"><div className="w-24 mx-auto"><NumInput value={round2(p.interestPaid)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', v)} className={ovIntPeriods.has(p.period) ? 'text-red-600 font-semibold' : ''} /></div></td>
+                            <td className="text-center tabular-nums bg-amber-50"><div className="w-28 mx-auto"><NumInput value={round2(p.principalBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'principalBalance', v)} className={ovPrinPeriods.has(p.period) ? 'text-red-600 font-semibold' : ''} /></div></td>
+                            <td className="text-center tabular-nums bg-amber-50"><div className="w-24 mx-auto"><NumInput value={round2(p.interestBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', round2((p.interestBalance + p.interestPaid) - v))} className={ovIntPeriods.has(p.period) ? 'text-red-600 font-semibold' : ''} /></div></td>
                           </>
                         ) : (
                           <>
@@ -1365,7 +1385,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
               <SearchableSelect
                 value={form.finance_institution}
-                onChange={(e) => edit((f) => ({ ...f, finance_institution: e.target.value }))}
+                onChange={(e) => edit((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions ?? [], e.target.value, f.ca_id) }))}
               >
                 <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => <option key={x}>{x}</option>)}
@@ -1396,7 +1416,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input readOnly value={form.name ?? ''} placeholder="auto — running no. (สร้างเมื่อ Save)" className="bg-gray-50 text-muted" />
             </div>
             <div>
-              <FieldLabel required tipKey="T/R NUMBER" className="text-red-600">T/R NUMBER</FieldLabel>
+              <FieldLabel required tipKey="T/R NUMBER">T/R NUMBER</FieldLabel>
               <Input
                 value={form.tr_no}
                 onChange={(e) => edit((f) => ({ ...f, tr_no: e.target.value }))}
@@ -1770,293 +1790,6 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     </ScopeGuard>
   );
 }
-
-// =========== Imported Goods Tab ===========
-function ImportedGoodsTab({ goods, onChange, currency, trId }: {
-  goods: TRImportedGoods[];
-  onChange: (n: TRImportedGoods[]) => void;
-  /** สกุลเงินของสัญญา — ใช้กันไม่ให้เลือกสินค้าคนละสกุลมาบวกรวมกัน */
-  currency: string;
-  /** สัญญาที่เปิดอยู่ — ใช้ยกเว้นตัวเองตอนตรวจว่าใบกำกับถูกผูกกับสัญญาอื่นแล้วหรือยัง */
-  trId?: string;
-}) {
-  const ro = useReadOnly();
-  const [lookupOpen, setLookupOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-
-  // ใบกำกับที่ถูกผูกกับสัญญาอื่นไปแล้ว — เดิมดูแค่ในสัญญาที่เปิดอยู่
-  // ทำให้ใบเดียวกันถูกผูกได้หลายสัญญา ทั้งที่กติกาคือ 1 ใบต่อ 1 สัญญา
-  const { data: refsUsedElsewhere = new Set<string>() } = useQuery({
-    queryKey: ['tr-goods-used-refs', trId ?? 'new'],
-    queryFn: async () => {
-      const { data } = await supabase.from('tr_imported_goods').select('reference_no, tr_id');
-      const out = new Set<string>();
-      for (const r of (data ?? []) as any[]) {
-        if (trId && r.tr_id === trId) continue;
-        if (r.reference_no) out.add(r.reference_no);
-      }
-      return out;
-    },
-  });
-
-  const usedRefs = new Set(goods.map((g) => g.reference_no));
-  const filtered = MOCK_PURCHASE_ORDERS.filter((p) => {
-    if (usedRefs.has(p.reference_no)) return false;
-    // ผลรวมสินค้าถูกนำไปเทียบกับยอดสัญญา จึงต้องเป็นสกุลเดียวกันทั้งหมด
-    if (p.currency !== currency) return false;
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      p.reference_no.toLowerCase().includes(q) ||
-      p.description.toLowerCase().includes(q) ||
-      p.vendor.toLowerCase().includes(q)
-    );
-  });
-
-  const toggleSelect = (id: string) => {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelected(next);
-  };
-
-  const onConfirm = () => {
-    const picked = MOCK_PURCHASE_ORDERS.filter((p) => selected.has(p.id)).map<TRImportedGoods>((p) => ({
-      id: crypto.randomUUID(),
-      tr_id: '',
-      reference_no: p.reference_no,
-      description: p.description,
-      vendor: p.vendor,
-      amount_foreign: p.amount_foreign,
-      sort_order: 0,
-    }));
-    onChange([...goods, ...picked]);
-    setSelected(new Set());
-    setLookupOpen(false);
-    setSearch('');
-  };
-
-  // ลบทันทีที่กดเป็นเรื่องเสี่ยง — ยกเลิกเองไม่ได้ ต้องกรอกใหม่ทั้งแถว
-  const remove = (i: number) => {
-    const g = goods[i];
-    if (!window.confirm(`เอารายการ ${g.reference_no || '(ไม่มีเลขที่)'} ออกจากสัญญานี้?`)) return;
-    onChange(goods.filter((_, j) => j !== i));
-  };
-  const patch = (i: number, p: Partial<TRImportedGoods>) =>
-    onChange(goods.map((g, j) => (j === i ? { ...g, ...p } : g)));
-  // เพิ่มแถวเอง — สินค้าบางรายการยังไม่มีใบสั่งซื้อในระบบให้ค้นหา
-  const addBlank = () => onChange([...goods, {
-    id: crypto.randomUUID(), tr_id: '', reference_no: '', description: null, vendor: null,
-    amount_foreign: 0, sort_order: goods.length,
-  }]);
-  const total = goods.reduce((s, g) => s + g.amount_foreign, 0);
-
-  return (
-    <div>
-      <div className="mb-3 flex justify-between items-center gap-3">
-        <p className="text-[11px] text-muted italic">
-          📌 รายการสินค้านำเข้าดึงจากระบบจัดซื้อ (ใบแจ้งหนี้ผู้ขาย + ใบตราส่ง) ·
-          ใบกำกับ 1 ใบผูกได้กับสัญญาเดียวเท่านั้น · เลือกได้เฉพาะสกุล <strong>{currency}</strong> ให้ตรงกับสัญญา
-        </p>
-        {!ro && (
-          <div className="flex gap-2 shrink-0">
-            <Button onClick={addBlank} title="เพิ่มแถวเปล่าแล้วกรอกเอง">
-              <Plus className="w-4 h-4" /> เพิ่มแถวเอง
-            </Button>
-            <Button variant="primary" onClick={() => setLookupOpen(true)}>
-              🔍 ค้นหาสินค้านำเข้า
-            </Button>
-          </div>
-        )}
-      </div>
-      <div className="overflow-x-auto">
-        <table className="table-base">
-          <thead>
-            <tr>
-              <ThTip>Reference No.</ThTip>
-              <ThTip>Description</ThTip>
-              <ThTip>Vendor</ThTip>
-              <ThTip align="right">Amount ({currency})</ThTip>
-              {!ro && <ThTip>Action</ThTip>}
-            </tr>
-          </thead>
-          <tbody>
-            {goods.length === 0 && (
-              <tr>
-                <td colSpan={ro ? 4 : 5} className="text-center text-muted py-6 italic">
-                  ยังไม่มีสินค้านำเข้า — กด <strong>🔍 ค้นหาสินค้านำเข้า</strong> หรือ <strong>เพิ่มแถวเอง</strong>
-                </td>
-              </tr>
-            )}
-            {goods.map((g, i) => {
-              // เตือนถ้าใบกำกับนี้ถูกผูกกับสัญญาอื่นอยู่แล้ว (ตรวจจากฐานข้อมูล ไม่ใช่แค่ในหน้านี้)
-              const clash = !!g.reference_no && refsUsedElsewhere.has(g.reference_no);
-              return (
-                <tr key={g.id} className={clash ? 'bg-red-50' : ''}>
-                  <td className="font-mono text-xs">
-                    <Input
-                      value={g.reference_no}
-                      onChange={(e) => patch(i, { reference_no: e.target.value })}
-                      placeholder="INV-IMP-..."
-                      className={clash ? 'border-red-400' : ''}
-                    />
-                    {clash && (
-                      <p className="text-[10px] text-danger mt-0.5">⚠ ใบกำกับนี้ถูกผูกกับสัญญาอื่นแล้ว</p>
-                    )}
-                  </td>
-                  <td>
-                    <Input
-                      value={g.description ?? ''}
-                      onChange={(e) => patch(i, { description: e.target.value || null })}
-                      placeholder="รายละเอียดสินค้า"
-                    />
-                  </td>
-                  <td>
-                    <Input
-                      value={g.vendor ?? ''}
-                      onChange={(e) => patch(i, { vendor: e.target.value || null })}
-                      placeholder="ผู้ขาย"
-                    />
-                  </td>
-                  <td className="text-right tabular-nums">
-                    <NumInput
-                      value={g.amount_foreign}
-                      onChange={(v) => patch(i, { amount_foreign: v })}
-                      className="text-right tabular-nums"
-                    />
-                  </td>
-                  {!ro && (
-                    <td>
-                      <button onClick={() => remove(i)} className="text-danger hover:underline text-xs flex items-center gap-1">
-                        <Trash2 className="w-3.5 h-3.5" /> Remove
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-            {goods.length > 0 && (
-              <tr className="bg-soft font-bold border-t-2 border-line">
-                <td colSpan={3} className="text-right">Total ({currency})</td>
-                <td className="text-right tabular-nums">
-                  {new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(total)}
-                </td>
-                {!ro && <td />}
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Lookup Modal — mock NetSuite Purchase */}
-      <Modal
-        open={lookupOpen}
-        onClose={() => {
-          setLookupOpen(false);
-          setSelected(new Set());
-        }}
-        title={`🔍 ค้นหาสินค้านำเข้า — สกุล ${currency}`}
-        size="xl"
-        footer={
-          <>
-            <Button onClick={() => setLookupOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={onConfirm} disabled={selected.size === 0}>
-              Add Selected ({selected.size})
-            </Button>
-          </>
-        }
-      >
-        <div className="mb-3">
-          <Input
-            placeholder="🔍 ค้นหา Reference / Description / Vendor..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <p className="text-xs text-muted mb-3 italic">
-          💡 ข้อมูลตัวอย่าง — ระบบจริงจะดึงใบแจ้งหนี้ผู้ขายและใบตราส่งจากระบบจัดซื้อ ·
-          ใบกำกับ 1 ใบผูกได้กับสัญญาเดียว · แสดงเฉพาะสกุล <strong>{currency}</strong> ให้ตรงกับสัญญา
-        </p>
-        <div className="overflow-x-auto max-h-[400px]">
-          <table className="table-base">
-            <thead className="sticky top-0 bg-white">
-              <tr>
-                <th className="w-10"></th>
-                <ThTip>Reference No.</ThTip>
-                <ThTip>Description</ThTip>
-                <ThTip>Vendor</ThTip>
-                <ThTip>Origin</ThTip>
-                <ThTip align="right">Amount (Foreign)</ThTip>
-                <ThTip align="right">Currency</ThTip>
-                <ThTip>B/L Date</ThTip>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="text-center text-muted py-6">
-                    ไม่พบใบกำกับที่เลือกได้ — ใบที่เหลืออาจถูกผูกกับสัญญาอื่นแล้ว หรือเป็นคนละสกุลกับสัญญานี้
-                  </td>
-                </tr>
-              )}
-              {filtered.map((p) => {
-                // ใบที่ถูกผูกกับสัญญาอื่นแล้ว เลือกไม่ได้ — เดิมระบบดูแค่ในสัญญาที่เปิดอยู่
-                const taken = refsUsedElsewhere.has(p.reference_no);
-                return (
-                <tr
-                  key={p.id}
-                  className={taken
-                    ? 'opacity-50 bg-gray-50 cursor-not-allowed'
-                    : selected.has(p.id) ? 'bg-brand-light' : 'hover:bg-gray-50 cursor-pointer'}
-                  title={taken ? 'ใบกำกับนี้ถูกผูกกับสัญญาอื่นแล้ว' : ''}
-                  onClick={() => { if (!taken) toggleSelect(p.id); }}
-                >
-                  <td>
-                    <input type="checkbox" checked={selected.has(p.id)} disabled={taken} readOnly />
-                  </td>
-                  <td className="font-mono text-xs">{p.reference_no}</td>
-                  <td>{p.description}</td>
-                  <td>{p.vendor}</td>
-                  <td className="text-xs">{p.origin}</td>
-                  <td className="text-right tabular-nums">
-                    {new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
-                      p.amount_foreign,
-                    )}
-                  </td>
-                  <td className="text-right text-xs">{p.currency}</td>
-                  <td className="text-xs">{p.bl_date}</td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Modal>
-    </div>
-  );
-}
-
-// Mock NetSuite Purchase / Vendor Bill (Imported Goods with B/L)
-const MOCK_PURCHASE_ORDERS: {
-  id: string;
-  reference_no: string;
-  description: string;
-  vendor: string;
-  origin: string;
-  amount_foreign: number;
-  currency: string;
-  bl_date: string;
-}[] = [
-  { id: 'po-1', reference_no: 'INV-IMP-2023-0421', description: 'Auto parts (BMW Series)', vendor: 'BMW (Thailand) Co., Ltd.', origin: 'Germany', amount_foreign: 122727.27, currency: 'USD', bl_date: '10/10/2023' },
-  { id: 'po-2', reference_no: 'INV-IMP-2024-0188', description: 'Engine components X5', vendor: 'BMW AG (Munich)', origin: 'Germany', amount_foreign: 89500.00, currency: 'EUR', bl_date: '15/3/2024' },
-  { id: 'po-3', reference_no: 'INV-IMP-2024-0245', description: 'Brake systems batch', vendor: 'Continental AG', origin: 'Germany', amount_foreign: 45200.50, currency: 'EUR', bl_date: '22/5/2024' },
-  { id: 'po-4', reference_no: 'INV-IMP-2024-0301', description: 'Transmission units', vendor: 'ZF Friedrichshafen AG', origin: 'Germany', amount_foreign: 156800.00, currency: 'EUR', bl_date: '8/7/2024' },
-  { id: 'po-5', reference_no: 'INV-IMP-2024-0354', description: 'Body panels (X7 LCI)', vendor: 'BMW (Thailand) Co., Ltd.', origin: 'Germany', amount_foreign: 78900.00, currency: 'USD', bl_date: '18/8/2024' },
-  { id: 'po-6', reference_no: 'INV-IMP-2024-0412', description: 'Electronics & wiring harness', vendor: 'Bosch Mobility', origin: 'Germany', amount_foreign: 34500.00, currency: 'EUR', bl_date: '5/9/2024' },
-  { id: 'po-7', reference_no: 'INV-IMP-2024-0467', description: 'Tires (Run-flat) — Pirelli', vendor: 'Pirelli Tyres', origin: 'Italy', amount_foreign: 28700.75, currency: 'EUR', bl_date: '20/9/2024' },
-  { id: 'po-8', reference_no: 'INV-IMP-2024-0521', description: 'Spare parts catalog (mixed)', vendor: 'Mahle GmbH', origin: 'Germany', amount_foreign: 19500.00, currency: 'EUR', bl_date: '2/10/2024' },
-];
 
 // ── ประวัติการต่ออายุ (Roll Over) ──────────────────────────────────
 // ไล่โซ่เอกสารทั้งขึ้นและลงจากฉบับที่เปิดอยู่ ผ่านช่อง rollover_parent_id

@@ -1,0 +1,90 @@
+// ============================================================
+// leases — ตรงกับ main ปัจจุบัน (รวม installment_amount · migration 0144)
+// เอาบล็อกนี้ไปแทน/รวมในไฟล์ DBML หลัก แล้ว build ขึ้น dbdocs:
+//   dbdocs build <your-schema>.dbml --project MGC-Lease-Loan
+// ============================================================
+
+enum lease_mode {
+  hp
+  lease
+  other
+}
+
+enum lease_status {
+  Draft
+  "Pending Approval"
+  Approved
+  Active
+  "Pending Modification"
+  Closed
+  Modified
+  "Roll Over"
+  Cancelled
+  Rejected
+}
+
+Table leases {
+  id                           uuid         [pk, default: `uuid_generate_v4()`]
+  lease_no                     text         [not null, unique]
+  ca_id                        uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  mode                         lease_mode   [not null, default: 'hp', note: 'hp = เช่าซื้อ · lease = ลีสซิ่ง · other = Leasing Other']
+  use_bank_loan                boolean      [not null, default: true]
+  contract_number              text
+  contract_date                date
+  maturity_date                date         [note: 'Lease Other — วันครบกำหนด/หมดอายุสัญญา (กรอกเอง) · เลยวันนี้ = Expired · รายงาน Movement ตัดยอดคงเหลือ ณ วันนี้ไปบรรทัด Lease Termination · migration 0169']
+  classification               text         [default: 'Finance', note: 'Finance | Operating']
+  payment_frequency            text         [default: 'Monthly']
+  payment_start_date           date
+  end_date                     date
+  payment_type                 text         [default: 'Fix Installment']
+  payment_timing               text         [not null, default: 'arrears', note: "arrears = ปลายงวด · advance = ต้นงวด"]
+  interest_basis               text         [default: 'Monthly', note: "HP: Monthly (÷12 flat) | Daily (actual/365)"]
+  asset_type                   text         [not null]
+  asset_name                   text         [not null]
+  chassis_no                   varchar(50)  [note: 'HP mode — Migration 0044 · ใช้ตรวจชนกันตาม BR-LEASE-026']
+  vehicle_reg_no               text         [note: 'เลขทะเบียนรถ (HP) · auto-fill จาก FA — Migration 0143']
+  vendor                       text
+  vendor_id                    uuid         [ref: > vendors.id, note: 'on delete set null']
+  vehicle_price                "numeric(18,2)"
+  down_payment                 "numeric(18,2)"
+  net_vehicle_cost             "numeric(18,2)"
+  principal                    "numeric(18,2)" [not null, note: 'ยอดตั้งต้น = NPV ที่ทีมบัญชีคำนวณจาก Excel ตาม MoM §4.2']
+  annual_rate                  "numeric(7,4)"  [not null]
+  term_months                  int          [not null]
+  start_date                   date         [not null]
+  balloon_amount               "numeric(18,2)"
+  balloon_pattern              text
+  include_balloon_installment  boolean      [not null, default: true]
+  upfront_payment              "numeric(18,2)"
+  grace_periods                int
+  prepaid_periods              int
+  prepaid_amount               "numeric(18,2)" [default: 0, note: 'เงินงวดท้ายที่จ่ายไปแล้ววันแรก · ไม่อยู่ในหนี้สิน แต่รวมในสิทธิการใช้สินทรัพย์']
+  discount_rate                "numeric(7,4)"
+  rent_steps                   jsonb        [note: 'ค่าเช่าแยกตามช่วงงวด · ว่าง = เท่ากันทุกงวด (ของเดิม — ย้ายไป step_phases)']
+  step_phases                  jsonb        [note: 'Step Payment หลายช่วง']
+  installment_amount           "numeric(20,2)" [note: 'ค่างวดตายตัวกำหนดเอง (ต่อหนึ่งงวด) · ว่าง/0 = ให้ระบบคำนวณค่างวดจากเงินต้น (PMT) · PRINCIPAL ยังเป็นยอดตั้งต้นเสมอ — migration 0144']
+  rou_useful_life              int          [note: 'ROU Asset useful life (เดือน) · fallback = term_months']
+  vat_rate                     "numeric(5,2)"  [not null, default: 7]
+  tfrs16_exemption             text
+  posting_lease                boolean      [not null, default: true]
+  calc_interest_end            boolean      [not null, default: false]
+  pay_eom                      boolean      [not null, default: true]
+  jv_auto_approve              boolean      [not null, default: false]
+  schedule_manual              boolean      [not null, default: false, note: 'แก้ตาราง Schedule เอง · migration 0136']
+  schedule_overrides           jsonb        [not null, default: `'[]'::jsonb`, note: 'ช่องที่พิมพ์ทับรายงวด']
+  acct_cards                   jsonb        [not null, default: `'[]'::jsonb`]
+  rollover_parent_id           uuid         [ref: > leases.id, note: 'on delete set null']
+  inactive                     boolean      [not null, default: false]
+  status                       lease_status [not null, default: 'Draft']
+  remark                       text
+  bank_ref                     text         [note: "Migration 0062 — bank's contract reference สำหรับ auto-link Bank Statement"]
+  created_at                   timestamptz  [not null, default: `now()`]
+  updated_at                   timestamptz  [not null, default: `now()`]
+
+  indexes {
+    ca_id
+    (lease_no) [unique]
+    rollover_parent_id
+  }
+  Note: 'สัญญาเช่า — HP (เช่าซื้อ) / Lease (ลีสซิ่ง) / Leasing Other · ยอดตั้งต้น = NPV จากภายนอก (ระบบไม่คำนวณ NPV/EIR เอง)'
+}

@@ -359,6 +359,25 @@ export async function syncScheduleFor(code: FacilityCode, facilityId: string): P
       return (await saveSchedule('LC', facilityId, r.lc_no ?? r.name, rows)).saved;
     }
 
+    if (code === 'LG') {
+      // LG/BG — ค่าธรรมเนียมรายงวดเก็บใน lg_fees (Prepaid Mode) · Expense Mode ไม่มีแถว → ไม่ sync
+      const { data: lg } = await supabase.from('letter_guarantees')
+        .select('id, lg_no, name').eq('id', facilityId).maybeSingle();
+      if (!lg) return 0;
+      const { data: fees } = await supabase.from('lg_fees')
+        .select('amount, fee_date, sort_order').eq('lg_id', facilityId).order('sort_order');
+      const rows: ScheduleRow[] = ((fees ?? []) as any[]).map((f, i) => ({
+        period: i + 1,
+        due_date: f.fee_date,
+        principal: 0,
+        interest: 0,
+        fee: Number(f.amount ?? 0),
+        payment: Number(f.amount ?? 0),
+      }));
+      if (rows.length === 0) return 0;
+      return (await saveSchedule('LG', facilityId, (lg as any).lg_no ?? (lg as any).name, rows)).saved;
+    }
+
     return 0;   // O/D คิดดอกเบี้ยจากยอดคงเหลือรายวัน ไม่มีตารางงวดตายตัว
   } catch (e: any) {
     console.warn(`[ตารางผ่อน] สร้างของ ${code} ไม่สำเร็จ:`, e?.message ?? e);
@@ -372,7 +391,9 @@ export async function syncScheduleFor(code: FacilityCode, facilityId: string): P
  */
 export async function rebuildAllSchedules(
   onProgress?: (done: number, total: number, label: string) => void,
-): Promise<{ total: number; rows: number; byType: Record<string, number> }> {
+  opts?: { force?: boolean },
+): Promise<{ total: number; rows: number; byType: Record<string, number>; skipped: number; existing: number }> {
+  const force = opts?.force ?? false;
   const sources: { code: FacilityCode; table: string }[] = [
     { code: 'FP', table: 'floor_plans' },
     { code: 'PN', table: 'promissory_notes' },
@@ -388,13 +409,32 @@ export async function rebuildAllSchedules(
     for (const r of (data ?? []) as any[]) all.push({ code: s.code, id: r.id });
   }
 
+  // Guard (migration-safe): ข้ามสัญญาที่ "มีตารางงวดอยู่แล้ว" — สร้างเฉพาะใบที่ยังไม่มี (ของ import ล้วนๆ)
+  // กันไม่ให้ไปคำนวณทับยอดที่เคย adjust / reconcile ไว้ · ใช้ force=true ถ้าต้องการสร้างใหม่ทั้งหมด
+  const hasSched = new Set<string>();
+  let readErr: string | null = null;
+  if (!force) {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from('installment_schedules').select('facility_id').range(from, from + 999);
+      if (error) { readErr = error.message; break; }
+      for (const r of (data ?? []) as any[]) if (r.facility_id) hasSched.add(String(r.facility_id));
+      if (!data || data.length < 1000) break;
+    }
+    // ถ้าอ่านตารางเดิมไม่ได้ (table หาย/ต่อผิด DB) → หยุด ไม่สร้างทับมั่ว
+    if (readErr) {
+      throw new Error(`อ่านตารางเดิม (installment_schedules) ไม่ได้ — ${readErr} · ตรวจว่าแอปต่อ DB ถูกตัวไหม (base/prod)`);
+    }
+  }
+
   const byType: Record<string, number> = {};
-  let rows = 0;
+  let rows = 0; let skipped = 0;
   for (let i = 0; i < all.length; i++) {
+    if (!force && hasSched.has(all[i].id)) { skipped++; onProgress?.(i + 1, all.length, all[i].code + ' (ข้าม — มีตารางแล้ว)'); continue; }
     const n = await syncScheduleFor(all[i].code, all[i].id);
     rows += n;
     byType[all[i].code] = (byType[all[i].code] ?? 0) + n;
     onProgress?.(i + 1, all.length, all[i].code);
   }
-  return { total: all.length, rows, byType };
+  return { total: all.length, rows, byType, skipped, existing: hasSched.size };
 }

@@ -8,8 +8,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, ChevronDown, FileText, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch, fetchCaCollateralsGuarantors , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
+import { CollateralCards, type Collateral } from '@/components/ma/CollateralCards';
+import { GuarantorCards, invalidGuarantorIds, type Guarantor } from '@/components/ma/GuarantorCards';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Modal } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp} from '@/lib/format';
@@ -37,13 +39,13 @@ import {
 import {
   type Loan,
   type LoanChassis,
-  type ChassisRow,
   type LoanPrepayment,
   type LoanStatus,
 } from '@/types/database';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
 import { RateCards, rateCardDupStartError, effectiveRate, type RateCard } from '@/components/tx/RateCards';
+import { ScheduleFields, StepPaymentTable } from '@/components/tx/ScheduleFields';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
 import { assertWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
@@ -52,7 +54,6 @@ import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
 import { DocumentTabGeneric } from '@/components/ma/DocumentTabGeneric';
 import { InheritedDocs } from '@/components/tx/InheritedDocs';
 import { ThTip, RowTip } from '@/components/tx/TipHelpers';
-import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
@@ -68,13 +69,16 @@ import { toDbPayload } from '@/lib/save-payload';
 // 'Active' is disabled in Draft state to force approval workflow (see JSX below).
 const LOAN_STATUSES: LoanStatus[] = ['Draft', 'Pending Approval', 'Active', 'Modified', 'Closed', 'Cancelled'];
 const CURRENCIES = ['THB', 'USD', 'EUR', 'JPY', 'GBP', 'CNY', 'SGD'];
+// Payment Type — 8 แบบ (Grace แยกเป็น checkbox ต่างหาก ไม่รวมในนี้)
 const PAYMENT_TYPES = [
-  'Fix Installment / Fix Installment & Step payment',
-  'Fix Installment (Balloon) / Fix Installment & Step payment (Balloon)',
-  'Fix Principal / Fix Principal & Step payment',
-  'Fix Principal (Balloon) / Fix Principal & Step payment (Balloon)',
-  'Grace Period and Fix Installment',
-  'Grace Period and Fix Principal',
+  'Fix installment',
+  'Step installment',
+  'Fix installment with Balloon',
+  'Step installment with Balloon',
+  'Fix Principle',
+  'Step Principle',
+  'Fix Principle with Balloon',
+  'Step Principle with Balloon',
 ];
 const BALLOON_OPTIONS = ['พร้อมค่างวด (รวมในงวดสุดท้าย)', 'หลัง Term (เป็นงวด N+1)', 'ก่อน Term (ลดงวดเหลือ N-1)'];
 
@@ -103,24 +107,33 @@ function friendlySaveError(e: any): string {
 const AUTO_DERIVED_KEYS = [
   'installment_end_date', 'principal', 'annual_rate', 'effective_rate', 'irr_month', 'installment',
 ] as const;
-// แปลง chassis รูปแบบเดิม (car_model/cost/location) → ChassisRow กลาง (เหมือน FP/PN/TR/LC)
-function normalizeChassis(c: any): ChassisRow {
-  const price = c.chassis_price ?? c.amount ?? c.cost ?? 0;
+function formSnapshot(form: Form, chassis: LoanChassis[]): string {
+  const f: Record<string, any> = { ...form };
+  for (const k of AUTO_DERIVED_KEYS) delete f[k];
+  return JSON.stringify({
+    f,
+    c: chassis.map((x) => [x.chassis_no, x.engine_no, x.model, x.current_location, x.amount, x.status]),
+  });
+}
+
+// แปลงรายการ chassis รูปแบบเดิม (car_model/cost/location) หรือจาก PO → ChassisRow กลาง (เหมือน FP)
+//   Loan ปล่อยกู้เต็มราคา (cap 100%) → amount = chassis_price = cost
+function normalizeChassis(c: any): LoanChassis {
+  const price = c.chassis_price ?? c.cost ?? c.amount ?? 0;
   const loc = c.current_location ?? c.original_location ?? c.location ?? null;
   return {
     id: c.id ?? crypto.randomUUID(),
+    loan_id: c.loan_id ?? '',
     chassis_no: c.chassis_no ?? '',
+    invoice: c.invoice ?? null,               // เลข Invoice จาก Inventory — เก็บไว้ให้โชว์ตอนโหลดกลับ
     po_ref: c.po_ref ?? null,
-    invoice: c.invoice ?? null,
     engine_no: c.engine_no ?? null,
     model: c.model ?? c.car_model ?? null,
     receive_date: c.receive_date ?? null,
     amount: c.amount ?? price,
     chassis_price: price,
-    price_ex_vat: c.price_ex_vat ?? price,
-    vat_amount: c.vat_amount ?? null,
     curtail_id: c.curtail_id ?? null,
-    status: c.status === 'Active' || c.status === 'Inactive' ? 'In Stock' : (c.status ?? 'In Stock'),
+    status: c.status ?? 'In Stock',
     sort_order: c.sort_order ?? 0,
     original_location: c.original_location ?? c.location ?? null,
     current_location: loc,
@@ -130,16 +143,7 @@ function normalizeChassis(c: any): ChassisRow {
   };
 }
 
-function formSnapshot(form: Form, chassis: ChassisRow[]): string {
-  const f: Record<string, any> = { ...form };
-  for (const k of AUTO_DERIVED_KEYS) delete f[k];
-  return JSON.stringify({
-    f,
-    c: chassis.map((x) => [x.chassis_no, x.engine_no, x.model, x.current_location, x.amount, x.status]),
-  });
-}
-
-type Form = Omit<Loan, 'id' | 'created_at' | 'updated_at'> & { schedule_manual?: boolean; schedule_overrides?: any[] };
+type Form = Omit<Loan, 'id' | 'created_at' | 'updated_at'>;
 
 const blank: Form = {
   payment_method: 'bank_statement',
@@ -165,16 +169,21 @@ const blank: Form = {
   installment_end_date: null,
   pay_eom: true,
   payment_timing: 'arrears',
-  payment_type: 'Fix Installment / Fix Installment & Step payment',
+  payment_type: 'Fix installment',
   grace_months: 0,
   installment: null,
   residual_value: 0,
   include_rv_in_installment: true,
   step_period: null,
   step_residual: null,
+  step_phases: null,
   balloon_option: 'พร้อมค่างวด (รวมในงวดสุดท้าย)',
   effective_rate: null,
   irr_month: null,
+  installment_manual: false,  // MoM: แก้ค่างวด/เดือนเอง (Fix installment)
+  vat_rate: 0,                // VAT บนค่างวด (แสดงในตาราง)
+  schedule_manual: false,     // แก้ตารางรายงวดเอง (Step/Principle)
+  schedule_overrides: [],
   allow_prepayment: 'Yes — รองรับทั้ง Full + Partial',
   prepayment_fee_base: 'Outstanding Principal (หนี้คงเหลือ)',
   rollover_parent_id: null,
@@ -185,7 +194,6 @@ const blank: Form = {
   remark: null,
   reference_contract: null,
   rate_cards: [],
-  schedule_manual: false, schedule_overrides: [],
   acct_cards: [],
   bank_ref: null,
 };
@@ -208,7 +216,10 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<Form>(blank);
   const baseRateLookup = useBaseRateLookup(form.finance_institution);
-  const [chassis, setChassis] = useState<ChassisRow[]>([]);
+  const [chassis, setChassis] = useState<LoanChassis[]>([]);
+  // หลักประกัน (Fixed Asset) + ผู้ค้ำประกัน — เก็บเป็น jsonb บน loans · inherit จาก CA ได้ (MoM 30Sep §97/§13)
+  const [collaterals, setCollaterals] = useState<Collateral[]>([]);
+  const [guarantors, setGuarantors] = useState<Guarantor[]>([]);
   const [showActions, setShowActions] = useState(false);
   const isForeign = form.currency !== 'THB';
   const [lastEditedAmount, setLastEditedAmount] = useState<'thb' | 'foreign'>('thb');
@@ -264,7 +275,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         supabase.from('loan_chassis').select('*').eq('loan_id', id!).order('sort_order'),
       ]);
       if (m.error) throw m.error;
-      return { main: m.data as Loan, chassis: ((c.data ?? []) as any[]).map(normalizeChassis) };
+      return { main: m.data as Loan, chassis: (c.data ?? []).map(normalizeChassis) as LoanChassis[] };
     },
   });
 
@@ -297,6 +308,8 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       };
       setForm(loaded as Form);
       setChassis(existing.chassis);
+      setCollaterals((existing.main.collaterals ?? []) as Collateral[]);
+      setGuarantors((existing.main.guarantors ?? []) as Guarantor[]);
       setCleanSnapshot(formSnapshot(loaded as Form, existing.chassis));
     }
   }, [existing]);
@@ -373,7 +386,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('credit_agreements')
-        .select('id, ca_name, contract_number, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
+        .select('id, ca_name, contract_number, finance_institution, ma_id, subsidiary, start_date, end_date').eq('status', 'Approved')
         .order('ca_name');
       // เห็นเฉพาะวงเงินของบริษัทที่ตัวเองดูแล
       return filterCaOptions(scope, data ?? []);
@@ -451,6 +464,9 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         paymentTiming: form.payment_timing as 'arrears' | 'advance',
         stepPeriod: form.step_period ?? undefined,
         stepResidual: form.step_residual ?? undefined,
+        stepPhases: form.step_phases ?? undefined,
+        // MoM: แก้ค่างวดเอง → re-amortize ตารางด้วยค่างวดนั้น
+        fixedInstallment: (form as any).installment_manual ? (form.installment ?? undefined) : undefined,
         prepayments: prepayEvents,
       });
     } catch {
@@ -460,17 +476,23 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
     form.principal, effRate, form.term_months, form.installment_start_date, form.start_date,
     form.payment_type, form.residual_value, form.balloon_option, form.include_rv_in_installment,
     form.pay_eom, form.grace_months, form.payment_timing, form.step_period, form.step_residual,
-    form.rate_cards, rvTooLarge, prepayments,
+    form.step_phases, form.rate_cards, rvTooLarge, prepayments,
+    (form as any).installment_manual, form.installment,
   ]);
 
-  // แก้ตารางรายงวดเอง — พิมพ์ทับต้น/ดอก แล้วค่างวด(=ต้น+ดอก)+ยอดคงเหลือคำนวณใหม่ (migration 0126)
+  // Fix installment มีกล่อง "ค่างวดเดียว" (ทางลัด) · แก้รายงวด 3 ช่องเปิดได้ทุกชนิด
+  const vatActive = ((form as any).vat_rate ?? 0) > 0;
+  const vatOf = (installment: number) => round2(installment * (((form as any).vat_rate ?? 0) / 100));
+  const isFixInstallment = /^Fix installment/.test(form.payment_type ?? '');
   const scheduleManual = !!(form as any).schedule_manual;
+
+  // แก้ตารางรายงวด: พิมพ์ทับต้น/ดอก แล้วคำนวณ installment (=ต้น+ดอก) + ยอดคงเหลือใหม่อัตโนมัติ
   const schedule = useMemo(() => {
     const rows = sched.rows;
     if (!scheduleManual) return rows;
     const ov = new Map(((form as any).schedule_overrides ?? []).map((o: any) => [o.period, o]));
     let bal = round2(form.principal ?? 0);
-    return rows.map((r: any) => {
+    return rows.map((r) => {
       const o: any = ov.get(r.period);
       const principal = o?.principal != null ? round2(o.principal) : r.principal;
       const interest = o?.interest != null ? round2(o.interest) : r.interest;
@@ -480,7 +502,11 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { ...r, principal, interest, installment: round2(principal + interest), beginBalance, endBalance };
     });
   }, [sched.rows, scheduleManual, (form as any).schedule_overrides, form.principal]);
-  const manualResidual = scheduleManual && schedule.length > 0 ? round2(schedule[schedule.length - 1].endBalance) : 0;
+
+  // ตรวจว่าแก้รายงวดแล้วยอดคงเหลือสุดท้ายลงเป็น 0 ไหม (กันต้นที่กรอกรวมไม่เท่าเงินต้น)
+  const manualResidual = scheduleManual && schedule.length > 0
+    ? round2(schedule[schedule.length - 1].endBalance) : 0;
+
   const setOverride = (period: number, field: 'principal' | 'interest', v: number) => {
     setForm((f) => {
       const list = [...(((f as any).schedule_overrides ?? []) as any[])];
@@ -490,9 +516,21 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       return { ...f, schedule_overrides: list } as any;
     });
   };
+  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE/ชำระดอกแล้วไว้ (ต้อง Reverse JE ก่อน)
+  const clearManualOverrides = () => {
+    setForm((f) => {
+      const kept = (((f as any).schedule_overrides ?? []) as any[]).filter(
+        (o) => !!postedAccruedPeriods?.get(o.period) || !!paidIntPeriods?.has(o.period),
+      );
+      return { ...f, schedule_overrides: kept } as any;
+    });
+  };
+
   const monthlyPayment = sched.representativeInstallment;
-  const totalPay = sched.totalPayment;
-  const totalInt = sched.totalInterest;
+  // แก้ตารางรายงวด → รวมยอดจากตารางที่แก้จริง (ไม่งั้น Total ไม่ขยับตามที่พิมพ์)
+  const totalPrincipalCalc = scheduleManual ? round2(schedule.reduce((s, r) => s + (r.principal ?? 0), 0)) : sched.totalPrincipal;
+  const totalInt = scheduleManual ? round2(schedule.reduce((s, r) => s + (r.interest ?? 0), 0)) : sched.totalInterest;
+  const totalPay = scheduleManual ? round2(schedule.reduce((s, r) => s + (r.installment ?? 0), 0)) : sched.totalPayment;
 
   // True IRR/Month via Newton-Raphson from cashflow (installment already includes balloon).
   //
@@ -510,15 +548,6 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // Save
   const userLabel = useCurrentUserLabel();
-  // ล้างค่าที่แก้ทั้งหมด — กลับไปใช้ค่าที่ระบบคำนวณ · เก็บงวดที่ลง JE/ชำระดอกแล้วไว้ (ต้อง Reverse JE ก่อน)
-  const clearManualOverrides = () => {
-    setForm((f) => {
-      const kept = (((f as any).schedule_overrides ?? []) as any[]).filter(
-        (o) => !!postedAccruedPeriods?.get(o.period) || !!paidIntPeriods?.has(o.period),
-      );
-      return { ...f, schedule_overrides: kept } as any;
-    });
-  };
   const viewOnly = useReadOnly();
   // Fetch inherited segments (Subsidiary, RPT, Class) จาก parent CA → MA
   const [inheritedSeg, setInheritedSeg] = useState<InheritedSegments>({});
@@ -602,6 +631,9 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`Loan สถานะ ${savedStatus} — ปิดไปแล้ว แก้ไขไม่ได้ (เปลี่ยนสถานะกลับก่อน)`);
       // ยกเลิก (Cancelled) ได้เฉพาะสัญญาที่ยังไม่มีกิจกรรมบัญชี — กติกากลาง
       await assertCancelAllowed('Loan', savedStatus, form.status, id);
+      // ธนาคาร + สกุลเงิน ต้องตรงกับวงเงิน (CA) — เตือน soft (ไม่ block) · helper กลาง · MoM 30 ก.ย. §4
+      await assertCaDateCoverage(form.ca_id, form.transaction_date);
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
 
       // ตัวตรวจช่องบังคับไม่ถือว่าเลข 0 คือช่องว่าง จึงต้องกันเองตรงนี้
       // ถ้าปล่อยให้จำนวนเงินเป็น 0 การตรวจวงเงินจะถูกข้ามไปเงียบๆ (ดู assertWithinCreditLine)
@@ -614,8 +646,10 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       // กับลงบัญชีให้ครบโดยผู้ใช้ไม่รู้ว่าดอกเบี้ยมาจากไหน
       if (!effRate || effRate <= 0)
         throw new Error('กรอกอัตราดอกเบี้ยที่แท็บ Interest Rate ก่อนบันทึก — ถ้าไม่มีอัตรา ระบบคำนวณตารางผ่อนไม่ได้');
+      // ผู้ค้ำประกัน — เลข 13 หลัก (ปชช./นิติบุคคล) ต้องถูกต้องตามหลักตรวจสอบ
+      const badGuarIds = invalidGuarantorIds(guarantors);
+      if (badGuarIds.length) throw new Error(badGuarIds.join('\n'));
 
-      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.principal, { table: 'loans', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'loans', id });
@@ -634,17 +668,26 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         ...formForDb
       } = toDbPayload(form) as any;
 
-      const payload: any = {
+      const payload = {
         ...formForDb,
         loan_no: loanNoFilled,
         name: nameFilled,
         effective_rate: effRate,
         irr_month: irrMonthPct,
-        // ค่างวดที่ระบบคำนวณให้ — เดิมโชว์บนจออย่างเดียว ไม่เคยลงฐานข้อมูล รายงานจึงอ่านไม่เห็น
-        installment: round2(monthlyPayment),
+        // แก้ค่างวดเอง → เก็บค่าที่ผู้ใช้พิมพ์ · ไม่งั้นเก็บค่างวดที่ระบบคำนวณ
+        installment: (form as any).installment_manual ? (form.installment ?? round2(monthlyPayment)) : round2(monthlyPayment),
+        collaterals,
+        guarantors,
         updated_by: userLabel,
       };
-      if (!(form as any).schedule_manual) { delete payload.schedule_manual; delete payload.schedule_overrides; }
+      // Step Payment หลายช่วง: ส่ง step_phases เข้า DB เฉพาะเมื่อมีข้อมูลจริง
+      // (loan ปกติ/ยังไม่รัน migration จะไม่พึ่ง column step_phases เลย ไม่พังตอนบันทึก)
+      if (!form.step_phases?.length) delete (payload as any).step_phases;
+      // แก้ตารางรายงวด: ส่งเข้า DB เฉพาะเมื่อเปิดใช้ (กันพังก่อนรัน migration 0126)
+      if (!(form as any).schedule_manual) { delete (payload as any).schedule_manual; delete (payload as any).schedule_overrides; }
+      // หลักประกัน/ผู้ค้ำประกัน: ส่งเข้า DB เฉพาะเมื่อมีข้อมูล (กันพังก่อนรัน migration 0129)
+      if (!collaterals.length) delete (payload as any).collaterals;
+      if (!guarantors.length) delete (payload as any).guarantors;
       let lid = id;
       if (mode === 'new') {
         const { data, error } = await supabase.from('loans').insert({ ...payload, created_by: userLabel }).select().single();
@@ -660,29 +703,32 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       // Replace chassis
       await supabase.from('loan_chassis').delete().eq('loan_id', lid!);
       if (chassis.length > 0) {
+        // Multi-PO / VAT: ใส่ column ใหม่เฉพาะเมื่อมีข้อมูล (กัน loan เก่า/ก่อนรัน migration ไม่พึ่ง column)
+        const hasPoRef = chassis.some((c) => c.po_ref);
+        const hasVat = chassis.some((c) => c.price_ex_vat != null || c.vat_amount != null);
         const rows = chassis.map((c, i) => ({
           loan_id: lid!,
           chassis_no: c.chassis_no,
           invoice: c.invoice ?? null,
-          po_ref: c.po_ref ?? null,
+          ...(hasPoRef ? { po_ref: c.po_ref ?? null } : {}),
+          ...(hasVat ? { price_ex_vat: c.price_ex_vat ?? null, vat_amount: c.vat_amount ?? null } : {}),
           engine_no: c.engine_no,
           model: c.model,
-          car_model: c.model,   // เก็บ column เก่าด้วยเพื่อ backward compat
-          receive_date: c.receive_date,
-          amount: c.amount ?? 0,
+          amount: c.amount,
           chassis_price: c.chassis_price ?? c.amount,
-          price_ex_vat: c.price_ex_vat ?? null,
-          vat_amount: c.vat_amount ?? null,
-          cost: c.amount ?? 0,   // column เก่า
-          location: c.current_location,
+          receive_date: c.receive_date,
+          curtail_id: c.curtail_id,
           original_location: c.original_location,
           current_location: c.current_location,
           location_modified_at: c.location_modified_at,
-          curtail_id: c.curtail_id,
+          sold_date: c.sold_date ?? null,
+          sold_source: c.sold_source ?? null,
           status: c.status,
           sort_order: i,
-          sold_date: c.sold_date ?? null,
-          sold_source: c.sold_date ? (c.sold_source ?? 'manual') : null,
+          // คอลัมน์เดิม — คง backward-compat ให้ lib อื่นที่ยังอ่าน (chassis-overlap ฯลฯ)
+          car_model: c.model,
+          location: c.current_location ?? c.original_location,
+          cost: c.amount,
         }));
         const { error } = await supabase.from('loan_chassis').insert(rows);
         if (error) throw error;
@@ -872,6 +918,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         paymentTiming: form.payment_timing as 'arrears' | 'advance',
         stepPeriod: form.step_period ?? undefined,
         stepResidual: form.step_residual ?? undefined,
+        stepPhases: form.step_phases ?? undefined,
         prepayments: [...prepayEvents, { date: partDate, amount: partAmount, mode: partMode }],
       });
       await writeLoanSchedule(id, reamortized.rows);
@@ -973,6 +1020,8 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
         effective_rate: null,
         irr_month: null,
       };
+      // Step Payment หลายช่วง: ไม่พึ่ง column step_phases ถ้าไม่มีข้อมูล (กันพังก่อนรัน migration)
+      if (!form.step_phases?.length) delete (inheritBase as any).step_phases;
       const { data: newLoan, error } = await supabase
         .from('loans')
         .insert({
@@ -1049,6 +1098,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
             include_rv_in_installment: true,
             step_period: null,
             step_residual: null,
+            step_phases: null,
             grace_months: 0,
             status: 'Draft',
             closed_at: null,
@@ -1198,6 +1248,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       return je.je_number;
     },
     onSuccess: (jeNo) => {
+      // ปุ่มเช็คจาก query ['loan-drawdown-je', id] — เดิม invalidate ผิด key → ปุ่มไม่เปลี่ยนจนกว่าจะ refresh
       qc.invalidateQueries({ queryKey: ['loan-drawdown-je', id] });
       qc.invalidateQueries({ queryKey: ['loan', id] });
       qc.invalidateQueries({ queryKey: ['je-list'] });
@@ -1259,9 +1310,8 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
           { account_code: intExp.code, account_name: intExp.name, cr: amt, description: 'Reverse interest expense' },
         ],
       });
-      // ต้องตั้ง is_reversal = true "ก่อน" post — ใบกลับรายการใช้ source งวดเดียวกับใบตั้งค้าง
-      // ถ้า post ทั้งที่ is_reversal ยัง false จะชนกับใบตั้งค้างใน unique index uq_je_source_once
-      // (ดัชนีคิดเฉพาะ Posted + ไม่ใช่ใบกลับรายการ) → createJE/postJE ล้มเหลว ใบตั้งค้างค้าง ปุ่มไม่อัปเดต
+      // ตั้ง is_reversal=true "ก่อน" post — ไม่งั้นชน unique index uq_je_source_once
+      //   (1 ใบ Posted ที่ is_reversal=false ต่อ source+period) · ใบ accrued กินสิทธิ์ไปแล้ว → reversal จะค้าง Draft
       await supabase.from('journal_entries').update({ is_reversal: true }).eq('id', reversal.id);
       await postJE(reversal.id, 'user');
       return accrued.je_number;
@@ -1415,6 +1465,18 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       render: () => <ChassisSubTab chassis={chassis} onChange={setChassis} module="Loan" parentId={id} currentBank={form.finance_institution} capPct={100} allowPoImport excludeTable="loans" excludeId={id} />,
     },
     {
+      key: 'collateral',
+      label: 'Collateral',
+      isNew: true,
+      render: () => <CollateralCards items={collaterals} onChange={setCollaterals} />,
+    },
+    {
+      key: 'guarantee',
+      label: 'Guarantee',
+      isNew: true,
+      render: () => <GuarantorCards items={guarantors} onChange={setGuarantors} />,
+    },
+    {
       key: 'sched',
       label: 'Schedule Calculate',
       render: () => (
@@ -1445,12 +1507,58 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
             )}
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-            <Stat label="Monthly Payment" value={fmtMoney(monthlyPayment)} highlight />
-            <Stat label="จำนวนงวด" value={schedule.length} />
-            <Stat label="Total Payment" value={fmtMoney(totalPay)} />
-            <Stat label="Total Interest" value={fmtMoney(totalInt)} />
+
+          {/* แก้ตัวเลขให้ตรงธนาคาร (มาร์คแดง = เพิ่มใหม่ รอ Reconfirm)
+              · อัตราดอกเบี้ยแก้ที่แท็บ Interest Rate · ค่างวดเดียว = เฉพาะ Fix installment · แก้รายงวด = ทุกชนิด */}
+          {!viewOnly && (
+          <div className="mb-4 rounded border border-red-300 bg-red-50 p-3 space-y-2">
+            <div className="text-xs font-semibold text-red-600">✎ แก้ให้ตรงธนาคาร — ใหม่ รอ Reconfirm</div>
+
+            {/* ทางลัด: Fix installment แก้ค่างวดเดียว → ทุกงวดเท่ากัน (re-amortize) */}
+            {isFixInstallment && (
+              <div className="flex items-center gap-2">
+                <input type="checkbox" checked={!!(form as any).installment_manual}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setForm((f) => ({ ...f, installment_manual: on, installment: on ? (f.installment ?? round2(monthlyPayment)) : f.installment } as any));
+                  }} />
+                <span className="text-xs text-red-600">แก้ค่างวด/เดือนเอง (ค่าเดียว ใช้ทุกงวด)</span>
+                <div className="w-32">
+                  <NumInput value={(form as any).installment_manual ? (form.installment ?? 0) : round2(monthlyPayment)}
+                    onChange={(v: number) => setForm((f) => ({ ...f, installment: v } as any))}
+                    decimals={2} readOnly={!(form as any).installment_manual} />
+                </div>
+              </div>
+            )}
+
+            {/* แก้รายงวด: พิมพ์ต้น/ดอก/ค่างวด แต่ละงวด (ทุกชนิดสัญญา) */}
+            <div className="flex items-center gap-2">
+              <input type="checkbox" checked={scheduleManual}
+                onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
+              <span className="text-xs text-red-600">แก้ตารางรายงวดเอง (พิมพ์ต้น/ดอก/ค่างวด ในตารางด้านล่าง)</span>
+            </div>
+            {scheduleManual && (
+              <div className="flex items-start gap-2">
+                <div className="text-[11px] text-red-600 italic flex-1">
+                  พิมพ์ช่องไหนก็ได้ ระบบรักษาสมการ <b>ค่างวด = ต้น + ดอก</b> · ยอดคงเหลือไล่ลงใหม่อัตโนมัติ
+                  {Math.abs(manualResidual) > 0.005 && (
+                    <span className="ml-1 font-semibold">· ⚠ ยอดคงเหลือสุดท้าย = {fmtMoney(manualResidual)} (ยังไม่เป็น 0 — ต้นที่กรอกรวมไม่เท่าเงินต้น)</span>
+                  )}
+                </div>
+                {(() => {
+                  const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !(postedAccruedPeriods?.get(o.period) || paidIntPeriods?.has(o.period)));
+                  return (
+                    <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
+                      className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                      title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
+                      ล้างค่าที่แก้ทั้งหมด
+                    </button>
+                  );
+                })()}
+              </div>
+            )}
           </div>
+          )}
 
           {/* Drawdown JE control */}
           {id && (
@@ -1492,33 +1600,6 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-sm mb-3 w-fit">
-            <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
-            <span className="text-red-600 font-medium">แก้ตารางเอง (Installment / Principal / Interest)</span>
-          </label>
-          {scheduleManual && (
-            <div className="flex items-start gap-2 mb-2 max-w-3xl">
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
-                พิมพ์ทับค่างวด/ต้น/ดอกได้ · ค่างวด = ต้น + ดอก (auto) · ยอดคงเหลือไหลต่อเนื่อง
-              </p>
-              {(() => {
-                const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !(postedAccruedPeriods?.get(o.period) || paidIntPeriods?.has(o.period)));
-                return (
-                  <button type="button" disabled={viewOnly || formLock || !clearable} onClick={clearManualOverrides}
-                    className="text-[11px] px-2 py-1.5 rounded border border-line text-ink hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                    title="ล้างค่าที่แก้ทั้งหมด กลับไปใช้ค่าที่ระบบคำนวณ (เว้นงวดที่ลง JE แล้ว)">
-                    ล้างค่าที่แก้ทั้งหมด
-                  </button>
-                );
-              })()}
-            </div>
-          )}
-          {scheduleManual && Math.abs(manualResidual) > 0.01 && (
-            <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded p-2 mb-2 max-w-3xl">
-              ⚠ ยอดคงเหลืองวดสุดท้าย {manualResidual.toLocaleString()} ไม่เป็น 0 — ผลรวมเงินต้นที่กรอกไม่เท่ากับเงินต้นสัญญา
-            </p>
-          )}
           {rvTooLarge ? (
             <div className="bg-red-50 border border-red-200 text-red-800 rounded p-4 text-sm">
               ⚠️ Residual Value / Balloon ({fmtMoney(form.residual_value)}) ต้องน้อยกว่าเงินต้น ({fmtMoney(form.principal)})
@@ -1542,7 +1623,9 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <ThTip align="right">Installment</ThTip>
                     <ThTip align="right">Principal</ThTip>
                     <ThTip align="right">Interest</ThTip>
-                    <ThTip align="right">Principal Balance</ThTip>
+                    {vatActive && <ThTip align="right">VAT</ThTip>}
+                    {vatActive && <ThTip align="right">Total Inc VAT</ThTip>}
+                    <ThTip align="right" tip="ยอดเงินต้นคงเหลือหลังหักเงินต้นที่ตัดในงวดนี้">Principal Balance</ThTip>
                     <ThTip
                       align="right"
                       tip="ดอกเบี้ยที่ยังไม่ถึงกำหนดของตารางงวดชุดปัจจุบัน = ดอกเบี้ยรวมทั้งตาราง ลบ ดอกเบี้ยสะสมถึงงวดนี้ · คิดจากตารางที่แสดงอยู่ตอนนี้เท่านั้น ถ้าชำระบางส่วนหรือปรับเงื่อนไขไปแล้ว ยอดนี้จะไม่ตรงกับใบเสนอของธนาคาร"
@@ -1550,13 +1633,21 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                       Interest Balance (ตามตารางปัจจุบัน)
                     </ThTip>
                     <ThTip>End of Month</ThTip>
-                    <ThTip align="right">Days</ThTip>
+                    {/* Accrued Days + Accrued (ยอด): ซ่อนตามที่ตกลง (MoM "rename หรือตัดออก") — display อย่างเดียว
+                        ไม่กระทบการคำนวณ/การลง accrued JE (LOAN_ACCRUED ใช้ r.interest) · เปิดกลับได้โดยเปลี่ยน false เป็น true */}
+                    {false && (
+                    <ThTip align="right" tip="จำนวนวันที่ต้อง accrue จากวันสิ้นงวดถึงวันสิ้นเดือน (ใช้กรณีงวดตัดก่อนสิ้นเดือน) · ตาม MoM 30 ก.ย. 2026">
+                      <span className="text-red-600">Accrued Days</span>
+                    </ThTip>
+                    )}
+                    {false && (
                     <ThTip
                       align="right"
                       tip="ดอกเบี้ยส่วนเพิ่มนับจากวันสิ้นงวดถึงวันสิ้นเดือน ใช้ดูเฉพาะกรณีงวดตัดก่อนสิ้นเดือน · เป็นคนละยอดกับคอลัมน์ Interest — ใบสำคัญดอกเบี้ยค้างจ่ายลงยอดทั้งงวดจากคอลัมน์ Interest ไม่ใช่ยอดในคอลัมน์นี้"
                     >
                       Accrued (สิ้นงวด→สิ้นเดือน)
                     </ThTip>
+                    )}
                     <ThTip align="right">Bank</ThTip>
                     <ThTip align="right">JE</ThTip>
                   </tr>
@@ -1571,11 +1662,14 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <td className="text-right text-muted">–</td>
                     <td className="text-right text-muted">–</td>
                     <td className="text-right text-muted">–</td>
+                    {vatActive && <td className="text-right text-muted">–</td>}
+                    {vatActive && <td className="text-right text-muted">–</td>}
                     <td className="text-right tabular-nums">{fmtMoney(form.principal)}</td>
                     <td className="text-right tabular-nums">{fmtMoney(totalInt)}</td>
                     <td className="text-muted">–</td>
-                    <td className="text-right text-muted">–</td>
-                    <td className="text-right text-muted">–</td>
+                    {/* Accrued Days + Accrued (ยอด): ซ่อนให้ตรงกับ header */}
+                    {false && <td className="text-right text-muted">–</td>}
+                    {false && <td className="text-right text-muted">–</td>}
                     <td className="text-right text-muted">–</td>
                   </tr>
                   {schedule.map((r, idx) => {
@@ -1602,13 +1696,15 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                       >
                         <td className="text-right tabular-nums font-medium">{r.period}</td>
                         <td>{fmtDate(r.startDate)}</td>
-                        <td>{fmtDate(r.endDate)}</td>
+                        {/* MoM 30Sep2026: End Date = ขอบงวด − 1 วัน (เริ่ม 15 → สิ้นสุด 14) · แสดงสีแดง = ปรับใหม่ */}
+                        <td className="text-red-600">{fmtDate(r.coverageEndDate)}</td>
                         <td className="text-right tabular-nums">{r.days || '—'}</td>
-                        {scheduleManual && r.period > 0 && !loanPosted ? (
+                        {scheduleManual && !loanPosted ? (
                           <>
-                            <td className="text-right tabular-nums font-medium"><NumInput className={SCHED_EDIT_CLS} value={round2(r.installment)} decimals={2} onChange={(v: number) => setOverride(r.period, 'principal', round2(v - r.interest))} /></td>
-                            <td className="text-right tabular-nums text-emerald-700"><NumInput className={SCHED_EDIT_CLS} value={round2(r.principal)} decimals={2} onChange={(v: number) => setOverride(r.period, 'principal', v)} /></td>
-                            <td className="text-right tabular-nums text-amber-700"><NumInput className={SCHED_EDIT_CLS} value={round2(r.interest)} decimals={2} onChange={(v: number) => setOverride(r.period, 'interest', v)} /></td>
+                            {/* แก้รายงวด: ค่างวด → ปรับต้น (คงดอก) · ต้น/ดอก → ค่างวด=ต้น+ดอก auto · งวดที่ลง JE แล้วล็อก */}
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.installment)} onChange={(v: number) => setOverride(r.period, 'principal', round2(v - r.interest))} decimals={2} /></td>
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.principal)} onChange={(v: number) => setOverride(r.period, 'principal', v)} decimals={2} /></td>
+                            <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(r.interest)} onChange={(v: number) => setOverride(r.period, 'interest', v)} decimals={2} /></td>
                           </>
                         ) : (
                           <>
@@ -1617,11 +1713,39 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                             <td className="text-right tabular-nums text-amber-700">{fmtMoney(r.interest)}</td>
                           </>
                         )}
-                        <td className="text-right tabular-nums">{fmtMoney(r.endBalance)}</td>
-                        <td className="text-right tabular-nums">{fmtMoney(intBalance)}</td>
+                        {vatActive && <td className="text-right tabular-nums text-sky-700">{fmtMoney(vatOf(r.installment))}</td>}
+                        {vatActive && <td className="text-right tabular-nums font-medium">{fmtMoney(round2(r.installment + vatOf(r.installment)))}</td>}
+                        {/* Principal/Interest Balance: แก้ได้ในโหมดแก้ตาราง — ถอดกลับเป็นต้น/ดอกของงวดนั้น (ไม่ทับเลขตรงๆ กันตารางพัง) · งวดที่ลง JE แล้วล็อก */}
+                        {scheduleManual && !loanPosted ? (
+                          <td className="text-right tabular-nums">
+                            <div className="w-24 ml-auto">
+                              <NumInput
+                                value={round2(r.endBalance)}
+                                decimals={2}
+                                onChange={(v: number) => setOverride(r.period, 'principal', round2((idx === 0 ? form.principal : schedule[idx - 1].endBalance) - v))}
+                              />
+                            </div>
+                          </td>
+                        ) : (
+                          <td className="text-right tabular-nums">{fmtMoney(r.endBalance)}</td>
+                        )}
+                        {scheduleManual && !loanPosted ? (
+                          <td className="text-right tabular-nums">
+                            <div className="w-24 ml-auto">
+                              <NumInput
+                                value={round2(intBalance)}
+                                decimals={2}
+                                onChange={(v: number) => setOverride(r.period, 'interest', round2((intBalance + r.interest) - v))}
+                              />
+                            </div>
+                          </td>
+                        ) : (
+                          <td className="text-right tabular-nums">{fmtMoney(intBalance)}</td>
+                        )}
                         <td className="text-xs">{fmtDate(eomDate)}</td>
-                        <td className="text-right tabular-nums">{accruedDays || '0'}</td>
-                        <td className="text-right tabular-nums">{accrued > 0.01 ? fmtMoney(accrued) : '0.00'}</td>
+                        {/* Accrued Days + Accrued (ยอด): ซ่อนให้ตรงกับ header (display อย่างเดียว) */}
+                        {false && <td className="text-right tabular-nums">{accruedDays || '0'}</td>}
+                        {false && <td className="text-right tabular-nums">{accrued > 0.01 ? fmtMoney(accrued) : '0.00'}</td>}
                         <td className="text-right whitespace-nowrap">
                           {id ? <BankConfirmedBadge line={bankConfirmed?.byPeriod.get(r.period)} /> : null}
                         </td>
@@ -1685,10 +1809,12 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <tr className="bg-soft font-bold border-t-2 border-line">
                     <td colSpan={4} className="text-right">Total</td>
                     <td className="text-right tabular-nums">{fmtMoney(totalPay)}</td>
-                    <td className="text-right tabular-nums">{fmtMoney(sched.totalPrincipal)}</td>
+                    <td className="text-right tabular-nums">{fmtMoney(totalPrincipalCalc)}</td>
                     <td className="text-right tabular-nums">{fmtMoney(totalInt)}</td>
-                    {/* Principal Balance, Interest Balance, End of Month, Days, Accrued, Bank, JE */}
-                    <td colSpan={7} />
+                    {vatActive && <td className="text-right tabular-nums text-sky-700">{fmtMoney(round2(schedule.reduce((s, r) => s + vatOf(r.installment), 0)))}</td>}
+                    {vatActive && <td className="text-right tabular-nums">{fmtMoney(round2(totalPay + schedule.reduce((s, r) => s + vatOf(r.installment), 0)))}</td>}
+                    {/* Principal Balance, Interest Balance, End of Month, Bank, JE */}
+                    <td colSpan={5} />
                   </tr>
                 </tbody>
               </table>
@@ -1978,7 +2104,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
               <SearchableSelect
                 value={form.finance_institution}
-                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caOptions ?? [], e.target.value, f.ca_id) }))}
               >
                 <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => <option key={x}>{x}</option>)}
@@ -1988,7 +2114,12 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
               <FieldLabel required tipKey="CREDIT AGREEMENT NAME">CREDIT AGREEMENT NAME</FieldLabel>
               <SearchableSelect
                 value={form.ca_id ?? ''}
-                onChange={async (e) => { const caId = e.target.value || null; setForm((f) => ({ ...f, ca_id: caId })); if (caId) { const cc = await fetchCaCards(caId); setForm((f) => ({ ...f, ...caInheritPatch(f, cc) })); } }}
+                onChange={async (e) => { const caId = e.target.value || null; setForm((f) => ({ ...f, ca_id: caId })); if (caId) { const cc = await fetchCaCards(caId); setForm((f) => ({ ...f, ...caInheritPatch(f, cc) }));
+                  // สืบทอดหลักประกัน + ผู้ค้ำประกันจากวงเงิน — เฉพาะตอนที่ยังว่าง (ไม่ทับที่ผู้ใช้กรอกเอง)
+                  const cg = await fetchCaCollateralsGuarantors(caId);
+                  setCollaterals((prev) => (prev.length ? prev : (cg.collaterals as Collateral[])));
+                  setGuarantors((prev) => (prev.length ? prev : (cg.guarantors as Guarantor[])));
+                } }}
               >
                 <option value="">— เลือก —</option>
                 {filterCaByDate(filterCaByBank(caOptions ?? [], form.finance_institution, form.ca_id), form.transaction_date, form.ca_id).map((c: any) => (
@@ -2106,7 +2237,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
               <Input readOnly value="Loan" className="bg-gray-50" />
             </div>
             <PaymentMethodSelect value={form.payment_method} onChange={(v) => setForm((f) => ({ ...f, payment_method: v }))} />
-            {/* PO ย้ายไปอยู่ในแท็บ Chassis (นำเข้า PO ต่อคัน) — ไม่แสดงซ้ำที่ Primary */}
+            {/* PO ย้ายไปอยู่ที่แท็บ Chassis แล้ว (Multi-PO · MoM 30 ก.ย. บ.1517) — ไม่มี PO เดี่ยวใน Primary อีก */}
             <div>
               <FieldLabel required tipKey="TRANSACTION DATE">TRANSACTION DATE</FieldLabel>
               <Input
@@ -2247,163 +2378,163 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
 
       {/* Schedule Information (3-col) */}
       <Section title="Schedule Information">
+        {/* flat grid + slot — วางเหมือน HP (ScheduleFields ไหลใน grid เดียว) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-4">
-          {/* COL 1 */}
-          <div className="space-y-4">
-            <div>
-              <FieldLabel required tipKey="START DATE">START DATE</FieldLabel>
-              <Input
-                type="date"
-                value={form.start_date}
-                onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
-              />
-            </div>
-            <div>
-              <FieldLabel required tip="วันเริ่มผ่อน — ยังไม่จ่ายในวันนี้ (วันนี้เป็นยอดยกมา/งวด 0) · งวดแรกจ่ายสิ้นเดือน/เดือนถัดไป">INSTALLMENT START DATE</FieldLabel>
-              <Input
-                type="date"
-                value={form.installment_start_date ?? ''}
-                onChange={(e) => setForm((f) => ({ ...f, installment_start_date: e.target.value || null }))}
-              />
-            </div>
-            <div>
-              <FieldLabel>INSTALLMENT END DATE</FieldLabel>
-              {/* ระบบคำนวณให้เองและเขียนทับทันที — เปิดให้พิมพ์จะทำให้ผู้ใช้เข้าใจผิดว่าแก้ได้ */}
-              <Input
-                type="date"
-                readOnly
-                value={form.installment_end_date ?? ''}
-                className="bg-gray-50 text-muted"
-              />
-              <p className="text-[10px] text-muted mt-0.5 italic">
-                ระบบคำนวณให้เอง = วันเริ่มผ่อน + จำนวนงวด (เดือน) — แก้ไม่ได้ · ถ้าต้องการเปลี่ยน ให้แก้วันเริ่มผ่อนหรือจำนวนงวด
-              </p>
-            </div>
-            <label className="flex items-center gap-2 text-sm mt-2">
-              <input
-                type="checkbox"
-                checked={form.pay_eom}
-                disabled={viewOnly}
-                onChange={(e) => setForm((f) => ({ ...f, pay_eom: e.target.checked }))}
-              />
-              <FieldLabel>PAY AT END OF MONTH</FieldLabel>
-            </label>
+          <div>
+            <FieldLabel required tipKey="START DATE" className="text-red-600">TERM START DATE (วันเริ่มสัญญา)</FieldLabel>
+            <Input
+              type="date"
+              value={form.start_date}
+              onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
+            />
+          </div>
+          <div>
+            <FieldLabel required tipKey="TERM (MONTHS)">TERM (MONTHS)</FieldLabel>
+            <NumInput value={form.term_months ?? 0} onChange={(v) => setForm((f) => ({ ...f, term_months: v }))} />
+          </div>
+          {/* VAT บนค่างวด — แสดงในตาราง (ยังไม่ผูก JE) · เงินกู้ส่วนใหญ่ไม่มี VAT ใส่ 0 ได้ */}
+          <div>
+            <FieldLabel>VAT (%)</FieldLabel>
+            <NumInput value={(form as any).vat_rate ?? 0} onChange={(v) => setForm((f) => ({ ...f, vat_rate: v } as any))} step="0.01" />
+            <p className="text-[10px] text-muted mt-0.5 italic">VAT บนค่างวด (เงินต้น+ดอก) · 0 = ไม่มี VAT</p>
+          </div>
+          <div>
+            <FieldLabel required className="text-red-600" tip="วันเริ่มผ่อน — ยังไม่จ่ายในวันนี้ (วันนี้เป็นยอดยกมา/งวด 0) · งวดแรกจ่ายสิ้นเดือน/เดือนถัดไป">INSTALLMENT START DATE</FieldLabel>
+            <Input
+              type="date"
+              value={form.installment_start_date ?? ''}
+              onChange={(e) => setForm((f) => ({ ...f, installment_start_date: e.target.value || null }))}
+            />
           </div>
 
-          {/* COL 2 */}
-          <div className="space-y-4">
-            <div>
-              <FieldLabel required tipKey="TERM (MONTHS)">TERM (MONTHS)</FieldLabel>
-              <NumInput value={form.term_months ?? 0} onChange={(v) => setForm((f) => ({ ...f, term_months: v }))} />
-            </div>
-            <div>
-              <FieldLabel required>PAYMENT TYPE</FieldLabel>
-              <SearchableSelect
-                value={form.payment_type}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  const nextLower = next.toLowerCase();
-                  // ล้างค่าของช่องที่กำลังจะถูกซ่อน — เดิมค่ายังค้างอยู่ในฟอร์มและถูกบันทึกลงไป
-                  // เช่น เปลี่ยนจากพักชำระเป็นแบบอื่น ช่องจำนวนงวดที่พักหายจากจอ
-                  // แต่ตารางยังมีงวดพักชำระอยู่ตามค่าที่ค้าง
-                  setForm((f) => ({
-                    ...f,
-                    payment_type: next,
-                    grace_months: nextLower.includes('grace') ? f.grace_months : 0,
-                    step_period: nextLower.includes('step') ? f.step_period : null,
-                    step_residual: nextLower.includes('step') ? f.step_residual : null,
-                  }));
-                }}
-              >
-                {PAYMENT_TYPES.map((t) => <option key={t}>{t}</option>)}
-              </SearchableSelect>
-            </div>
-            <div>
-              <FieldLabel>PAYMENT TIMING</FieldLabel>
-              <SearchableSelect
-                value={form.payment_timing ?? 'arrears'}
-                onChange={(e) => setForm((f) => ({ ...f, payment_timing: e.target.value }))}
-              >
-                <option value="arrears">ชำระปลายงวด (Arrears)</option>
-                <option value="advance">ชำระต้นงวด (Advance)</option>
-              </SearchableSelect>
-              <p className="text-[10px] text-muted mt-0.5 italic">
-                ต้นงวด = จ่ายค่างวดแรกวันเริ่มสัญญา (งวดแรกไม่มีดอกเบี้ย)
-              </p>
-            </div>
-            {form.payment_type.toLowerCase().includes('grace') && (
-              <div>
-                <FieldLabel>GRACE PERIOD (MONTHS)</FieldLabel>
-                <NumInput
-                  value={form.grace_months ?? 0}
-                  onChange={(v) => setForm((f) => ({ ...f, grace_months: Math.max(0, Math.floor(v)) }))}
-                />
-                <p className="text-[10px] text-muted mt-0.5 italic">
-                  จำนวนงวดต้นสัญญาที่จ่ายเฉพาะดอกเบี้ย (ยังไม่ตัดเงินต้น)
-                </p>
-              </div>
-            )}
-            {form.payment_type.toLowerCase().includes('step') && (
+          <ScheduleFields
+            value={{
+              paymentType: form.payment_type,
+              paymentTiming: form.payment_timing ?? 'arrears',
+              graceMonths: form.grace_months ?? 0,
+              stepPhases: form.step_phases ?? null,
+            }}
+            paymentTypeOptions={PAYMENT_TYPES}
+            showStep={false}
+            showGrace={false}
+            slotAfterPaymentType={(
               <>
                 <div>
-                  <FieldLabel>STEP PERIOD (งวดที่เปลี่ยนค่างวด)</FieldLabel>
-                  <NumInput
-                    value={form.step_period ?? 0}
-                    onChange={(v) => setForm((f) => ({ ...f, step_period: v > 0 ? Math.floor(v) : null }))}
-                  />
-                  <p className="text-[10px] text-muted mt-0.5 italic">
-                    เฟส 1 = งวด 1..N (ค่างวดต่ำ) · งวด N+1 เป็นต้นไปค่างวดกระโดด
-                  </p>
+                  <FieldLabel>BALLOON OPTION</FieldLabel>
+                  <SearchableSelect
+                    value={form.balloon_option ?? ''}
+                    onChange={(e) => setForm((f) => ({ ...f, balloon_option: e.target.value || null }))}
+                  >
+                    {BALLOON_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+                  </SearchableSelect>
                 </div>
                 <div>
-                  <FieldLabel>STEP RV (ยอดคงเหลือปลายเฟส 1)</FieldLabel>
-                  <NumInput
-                    value={form.step_residual ?? 0}
-                    onChange={(v) => setForm((f) => ({ ...f, step_residual: v > 0 ? v : null }))}
+                  <FieldLabel className="text-red-600">TERM END DATE (วันสิ้นสุดสัญญา)</FieldLabel>
+                  {/* ระบบคำนวณให้เองและเขียนทับทันที — เปิดให้พิมพ์จะทำให้ผู้ใช้เข้าใจผิดว่าแก้ได้ */}
+                  <Input
+                    type="date"
+                    readOnly
+                    value={form.installment_end_date ?? ''}
+                    className="bg-gray-50 text-muted"
                   />
                   <p className="text-[10px] text-muted mt-0.5 italic">
-                    เฟส 1 amortize เงินต้นลงเหลือยอดนี้ แล้วเฟส 2 amortize ต่อลงเหลือ Residual Value สุดท้าย
+                    ระบบคำนวณให้ = วันเริ่มชำระ + อายุสัญญา − 1 วัน · แก้ไม่ได้โดยตรง (แก้ที่วันเริ่มชำระหรืออายุสัญญาแทน)
                   </p>
                 </div>
               </>
             )}
-            <div>
-              <FieldLabel>INSTALLMENT</FieldLabel>
-              <NumInput
-                value={form.installment ?? monthlyPayment}
-                onChange={(v) => setForm((f) => ({ ...f, installment: v }))}
-                readOnly
-                className="bg-gray-50"
-              />
-              <p className="text-[10px] text-muted mt-0.5 italic">auto = PMT(Principal, Rate, Term)</p>
-            </div>
-            <div>
-              <FieldLabel>PRINCIPAL</FieldLabel>
-              <NumInput
-                value={form.principal}
-                onChange={(v) => setForm((f) => ({ ...f, principal: v }))}
-                readOnly
-                className="bg-gray-50"
-              />
-              <p className="text-[10px] text-muted mt-0.5 italic">auto = AMOUNT (THB)</p>
-            </div>
-          </div>
-
-          {/* COL 3 */}
-          <div className="space-y-4">
-            <div>
-              <FieldLabel>RESIDUAL VALUE (RV)</FieldLabel>
-              <NumInput
-                value={form.residual_value}
-                onChange={(v) => setForm((f) => ({ ...f, residual_value: v }))}
-              />
-            </div>
-            {rvIgnored && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 -mt-2">
-                รูปแบบการชำระที่เลือกไม่มีเงินก้อนท้าย — ยอดนี้จะไม่ถูกนำไปคิดในตารางผ่อน
-                ถ้าต้องการให้คิด ให้เลือกรูปแบบการชำระที่มีคำว่า Balloon
-              </p>
+            slotAfterPaymentTiming={(
+              <>
+                <div>
+                  <FieldLabel>BALLOON PAYMENT</FieldLabel>
+                  <NumInput
+                    value={form.residual_value}
+                    onChange={(v) => setForm((f) => ({ ...f, residual_value: v }))}
+                  />
+                  {rvIgnored && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mt-1">
+                      รูปแบบการชำระที่เลือกไม่มีเงินก้อนท้าย — ยอดนี้จะไม่ถูกนำไปคิดในตารางผ่อน
+                      ถ้าต้องการให้คิด ให้เลือกรูปแบบการชำระที่มีคำว่า Balloon
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <FieldLabel tipKey="EFFECTIVE INTEREST RATE PER YEAR" className="text-red-600">EFFECTIVE INTEREST RATE / YEAR (%)</FieldLabel>
+                  <Input
+                    readOnly
+                    value={(irrMonthPct !== null ? (irrMonthPct * 12) : effRate).toFixed(4) + '%'}
+                    className={`bg-gray-50 text-right tabular-nums font-semibold ${effRate > 0 ? 'text-brand' : 'text-danger'}`}
+                  />
+                  {effRate > 0 ? (
+                    <p className="text-xs text-muted mt-1">
+                      คิดย้อนจากกระแสเงินสดในตารางผ่อน · อัตราตามสัญญา {effRate.toFixed(4)}%
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-danger mt-0.5">
+                      ยังไม่มีอัตราดอกเบี้ย — เพิ่มที่แท็บ Interest Rate ก่อน ไม่งั้นบันทึกไม่ได้
+                    </p>
+                  )}
+                </div>
+                {/* GRACE (สลับที่กับ EFF MONTH — เหมือน HP) */}
+                <div>
+                  <label className="flex items-center gap-2 cursor-pointer select-none mt-6">
+                    <input
+                      type="checkbox"
+                      disabled={viewOnly}
+                      checked={(form.grace_months ?? 0) > 0}
+                      onChange={(e) => setForm((f) => ({ ...f, grace_months: e.target.checked ? ((f.grace_months ?? 0) > 0 ? (f.grace_months ?? 1) : 1) : 0 }))}
+                    />
+                    <span className="text-xs font-medium text-red-600">GRACE PERIOD (พักชำระต้นงวด) — เพิ่มใหม่</span>
+                  </label>
+                  {(form.grace_months ?? 0) > 0 && (
+                    <div className="mt-2">
+                      <FieldLabel>GRACE PERIOD (MONTHS)</FieldLabel>
+                      <NumInput value={form.grace_months ?? 0} onChange={(v) => setForm((f) => ({ ...f, grace_months: Math.max(0, Math.floor(v)) }))} />
+                      <p className="text-[10px] text-muted mt-0.5 italic">จำนวนงวดต้นสัญญาที่จ่ายเฉพาะดอกเบี้ย (ยังไม่ตัดเงินต้น)</p>
+                    </div>
+                  )}
+                </div>
+                {/* ช่องว่าง — ดัน PRINCIPAL ให้ตกใต้ GRACE พอดี (เหมือน HP) */}
+                <div />
+              </>
             )}
+            slotBeforeStep={(
+              <>
+                <div>
+                  <FieldLabel tipKey="EFFECTIVE INTEREST RATE PER MONTH" className="text-red-600">EFFECTIVE INTEREST RATE / MONTH</FieldLabel>
+                  <Input
+                    readOnly
+                    value={irrMonthText}
+                    className={`bg-gray-50 text-right tabular-nums ${irrMonthPct === null ? 'text-muted italic' : 'text-brand font-semibold'}`}
+                  />
+                </div>
+                <div>
+                  <FieldLabel>PRINCIPAL</FieldLabel>
+                  <NumInput
+                    value={form.principal}
+                    onChange={(v) => setForm((f) => ({ ...f, principal: v }))}
+                    readOnly
+                    className="bg-gray-50"
+                  />
+                  <p className="text-[10px] text-muted mt-0.5 italic">auto = AMOUNT (THB)</p>
+                </div>
+              </>
+            )}
+            onChange={(patch) => setForm((f) => {
+              const n: any = { ...f };
+              if (patch.paymentType !== undefined) {
+                n.payment_type = patch.paymentType;
+                if (!patch.paymentType.toLowerCase().includes('step')) { n.step_period = null; n.step_residual = null; }
+              }
+              if (patch.paymentTiming !== undefined) n.payment_timing = patch.paymentTiming;
+              if (patch.graceMonths !== undefined) n.grace_months = patch.graceMonths;
+              if (patch.stepPhases !== undefined) n.step_phases = patch.stepPhases;
+              return n;
+            })}
+          />
+
+          {/* INCLUDE BALLOON + PAY EOM (เต็มแถวท้าย grid เหมือน HP) */}
+          <div className="md:col-span-3 flex flex-wrap gap-5 pt-1 border-t border-line mt-1">
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -2411,46 +2542,26 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
                 disabled={viewOnly}
                 onChange={(e) => setForm((f) => ({ ...f, include_rv_in_installment: e.target.checked }))}
               />
-              <FieldLabel>INCLUDE RV IN INSTALLMENT</FieldLabel>
+              INCLUDE BALLOON PAYMENT IN INSTALLMENT
             </label>
-            <div>
-              <FieldLabel>BALLOON OPTION</FieldLabel>
-              <SearchableSelect
-                value={form.balloon_option ?? ''}
-                onChange={(e) => setForm((f) => ({ ...f, balloon_option: e.target.value || null }))}
-              >
-                {BALLOON_OPTIONS.map((o) => <option key={o}>{o}</option>)}
-              </SearchableSelect>
-            </div>
-            <div>
-              <FieldLabel tipKey="EFFECTIVE INTEREST RATE">EFFECTIVE INTEREST RATE / YEAR (%)</FieldLabel>
-              <Input
-                readOnly
-                value={effRate.toFixed(rateDp(effRate)) + '%'}
-                className={`bg-gray-50 text-right tabular-nums font-semibold ${effRate > 0 ? 'text-brand' : 'text-danger'}`}
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.pay_eom}
+                disabled={viewOnly}
+                onChange={(e) => setForm((f) => ({ ...f, pay_eom: e.target.checked }))}
               />
-              {effRate > 0 ? (
-                <p className="text-[10px] text-muted mt-0.5 italic">จาก Rate Cards (Interest Rate tab)</p>
-              ) : (
-                <p className="text-[10px] text-danger mt-0.5">
-                  ยังไม่มีอัตราดอกเบี้ย — เพิ่มที่แท็บ Interest Rate ก่อน ไม่งั้นบันทึกไม่ได้
-                </p>
-              )}
-            </div>
-            <div>
-              <FieldLabel>IRR / MONTH (%)</FieldLabel>
-              <Input
-                readOnly
-                value={irrMonthText}
-                className={`bg-gray-50 text-right tabular-nums ${irrMonthPct === null ? 'text-muted italic' : ''}`}
-              />
-              {irrMonthPct === null && (
-                <p className="text-[10px] text-muted mt-0.5 italic">
-                  ยังคำนวณไม่ได้ — ต้องมีจำนวนเงินและตารางผ่อนก่อน
-                </p>
-              )}
-            </div>
+              PAY AT END OF MONTHS
+            </label>
           </div>
+
+          {/* Step Payment — วางล่างสุดของ section (เหมือน HP) */}
+          {form.payment_type.toLowerCase().includes('step') && (
+            <StepPaymentTable
+              stepPhases={form.step_phases}
+              onPhasesChange={(p) => setForm((f) => ({ ...f, step_phases: p }))}
+            />
+          )}
         </div>
         <p className="text-[11px] text-muted mt-3 italic">
           💡 ตัวอย่าง: Term Loan {form.term_months} เดือน · {form.payment_type.split(' / ')[0]} · ผ่อนเดือนละ {fmtMoney(monthlyPayment)} บาท
@@ -2839,7 +2950,7 @@ function PaidDataNotice({ o }: { o: { basedOnActualPaid: boolean; overduePeriods
   return null;
 }
 
-// ============== Chassis Tab — Modal Lookup (PN-style) ==============
+
 // Reconcile Tab wrapper for Loan — fetches loan_schedules and hands the schedule
 // array to the shared ReconcileTab (which is polymorphic across Loan/PN/FP/OD/TR).
 function LoanReconcileTabWrapper({ loanId, loanNo }: { loanId: string; loanNo?: string }) {
@@ -2886,12 +2997,3 @@ function Stat({ label, value, highlight }: { label: string; value: any; highligh
   );
 }
 
-// Mock chassis inventory (NetSuite — Aliyan)
-const MOCK_INVENTORY: { id: string; chassis_no: string; engine_no: string; car_model: string; location: string; cost: number }[] = [
-  { id: 'inv-l-1', chassis_no: 'MMTFR86A8RH001238', engine_no: 'B38A15-1107238', car_model: 'MINI Cooper S 5DR', location: 'MAG Phaholyothin', cost: 2_390_000 },
-  { id: 'inv-l-2', chassis_no: 'WBA8E5C50JG924765', engine_no: 'B48B20-8847213', car_model: 'BMW 320i M Sport', location: 'MAG Rama 9', cost: 1_800_000 },
-  { id: 'inv-l-3', chassis_no: 'WMW7D5108K5K12345', engine_no: 'B38A15-3320145', car_model: 'MINI Cooper Country', location: 'MAG Bangna', cost: 1_650_000 },
-  { id: 'inv-l-4', chassis_no: 'WBAJB4C50KBV98762', engine_no: 'B48B20-9912034', car_model: 'BMW 530e M Sport', location: 'MAG HQ Showroom', cost: 3_450_000 },
-  { id: 'inv-l-5', chassis_no: 'WAUE8AF44LA011234', engine_no: 'DLVA-4451209', car_model: 'Audi A6 45 TFSI', location: 'MAG Lat Phrao', cost: 3_290_000 },
-  { id: 'inv-l-6', chassis_no: 'JHMFC1F70KX021234', engine_no: 'L15B7-2203471', car_model: 'Honda Civic RS', location: 'MAG Rangsit', cost: 1_090_000 },
-];

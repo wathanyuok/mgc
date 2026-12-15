@@ -43,7 +43,6 @@ const HIDDEN_TABS = [
   { key: 'util', label: 'Credit Utilization' },
   { key: 'movement', label: 'Loan Movement' },
   { key: 'interest', label: 'Interest' },
-  { key: 'lease', label: 'Lease Movement' },
   { key: 'collateral', label: 'Collateral' },
   { key: 'maturity', label: 'ภาระคืน ≤1 ปี' },
   { key: 'financial', label: 'Financial Report' },
@@ -1591,7 +1590,7 @@ function StdRepaymentReport() {
   return (
     <StandardReport
       title="Repayment Report"
-      description="รายการชำระที่บันทึกแล้ว พร้อมยอดสะสมต่อสัญญา (ไม่รวมรายการที่กลับรายการแล้ว)"
+      description="รายการชำระหนี้ทั้งหมด ไม่นับรายการที่ถูกกลับรายการ (reverse)"
       columns={cols} rows={data} isLoading={isLoading} subtotalBy="currency"
       hideSearch
       filters={[
@@ -1656,9 +1655,10 @@ function StdDueReport() {
     <StandardReport
       title="Due Payment Report"
       description="งวดที่ยังไม่ถึงกำหนดชำระ — ใช้วางแผนเงินสดจ่ายล่วงหน้า"
-      columns={paymentCols(false)} rows={data} isLoading={isLoading} unit="งวด" subtotalBy="currency"
+      columns={paymentCols(false)} rows={data} isLoading={isLoading} unit="งวด"
       hideSearch
       filters={[...PAYMENT_FILTERS, { key: 'dueDate', label: 'Due Payment Date', kind: 'dateRange' }]}
+      subtotalBy="currency"
     />
   );
 }
@@ -1669,9 +1669,10 @@ function StdOverdueReport() {
     <StandardReport
       title="Overdue Payment Report"
       description="งวดที่เลยกำหนดแล้วยังไม่ชำระ เรียงค้างนานสุดขึ้นก่อน — เกิน 30 วันแสดงสีแดง"
-      columns={paymentCols(true)} rows={data} isLoading={isLoading} unit="งวด" subtotalBy="currency"
+      columns={paymentCols(true)} rows={data} isLoading={isLoading} unit="งวด"
       hideSearch
       filters={[...PAYMENT_FILTERS, { key: 'dueDate', label: 'Overdue Payment Date', kind: 'dateRange' }]}
+      subtotalBy="currency"
     />
   );
 }

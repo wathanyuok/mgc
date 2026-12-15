@@ -1,0 +1,463 @@
+// ============================================================
+// MGC-Lease-Loan — schema รวม (ตรงกับ main ปัจจุบัน)
+// build ขึ้น dbdocs:
+//   dbdocs build schema.dbml --project MGC-Lease-Loan
+//
+// รวมตารางหลัก + ตารางที่ถูก ref (ให้เส้นความสัมพันธ์ครบ ไม่ error)
+// ตาราง credit_agreements / vendors ใส่คอลัมน์หลักพอให้ ref ทำงาน
+// (ยังไม่ได้ลงครบทุกคอลัมน์ · ไล่เพิ่มได้ภายหลัง)
+// ============================================================
+
+enum lease_mode {
+  hp
+  lease
+  other
+}
+
+enum lease_status {
+  Draft
+  "Pending Approval"
+  Approved
+  Active
+  "Pending Modification"
+  Closed
+  Modified
+  "Roll Over"
+  Cancelled
+  Rejected
+}
+
+enum vendor_type {
+  dealer
+  supplier
+  importer
+  bank
+  lessor
+  customer
+}
+
+Table permission_groups {
+  id          uuid         [pk, default: `gen_random_uuid()`]
+  name        text         [not null]
+  description text
+  is_admin    boolean      [not null, default: false, note: 'full access shortcut']
+  created_at  timestamptz  [default: `now()`]
+  updated_at  timestamptz  [default: `now()`]
+  Note: 'กลุ่มสิทธิ์ผู้ใช้'
+}
+
+Table app_users {
+  id            uuid         [pk, default: `gen_random_uuid()`]
+  name          text         [not null]
+  email         text         [not null, unique, note: 'ใช้เป็น identifier ล็อกอินได้']
+  username      text         [note: 'ชื่อผู้ใช้สำหรับล็อกอิน (unique) · เปลี่ยนไม่ได้หลังสร้าง']
+  password_hash text         [note: 'SHA-256 ของรหัสผ่าน — ไม่เก็บ plain · null = ยังไม่ตั้ง']
+  group_id      uuid         [ref: > permission_groups.id, note: 'กลุ่มสิทธิ์ (required ในฟอร์ม) · on delete set null']
+  status        text         [not null, default: 'Active', note: 'Active / Inactive — Inactive = ล็อกอินไม่ได้']
+  auth_user_id  uuid         [note: 'link to Supabase Auth (ภายหลัง)']
+  created_at    timestamptz  [default: `now()`]
+  updated_at    timestamptz  [default: `now()`]
+
+  indexes {
+    group_id
+    (username) [unique, name: 'idx_app_users_username']
+  }
+  Note: 'ผู้ใช้ระบบ · ล็อกอินด้วย email หรือ username · รหัสผ่านเก็บเป็น hash'
+}
+
+Table credit_agreements {
+  id              uuid         [pk, default: `uuid_generate_v4()`]
+  ma_id           uuid         [note: 'ref master_agreements(id) · on delete set null']
+  ca_name         text         [not null, note: 'e.g. CA-HP001']
+  contract_number text         [not null, unique, note: 'e.g. HP2024-001']
+  subsidiary      text         [not null, note: 'MCR / MAG / ...']
+  facility_type   text         [not null, default: 'HP', note: 'HP / Lease / Loan / LG / PN / FP / OD / FXF']
+  credit_line     "numeric(18,2)" [not null, default: 0]
+  utilization     "numeric(18,2)" [not null, default: 0]
+  remaining       "numeric(18,2)" [note: 'generated: credit_line - utilization']
+  start_date      date         [not null]
+  end_date        date         [not null]
+  status          text         [not null, default: 'Draft']
+  created_at      timestamptz  [not null, default: `now()`]
+  updated_at      timestamptz  [not null, default: `now()`]
+  Note: 'Credit Agreement (CA) — วงเงินย่อยใต้ MA'
+}
+
+Table vendors {
+  id                  uuid         [pk, default: `uuid_generate_v4()`]
+  code                varchar(40)  [not null, unique]
+  name                varchar(200) [not null]
+  tax_id              varchar(20)
+  vendor_type         vendor_type
+  netsuite_vendor_id  varchar(40)  [note: 'NetSuite vendor record ID — ต้องมีก่อน sync JE/AP ที่อ้างถึง vendor นี้']
+  subsidiary          varchar(40)  [note: 'Subsidiary ที่ vendor สังกัด · NetSuite maintain vendor by-subsidiary (KBANK มีหลายชุดตาม sub) · ใช้กรอง FI + resolve entity ตอน push JE · migration 0171']
+  contact_email       varchar(120)
+  contact_phone       varchar(40)
+  address             text
+  remark              text
+  active              boolean      [not null, default: true]
+  created_at          timestamptz  [not null, default: `now()`]
+  created_by          uuid
+  updated_at          timestamptz  [not null, default: `now()`]
+  updated_by          uuid
+  Note: 'Vendor Master (Migration 0046) — ผู้ขาย/ผู้ให้เช่า/ธนาคาร ฯลฯ'
+}
+
+Table leases {
+  id                           uuid         [pk, default: `uuid_generate_v4()`]
+  lease_no                     text         [not null, unique]
+  ca_id                        uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  mode                         lease_mode   [not null, default: 'hp', note: 'hp = เช่าซื้อ · lease = ลีสซิ่ง · other = Leasing Other']
+  use_bank_loan                boolean      [not null, default: true]
+  contract_number              text
+  contract_date                date
+  maturity_date                date         [note: 'Lease Other — วันครบกำหนด/หมดอายุสัญญา (กรอกเอง) · เลยวันนี้ = Expired · รายงาน Movement ตัดยอดคงเหลือ ณ วันนี้ไปบรรทัด Lease Termination · migration 0169']
+  classification               text         [default: 'Finance', note: 'Finance | Operating']
+  payment_frequency            text         [default: 'Monthly']
+  payment_start_date           date
+  end_date                     date
+  payment_type                 text         [default: 'Fix Installment']
+  payment_timing               text         [not null, default: 'arrears', note: "arrears = ปลายงวด · advance = ต้นงวด"]
+  interest_basis               text         [default: 'Monthly', note: "HP: Monthly (÷12 flat) | Daily (actual/365)"]
+  asset_type                   text         [not null]
+  asset_name                   text         [not null]
+  chassis_no                   varchar(50)  [note: 'HP mode — Migration 0044 · ใช้ตรวจชนกันตาม BR-LEASE-026']
+  vehicle_reg_no               text         [note: 'เลขทะเบียนรถ (HP) · auto-fill จาก FA — Migration 0143']
+  vendor                       text
+  vendor_id                    uuid         [ref: > vendors.id, note: 'on delete set null']
+  vehicle_price                "numeric(18,2)"
+  down_payment                 "numeric(18,2)"
+  net_vehicle_cost             "numeric(18,2)"
+  principal                    "numeric(18,2)" [not null, note: 'ยอดตั้งต้น = NPV ที่ทีมบัญชีคำนวณจาก Excel ตาม MoM §4.2']
+  annual_rate                  "numeric(7,4)"  [not null]
+  term_months                  int          [not null]
+  start_date                   date         [not null]
+  balloon_amount               "numeric(18,2)"
+  balloon_pattern              text
+  include_balloon_installment  boolean      [not null, default: true]
+  upfront_payment              "numeric(18,2)"
+  grace_periods                int
+  prepaid_periods              int
+  prepaid_amount               "numeric(18,2)" [default: 0, note: 'เงินงวดท้ายที่จ่ายไปแล้ววันแรก · ไม่อยู่ในหนี้สิน แต่รวมในสิทธิการใช้สินทรัพย์']
+  discount_rate                "numeric(7,4)"
+  rent_steps                   jsonb        [note: 'ค่าเช่าแยกตามช่วงงวด · ว่าง = เท่ากันทุกงวด (ของเดิม — ย้ายไป step_phases)']
+  step_phases                  jsonb        [note: 'Step Payment หลายช่วง']
+  installment_amount           "numeric(20,2)" [note: 'ค่างวดตายตัวกำหนดเอง (ต่อหนึ่งงวด) · ว่าง/0 = ให้ระบบคำนวณค่างวดจากเงินต้น (PMT) · PRINCIPAL ยังเป็นยอดตั้งต้นเสมอ — migration 0144']
+  rou_useful_life              int          [note: 'ROU Asset useful life (เดือน) · fallback = term_months']
+  vat_rate                     "numeric(5,2)"  [not null, default: 7]
+  tfrs16_exemption             text
+  posting_lease                boolean      [not null, default: true]
+  calc_interest_end            boolean      [not null, default: false]
+  pay_eom                      boolean      [not null, default: true]
+  jv_auto_approve              boolean      [not null, default: false]
+  schedule_manual              boolean      [not null, default: false, note: 'แก้ตาราง Schedule เอง · migration 0136']
+  schedule_overrides           jsonb        [not null, default: `'[]'::jsonb`, note: 'ช่องที่พิมพ์ทับรายงวด']
+  acct_cards                   jsonb        [not null, default: `'[]'::jsonb`]
+  rollover_parent_id           uuid         [ref: > leases.id, note: 'on delete set null']
+  inactive                     boolean      [not null, default: false]
+  status                       lease_status [not null, default: 'Draft']
+  remark                       text
+  bank_ref                     text         [note: "Migration 0062 — bank's contract reference สำหรับ auto-link Bank Statement"]
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at                   timestamptz  [not null, default: `now()`]
+  updated_at                   timestamptz  [not null, default: `now()`]
+
+  indexes {
+    ca_id
+    (lease_no) [unique]
+    rollover_parent_id
+  }
+  Note: 'สัญญาเช่า — HP (เช่าซื้อ) / Lease (ลีสซิ่ง) / Leasing Other · ยอดตั้งต้น = NPV จากภายนอก (ระบบไม่คำนวณ NPV/EIR เอง)'
+}
+
+// ============================================================
+// อัปเดตล่าสุด — งานรอบ Nov 2026
+//   • multi-FX: 1 LC ผูก FX Forward ได้หลายตัว (lc_fx_links · migration 0114)
+//   • chassis invoice: เลข Invoice ติดมากับรถตอน Lookup Inventory (migration 0152)
+//   • PO ref ซ้ำได้ในแบงก์เดียวกัน (ยกเลิก BR-PN-024 · migration 0151)
+//   • CA/MA date coverage: วันทำรายการต้องอยู่ในช่วง start_date–end_date ของทั้ง CA และ MA
+//   ตารางด้านล่างใส่คอลัมน์หลักพอให้ ref ทำงาน + สื่อถึงฟีเจอร์ (ยังไม่ครบทุกคอลัมน์)
+// ============================================================
+
+Table master_agreements {
+  id                  uuid         [pk, default: `gen_random_uuid()`]
+  ma_name             text         [not null]
+  subsidiary          text         [not null]
+  finance_institution text         [note: 'ธนาคารของสัญญาแม่ — ใช้ cascade กรอง CA/MA ตามธนาคาร']
+  start_date          date         [not null, note: 'ต้นช่วงที่ MA ครอบคลุม — ใช้เช็ก date coverage']
+  end_date            date         [not null, note: 'ปลายช่วงที่ MA ครอบคลุม']
+  credit_line         "numeric(18,2)" [not null, default: 0]
+  status              text         [not null, default: 'Draft']
+  created_at          timestamptz  [not null, default: `now()`]
+  Note: 'Master Agreement (MA) — สัญญาแม่ · CA อยู่ภายใต้ MA · วันที่ MA ต้องครอบคลุมวันทำรายการของธุรกรรม'
+}
+Ref: credit_agreements.ma_id > master_agreements.id  // on delete set null
+
+Table fx_forwards {
+  id                  uuid         [pk, default: `gen_random_uuid()`]
+  fxf_no              text         [not null, unique]
+  finance_institution text
+  currency            text
+  status              text         [not null, default: 'Draft', note: "Cancelled/Rejected = ไม่นับว่าผูก LC อีกต่อไป"]
+  created_at          timestamptz  [not null, default: `now()`]
+  Note: 'FX Forward — สัญญาซื้อขายเงินตราล่วงหน้า'
+}
+
+Table letters_of_credit {
+  id                uuid         [pk, default: `gen_random_uuid()`]
+  lc_no             text         [not null, unique]
+  ca_id             uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  reference_fxf_id  uuid         [ref: > fx_forwards.id, note: 'ผูก FX แบบเดี่ยว (เดิม) · แบบใหม่ใช้ lc_fx_links']
+  issue_date        date
+  transaction_date  date
+  fee_rate          "numeric(7,4)" [note: 'อัตราค่าธรรมเนียม (%) · กรอกเป็นเศษส่วนได้ แต่เก็บเป็น %']
+  status            text         [not null, default: 'Draft']
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at        timestamptz  [not null, default: `now()`]
+  Note: 'Letter of Credit (L/C) — คิดเป็น Fee · ผูก FX ได้หลายตัวผ่าน lc_fx_links'
+}
+
+Table lc_fx_links {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  lc_id            uuid         [not null, ref: > letters_of_credit.id, note: 'on delete cascade']
+  fxf_id           uuid         [not null, ref: > fx_forwards.id, note: 'on delete cascade']
+  allocated_amount "numeric(18,2)" [note: 'ยอดจัดสรรให้ FX ตัวนี้ (null = ยังไม่ระบุ)']
+  remark           text
+  created_at       timestamptz  [not null, default: `now()`]
+  indexes {
+    (lc_id, fxf_id) [unique, name: 'uq_lc_fx_links']
+    lc_id
+    fxf_id
+  }
+  Note: 'LC ตัวแม่ ↔ FX Forward หลายตัว (MoM 30Sep2026 · migration 0114)'
+}
+
+Table promissory_notes {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  pn_number        text         [not null]
+  ca_id            uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  transaction_date date
+  po_ref           text         [note: 'เลข PO จาก NetSuite · ซ้ำได้ (ยกเลิก BR-PN-024 · migration 0151)']
+  status           text         [not null, default: 'Draft']
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at       timestamptz  [not null, default: `now()`]
+  Note: 'Promissory Note (P/N) — ตั๋วสัญญาใช้เงิน'
+}
+
+Table floor_plans {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  fp_no            text         [not null, unique]
+  ca_id            uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  po_ref           text         [note: 'เลข PO · ซ้ำได้ (migration 0151)']
+  status           text         [not null, default: 'Draft']
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at       timestamptz  [not null, default: `now()`]
+  Note: 'Floor Plan (FP)'
+}
+
+Table trust_receipts {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  tr_no            text         [not null, unique]
+  ca_id            uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  status           text         [not null, default: 'Draft']
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at       timestamptz  [not null, default: `now()`]
+  Note: 'Trust Receipt (T/R)'
+}
+
+Table loans {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  loan_no          text         [not null, unique]
+  ca_id            uuid         [ref: > credit_agreements.id, note: 'on delete set null']
+  po_ref           text         [note: 'เลข PO · ซ้ำได้ (migration 0151)']
+  status           text         [not null, default: 'Draft']
+  payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
+  created_at       timestamptz  [not null, default: `now()`]
+  Note: 'Loan — เงินกู้'
+}
+
+Table lc_chassis {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  lc_id      uuid         [not null, ref: > letters_of_credit.id, note: 'on delete cascade']
+  chassis_no text
+  invoice    text         [note: 'เลข Invoice จาก NetSuite (ตอนรับรถ) — migration 0152']
+  Note: 'รถใต้ L/C'
+}
+
+Table fp_chassis {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  fp_id      uuid         [not null, ref: > floor_plans.id, note: 'on delete cascade']
+  chassis_no text
+  invoice    text         [note: 'เลข Invoice จาก NetSuite — migration 0152']
+  Note: 'รถใต้ Floor Plan'
+}
+
+Table tr_chassis {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  tr_id      uuid         [not null, ref: > trust_receipts.id, note: 'on delete cascade']
+  chassis_no text
+  invoice    text         [note: 'เลข Invoice จาก NetSuite — migration 0152']
+  Note: 'รถใต้ Trust Receipt'
+}
+
+Table loan_chassis {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  loan_id    uuid         [not null, ref: > loans.id, note: 'on delete cascade']
+  chassis_no text
+  invoice    text         [note: 'เลข Invoice จาก NetSuite — migration 0152']
+  po_ref     text
+  Note: 'รถใต้ Loan'
+}
+
+Table facility_types {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  code       text         [not null, unique, note: 'PN / LG / LC / SBLC / FP / OD / TR / FXF / LOAN / HP / LEASE']
+  name_en    text         [note: 'ชื่อแสดงผล — ปรับตาม migration 0150']
+  sort_order int          [note: 'ลำดับแสดงใน dropdown — migration 0150']
+  Note: 'ประเภทวงเงิน (facility type) — ชื่อ/ลำดับปรับตาม migration 0150'
+}
+
+Table ap_vendor_bills {
+  id               uuid         [pk, default: `gen_random_uuid()`]
+  bill_no          text         [note: 'running AVBxxxxx']
+  facility_type_id uuid         [ref: > facility_types.id]
+  facility_id      uuid         [note: 'soft FK → ตารางสัญญาตามประเภท']
+  facility_code    text
+  contract_no      text
+  period           int          [not null]
+  due_date         date         [not null]
+  schedule_id      uuid         [note: 'installment_schedules.id ที่ gen มา']
+  amount           "numeric(18,2)"
+  principal        "numeric(18,2)"
+  interest         "numeric(18,2)"
+  fee              "numeric(18,2)"
+  vat              "numeric(18,2)"
+  payment_method   text         [not null, default: 'bank_statement', note: 'bank_statement | cheque']
+  status           text         [not null, default: 'draft', note: 'draft | sent | cancelled']
+  netsuite_ap_id   text
+  sync_status      text
+  created_at       timestamptz  [not null, default: `now()`]
+  Note: 'AP Vendor Bill (ตั้งหนี้ทำจ่าย) — กวาดงวดครบกำหนดจากตารางผ่อน ส่งตั้งหนี้ NetSuite AP · migration 0158'
+}
+
+Table payment_methods {
+  id         uuid         [pk, default: `gen_random_uuid()`]
+  code       text         [not null, unique, note: 'ค่าที่เก็บใน facility.payment_method (bank_statement | cheque | …)']
+  label      text         [not null, note: 'ข้อความแสดงใน dropdown/report']
+  sort_order int          [not null, default: 0]
+  active     boolean      [not null, default: true, note: 'ปิดการใช้งานแทนการลบ (รักษา reference เดิม)']
+  created_at timestamptz  [not null, default: `now()`]
+  Note: 'Master ช่องทางชำระคืนหนี้ (payment method) — lookup สำหรับ facility.payment_method · จัดการจากหน้า Master · migration 0161'
+}
+
+// ============================================================
+// GL / Accounting module — เพิ่มให้ dev อ้างอิง (journal_entries + ที่เกี่ยวข้อง)
+// ============================================================
+
+enum facility_type {
+  PN
+  LG
+  BG
+  FP
+  OD
+  TR
+  FXF
+  Loan
+  Lease
+  HP
+}
+
+Table subsidiaries {
+  id                     uuid         [pk, default: `gen_random_uuid()`]
+  code                   varchar      [not null, unique, note: 'รหัสบริษัท — MGC / XMP / XMT / MAG ... (key อ้างอิงทั่วระบบ)']
+  name                   varchar      [not null, note: 'ชื่อเต็มบริษัท']
+  tax_id                 varchar      [note: 'เลขผู้เสียภาษี']
+  netsuite_subsidiary_id varchar      [note: 'NetSuite internal id — map จาก F10 Segment Master · migration 0049']
+  active                 boolean      [not null, default: true]
+  created_at             timestamptz  [not null, default: `now()`]
+  updated_at             timestamptz  [not null, default: `now()`]
+  Note: 'Master บริษัทย่อย (subsidiary) — อ้างด้วย code เป็นหลัก · migration 0049'
+}
+
+Table journal_entries {
+  id                 uuid            [pk, default: `gen_random_uuid()`]
+  je_number          text            [not null, unique, note: 'JE-2024-00001']
+  source_type        text            [not null, note: 'LG_FEE / PN_INT / LEASE_PAY / MANUAL ... (facility + event)']
+  source_id          uuid            [note: 'soft FK ตารางต้นทาง (polymorphic ตาม source_type) — ไม่ hard FK']
+  source_period      int             [note: 'งวดของตารางผ่อนต้นทาง']
+  facility_type_id   uuid            [ref: > facility_types.id, note: 'ชนิดสัญญา — trigger แยกจาก source_type · NULL ถ้าไม่ผูก facility · migration 0173']
+  je_date            date            [not null]
+  posting_period     text            [note: '"Oct 2024"']
+  description        text
+  total_dr           "numeric(18,2)" [not null, default: 0]
+  total_cr           "numeric(18,2)" [not null, default: 0]
+  status             text            [not null, default: 'Draft', note: 'Draft | Posted | Reversed | Voided']
+  posted_by          text
+  posted_at          timestamptz
+  reversed_by_je_id  uuid            [ref: > journal_entries.id, note: 'JE ที่กลับรายการใบนี้ · on delete set null']
+  is_reversal        boolean         [not null, default: false]
+  remark             text
+  netsuite_je_id     text            [note: 'internal id ฝั่ง NetSuite (เก็บกลับหลัง sync) · migration 0015']
+  netsuite_tranid    text            [note: 'ENTRY NO. / document no. ที่ NS gen กลับ (Auto Running) · ต่างจาก internal id · migration 0174']
+  netsuite_synced_at timestamptz
+  sync_status        text            [note: 'pending | synced | failed']
+  created_at         timestamptz     [not null, default: `now()`]
+  updated_at         timestamptz     [not null, default: `now()`]
+  Note: 'Journal Entry (ใบสำคัญ GL) — ปลายทางรวมทุกเหตุการณ์บัญชี · push NetSuite F4 · migration 0009'
+}
+
+Table je_lines {
+  id            uuid            [pk, default: `gen_random_uuid()`]
+  je_id         uuid            [not null, ref: > journal_entries.id, note: 'on delete cascade']
+  line_no       int             [not null, note: 'unique (je_id, line_no)']
+  account_code  text            [note: 'ผังบัญชี — soft link gl_accounts.code (unique คู่ company+code)']
+  account_name  text
+  dr            "numeric(18,2)" [not null, default: 0]
+  cr            "numeric(18,2)" [not null, default: 0]
+  description   text
+  Note: 'บรรทัด Dr/Cr ของ JE (1 journal_entries → N je_lines) · migration 0009'
+}
+
+Table gl_accounts {
+  id                  uuid         [pk, default: `gen_random_uuid()`]
+  company             text         [note: 'บริษัทเจ้าของผัง = subsidiaries.code (normalize 0172)']
+  code                text         [not null, note: 'รหัสบัญชี ERP (ไม่ unique เดี่ยว — unique คู่ company+code)']
+  name                text         [not null, note: 'ชื่อบัญชี ERP']
+  fs_no               text
+  fs_name             text
+  fs_group            text
+  conso_group         text
+  nfs_group           text
+  account_category    text         [note: 'migration 0106']
+  parent_code         text         [note: 'migration 0106']
+  parent_name         text
+  netsuite_account_id text         [note: 'map ไป NetSuite account · migration 0155']
+  inactive            boolean      [not null, default: false]
+  created_at          timestamptz  [not null, default: `now()`]
+  Note: 'ผังบัญชี (Chart of Accounts) — master บัญชี GL · migration 0036'
+}
+
+Table repayments {
+  id              uuid            [pk, default: `gen_random_uuid()`]
+  repayment_no    text            [not null, unique]
+  facility_type   facility_type   [not null, note: 'ชนิดสัญญาที่ชำระคืน']
+  facility_id     uuid            [not null, note: 'soft FK ตัวสัญญา (polymorphic ตาม facility_type)']
+  pay_date        date            [not null]
+  amount          "numeric(18,2)" [not null]
+  principal       "numeric(18,2)" [not null, default: 0]
+  interest        "numeric(18,2)" [not null, default: 0]
+  fee             "numeric(18,2)" [not null, default: 0]
+  vat             "numeric(18,2)" [not null, default: 0]
+  wht             "numeric(18,2)" [not null, default: 0]
+  penalty         "numeric(18,2)" [not null, default: 0, note: 'migration 0020']
+  je_id           uuid            [ref: > journal_entries.id, note: 'JE ที่ลงบัญชีการชำระนี้ · on delete set null · migration 0020']
+  channel         text            [default: 'Bank Statement', note: 'Bank Stmt / AP / Cash']
+  reference_no    text
+  remark          text
+  status          text            [not null, default: 'Posted', note: 'Draft / Posted / Reversed']
+  created_at      timestamptz     [not null, default: `now()`]
+  updated_at      timestamptz     [not null, default: `now()`]
+  Note: 'การชำระคืนหนี้ (repayment) — 1 ใบต่อ 1 งวด · gen JE ตอน post · migration 0003/0020'
+}
+
+Ref: gl_accounts.company > subsidiaries.code  // soft link (normalize 0172) — text match ไม่ hard FK

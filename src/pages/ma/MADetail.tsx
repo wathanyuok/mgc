@@ -570,7 +570,7 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
                 ))}
               </SearchableSelect>
             </Field>
-            <Field label="SUBSIDIARY" required>
+            <Field label="MAIN" required>
               <SearchableSelect
                 value={ma.subsidiary}
                 onChange={(e) => setMa((m) => ({ ...m, subsidiary: e.target.value }))}

@@ -911,8 +911,8 @@ async function getBankConfirmNotifications(): Promise<NotiPart> {
   const { data, error } = await supabase
     .from('letters_of_credit')
     .select('id, lc_no, parent_lc_id, status, issue_date, bank_confirmed')
-    .not('parent_lc_id', 'is', null)
-    .not('status', 'in', skipList)
+    .not('parent_lc_id', 'is', null)      // เฉพาะ sub-LC (ตัวลูก)
+    .not('status', 'in', skipList)        // Active ขึ้นไป
     .or('bank_confirmed.is.null,bank_confirmed.eq.false');
   if (error) {
     errors.push(`ดึง sub-LC ที่รอธนาคารยืนยันไม่สำเร็จ (${error.message})`);
@@ -921,7 +921,7 @@ async function getBankConfirmNotifications(): Promise<NotiPart> {
   for (const r of (data ?? []) as any[]) {
     const ref = r.lc_no ?? String(r.id ?? '').slice(0, 8);
     const since = r.issue_date ?? null;
-    const days = since ? daysUntil(since, today) : 0;
+    const days = since ? daysUntil(since, today) : 0;  // ติดลบ = ค้างมาแล้วกี่วัน
     items.push({
       key: `bankconfirm-lc-${r.id}`,
       kind: 'Sub-LC',

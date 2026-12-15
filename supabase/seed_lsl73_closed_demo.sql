@@ -1,62 +1,74 @@
--- ============================================================
--- Seed: LSL-73 — ตารางครบกำหนดของสัญญาที่ปิดแล้ว (Closed · Outstanding 0)
+-- =====================================================================
+-- Seed: LSL-73 — Maturity Profile ของสัญญาเช่าที่ปิดแล้ว
+--   MA + CA (facility Lease) + Leasing สถานะ Closed
 --
---   LEASE-DEMO-73 (mode=lease · status Closed) · 800,000 · 4% · 36 งวด
---   เปิดแท็บ Maturity Profile → "✓ Lease ปิดสัญญาแล้ว — Outstanding = 0" · ยอดคงเหลือ 0
+--   LSE-DEMO-CLOSED : mode=lease · Closed · รถยนต์
 --
--- FIELD ครบ · รันซ้ำได้
--- ============================================================
+-- ทดสอบ: เปิด LSE-DEMO-CLOSED → แท็บ Maturity Profile
+--   → ข้อความ "✓ Lease ปิดสัญญาแล้ว — Outstanding = 0" · ยอดทุกช่วง = 0
+--
+-- robust: subquery FK + on conflict (name) · ไม่ลบ MA/CA · รันซ้ำได้
+-- =====================================================================
 
-delete from leases where id = 'd9d9ea50-0000-0000-0000-000000005073' or lease_no = 'LEASE-DEMO-73';
-delete from credit_agreements where id = 'd9d9ea50-0000-0000-0000-0000000573c1' or contract_number = 'CA-LSL73-DEMO';
-delete from ma_subsidiaries where ma_id = 'd9d9ea50-0000-0000-0000-0000000573a1';
-delete from master_agreements where id = 'd9d9ea50-0000-0000-0000-0000000573a1' or ma_name = 'MA-LSL73-DEMO';
+delete from leases where lease_no = 'LSE-DEMO-CLOSED';
 
--- ① MA
+-- ① MA (คงไว้ถ้ามี)
 insert into master_agreements
-  (id, finance_institution, ma_name, subsidiary, status, start_date, end_date, credit_line, utilization)
+  (id, inactive, finance_institution, ma_name, subsidiary, status,
+   start_date, end_date, credit_line, utilization, remark)
 values
-  ('d9d9ea50-0000-0000-0000-0000000573a1','BBL','MA-LSL73-DEMO','MGC','Approved',
-   date '2026-01-01', date '2031-12-31', 30000000, 0);
-insert into ma_subsidiaries (ma_id, subsidiary, credit_line, utilization, sort_order)
-values ('d9d9ea50-0000-0000-0000-0000000573a1','MGC',30000000,0,0);
+  ('dddd0073-0000-0000-0000-0000000000a1', false, 'BBL', 'MA-DEMO-LSE73', 'MGC', 'Approved',
+   current_date - 400, current_date + 335, 5000000, 0, 'seed · MA สำหรับ LSL-73')
+on conflict (ma_name) do nothing;
 
--- ② CA (LEASE)
+-- ② CA (facility Lease)
 insert into credit_agreements
-  (id, ma_id, ca_name, contract_number, subsidiary, facility_type_id, credit_line, currency,
-   credit_type, finance_institution, start_date, end_date, status, rate_cards, acct_cards)
-values
-  ('d9d9ea50-0000-0000-0000-0000000573c1','d9d9ea50-0000-0000-0000-0000000573a1',
-   'CA-LSL73-DEMO (วงเงินสัญญาเช่า)', 'CA-LSL73-DEMO', 'MGC',
-   (select id from facility_types where code='LEASE' limit 1),
-   30000000, 'THB', 'Term', 'BBL', date '2026-01-01', date '2031-12-31', 'Approved', '[]'::jsonb, '[]'::jsonb);
+  (id, ma_id, ca_name, contract_number, subsidiary,
+   facility_type_id, credit_line, utilization,
+   start_date, end_date, status,
+   currency, credit_type, finance_institution,
+   curtailment_option, rollover_max_days, rollover_max_times,
+   rate_cards, acct_cards, remark)
+select
+  'dddd0073-0000-0000-0000-0000000000c1',
+  (select id from master_agreements where ma_name = 'MA-DEMO-LSE73'),
+  'CA-DEMO-LSE73', 'CA-DEMO-LSE73', 'MGC',
+  coalesce((select id from facility_types where upper(code)='LEASE' limit 1),
+           (select id from facility_types where upper(code) like 'LEAS%' limit 1),
+           (select id from facility_types order by code limit 1)),
+  5000000, 0,
+  current_date - 400, current_date + 335, 'Approved',
+  'THB', 'Installment', 'BBL',
+  false, 90, 3,
+  '[]'::jsonb, '[]'::jsonb, 'seed · CA facility Lease (LSL-73)'
+on conflict (contract_number) do nothing;
 
--- ③ Lease Leasing (status Closed)
-insert into leases
-  (id, lease_no, ca_id, subsidiary, mode, use_bank_loan, contract_number, contract_date, classification,
-   payment_frequency, payment_start_date, end_date, payment_type, asset_type, asset_name,
-   chassis_no, vendor, vehicle_price, down_payment, net_vehicle_cost, principal,
-   annual_rate, term_months, start_date, balloon_amount, balloon_pattern, upfront_payment,
-   grace_periods, prepaid_periods, prepaid_amount, discount_rate, rou_useful_life, vat_rate,
-   posting_lease, calc_interest_end, include_balloon_installment, pay_eom, rent_steps,
-   acct_cards, rollover_parent_id, status, remark, bank_ref, created_at, updated_at)
-values
-  ('d9d9ea50-0000-0000-0000-000000005073','LEASE-DEMO-73','d9d9ea50-0000-0000-0000-0000000573c1','MGC','lease',
-   false,'LSL73-CONTRACT', date '2026-09-01','Finance',
-   'Monthly', date '2026-09-30', date '2029-09-29','Fix Installment / Fix Installment & Step payment','รถยนต์','รถตู้ Toyota Commuter',
-   null,'BBL',null,null,null,800000,
-   4,36, date '2026-09-01',0,'with-last',0,
-   0,0,0,4,36,7,
-   true,false,true,true, null,
-   '[{"id":"ac-1","type":"RIGHT-OF-USE ASSET","gl":"1431104 สิทธิการใช้สินทรัพย์ - ยานพาหนะ"},
-     {"id":"ac-2","type":"LEASE LIABILITY","gl":"2322104 หนี้สินตามสัญญาเช่า ROU-ยานพาหนะ"},
-     {"id":"ac-3","type":"INTEREST EXPENSE ACCOUNT","gl":"5513104 ดอกเบี้ยจ่าย ROU-ยานพาหนะ"},
-     {"id":"ac-4","type":"CASH / BANK ACCOUNT","gl":"1001201 C/A - BBL#181-3-11063-0"},
-     {"id":"ac-5","type":"DEPRECIATION EXPENSE - ROU","gl":"5435304 ค่าเสื่อมราคา ROU-ยานพาหนะ"},
-     {"id":"ac-6","type":"ACCUMULATED DEPRECIATION - ROU","gl":"1432106 ค่าเสื่อมราคาสะสมฯ(HP)"},
-     {"id":"ac-7","type":"GAIN(LOSS) ON MODIFICATION","gl":"4929101 รายได้อื่น (ชั่วคราว)"}]'::jsonb,
-   null,'Closed','seed LSL-73 · สัญญาปิดแล้ว (Closed) → Maturity Profile: Outstanding = 0','BANKREF-LSL73', now(), now());
+-- ③ Leasing สถานะ Closed
+insert into leases (
+  id, lease_no, ca_id, mode, use_bank_loan,
+  asset_type, asset_name, vendor,
+  vehicle_price, down_payment, net_vehicle_cost, principal,
+  annual_rate, term_months, start_date,
+  balloon_amount, balloon_pattern, upfront_payment,
+  grace_periods, prepaid_periods, discount_rate,
+  vat_rate, payment_frequency, payment_type, pay_eom,
+  contract_date, chassis_no,
+  status, acct_cards, remark
+)
+select
+  'dddd0073-0000-0000-0000-0000000000f1', 'LSE-DEMO-CLOSED',
+  (select id from credit_agreements where contract_number = 'CA-DEMO-LSE73'),
+  'lease', true,
+  'รถยนต์', 'รถเช่า LSL-73 (ปิดสัญญาแล้ว)', 'บริษัท ให้เช่าทดสอบ จำกัด',
+  1500000, 0, 1500000, 1500000,
+  4.5, 36, current_date - 400,
+  0, null, 0,
+  0, 0, 4.5,
+  7, 'Monthly', 'ชำระปลายงวด', true,
+  current_date - 400, 'LSE00000000073',
+  'Closed', '[]'::jsonb, 'seed · LSL-73 · Closed → Maturity Profile = 0';
 
 -- ④ ตรวจผล
-select lease_no, mode, status, principal from leases where id = 'd9d9ea50-0000-0000-0000-000000005073';
--- คาดหวัง: LEASE-DEMO-73 · Closed → แท็บ Maturity Profile ขึ้น "✓ Lease ปิดสัญญาแล้ว — Outstanding = 0"
+select l.lease_no, l.status, l.mode,
+       (select ca_name from credit_agreements c where c.id = l.ca_id) as linked_ca
+from leases l where l.lease_no = 'LSE-DEMO-CLOSED';

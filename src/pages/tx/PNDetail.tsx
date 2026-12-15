@@ -8,13 +8,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, FileText, Repeat2, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { fetchCaCards, caInheritPatch, filterCaByDate, assertCaDateCoverage, filterCaByBank} from '@/lib/ca-inherit';
+import { fetchCaCards, caInheritPatch, filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, TooltipText, NumInput, HelpDot } from '@/components/ui';
-import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
+import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { type PromissoryNote, type ChassisRow, FACILITY_TYPES } from '@/types/database';
-import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { useFacilityTypesMap } from '@/lib/facility-types';
 import { Section } from '@/components/tx/Section';
 import { Tabs, type TabDef } from '@/components/tx/Tabs';
@@ -24,7 +23,8 @@ import { DocumentTabGeneric } from '@/components/ma/DocumentTabGeneric';
 import { InheritedDocs } from '@/components/tx/InheritedDocs';
 import { ThTip, TipLabel } from '@/components/tx/TipHelpers';
 import { RepaymentsReceived } from '@/components/tx/RepaymentsReceived';
-import { LookupChassisModal } from '@/components/shared/LookupChassisModal';
+import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
+import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
 import { ApprovalActions, ApprovalNote, PENDING_STATUS, filterStatusOptions, buildChassisGuardedSubmit, makeChassisApproveGuard } from '@/components/shared/ApprovalActions';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
@@ -32,6 +32,7 @@ import { buildPNSchedule, accruedInterest, totalInterest, totalDays } from '@/li
 import { ReconcileTab, type ReconcileScheduleRow } from '@/components/tx/ReconcileTab';
 import { createJE, postJE } from '@/lib/je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
+import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
 import { useAuth, useCurrentUserLabel } from '@/lib/auth';
 import { useReadOnly, ReadOnlyContext } from '@/lib/readonly';
@@ -41,7 +42,6 @@ import { assertCancelAllowed, skipRequiredForCancel } from '@/lib/cancel-guard';
 import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { ApprovalPanel } from '@/components/tx/ApprovalPanel';
 import { assertWithinCreditLine } from '@/lib/credit-limit';
-import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { useBankCodes } from '@/lib/banks';
@@ -50,12 +50,11 @@ import { syncScheduleFor } from '@/lib/schedule-store';
 import { checkRequiredFields } from '@/lib/required-check';
 import { logSave } from '@/lib/audit-trail';
 import { toDbPayload } from '@/lib/save-payload';
-import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 // Note: 'Approved' removed — Approval Panel now owns that transition.
 // Migration 0061 added 'Active' to pn_status enum so PN aligns with other facilities.
 const PN_STATUSES = ['Draft', 'Pending Approval', 'Active', 'Roll Over', 'Repaid', 'Cancelled'] as const;
 
-// แปลง chassis รูปแบบเดิม (car_model/cost/location) หรือจาก PO → ChassisRow กลาง (เหมือน FP/TR/LC)
+// แปลงรายการ chassis รูปแบบเดิม (car_model/cost/location) หรือจาก PO → ChassisRow กลาง (เหมือน FP)
 //   PN ปล่อยกู้เต็มราคา (cap 100%) → amount = chassis_price = cost
 function normalizeChassis(c: any): ChassisRow {
   const price = c.chassis_price ?? c.cost ?? c.amount ?? 0;
@@ -63,17 +62,17 @@ function normalizeChassis(c: any): ChassisRow {
   return {
     id: c.id ?? crypto.randomUUID(),
     chassis_no: c.chassis_no ?? '',
-    po_ref: c.po_ref ?? null,
-    invoice: c.invoice ?? null,
+    po_ref: c.po_ref ?? null,                 // PO ที่รถคันนี้มาจาก — เดิมตกไป ทำให้คอลัมน์ PO REF หายตอนโหลด
+    invoice: c.invoice ?? null,               // เลข Invoice จาก Inventory — เก็บไว้ให้โชว์ตอนโหลดกลับ
     engine_no: c.engine_no ?? null,
     model: c.model ?? c.car_model ?? null,
     receive_date: c.receive_date ?? null,
     amount: c.amount ?? price,
     chassis_price: price,
-    price_ex_vat: c.price_ex_vat ?? price,
-    vat_amount: c.vat_amount ?? null,
+    price_ex_vat: c.price_ex_vat ?? null,     // ราคาไม่รวม VAT — เดิมตกไปเช่นกัน
+    vat_amount: c.vat_amount ?? null,         // VAT
     curtail_id: c.curtail_id ?? null,
-    status: c.status === 'Active' || c.status === 'Inactive' ? 'In Stock' : (c.status ?? 'In Stock'),
+    status: c.status ?? 'In Stock',
     sort_order: c.sort_order ?? 0,
     original_location: c.original_location ?? c.location ?? null,
     current_location: loc,
@@ -90,15 +89,12 @@ type Form = Omit<PromissoryNote, 'id' | 'created_at' | 'updated_at'> & {
   rollover_parent_id: string | null;
   accrued_interest: number;
   po_ref: string | null; // Auto Gen PO — Migration 0083
-  bank_ref: string | null; // เลขอ้างอิงธนาคาร — จับคู่ Bank Statement (Migration 0142)
-  schedule_manual?: boolean;    // แก้ตารางเอง (migration 0130)
-  schedule_overrides?: any[];   // ค่าที่พิมพ์ทับรายงวด
 };
 
 const blank: Form = {
   payment_method: 'bank_statement',
   // facility_type_id filled in via useFacilityTypesMap on mount (code 'PN' → UUID)
-  name: '', pn_number: null, bank_ref: null, ca_id: null, finance_institution: '', facility_type_id: '',
+  name: '', pn_number: null, ca_id: null, finance_institution: '', facility_type_id: '',
   transaction_date: fmtDateISO(new Date()),
   maturity_date: null, term_days: 60, amount: 0, currency: 'THB',
   interest_rate_id: null, effective_rate: null, reference_contract: null,
@@ -160,12 +156,11 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
         ...rest,
         rate_cards: existing.rate_cards ?? [],
         acct_cards: existing.acct_cards ?? [],
-        // Filter out legacy empty rows + normalize เป็น ChassisRow กลาง
+        // Filter out legacy empty rows from old "+ Add Chassis" flow
         chassis_list: (existing.chassis_list ?? []).filter((c: any) => c.chassis_no?.trim()).map(normalizeChassis),
       });
     }
   }, [existing]);
-
 
   // Effective rate from first rate card
   const effRate = useMemo(() => {
@@ -176,8 +171,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
   // Floating base rate ดึงจาก Interest Rate master (ตาม finance institution)
   const baseRateLookup = useBaseRateLookup(form.finance_institution);
 
-  // Schedule rows
-  // แก้ตารางเอง — ดอก/เงินต้นคงเหลือ รายงวด ให้ตรงใบธนาคาร (migration 0130)
+  // แก้ตารางเอง (แบบ Loan) — ดอก/เงินต้นคงเหลือ รายงวด ให้ตรงใบธนาคาร
   const scheduleManual = !!(form as any).schedule_manual;
   const setOverride = (period: number, field: 'interest' | 'principalBalance', v: number) => {
     setForm((f) => {
@@ -196,9 +190,17 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     });
   };
 
+  // Schedule rows
   const schedule = useMemo(
-    () => buildPNSchedule(form.amount, form.rate_cards as RateCard[], form.transaction_date, form.maturity_date ?? form.transaction_date, scheduleManual ? ((form as any).schedule_overrides ?? []) : undefined),
-    [form.amount, effRate, form.transaction_date, form.maturity_date],
+    // ไม่มี rate card (เช่น ที่ import มา ใส่แค่ effective_rate) → ใช้ effRate เป็นอัตราเดียว · คงฟีเจอร์แก้ตารางเอง (scheduleManual)
+    () => buildPNSchedule(
+      form.amount,
+      form.rate_cards.length ? (form.rate_cards as RateCard[]) : effRate,
+      form.transaction_date,
+      form.maturity_date ?? form.transaction_date,
+      scheduleManual ? ((form as any).schedule_overrides ?? []) : undefined,
+    ),
+    [form.amount, effRate, form.rate_cards, form.transaction_date, form.maturity_date, scheduleManual, (form as any).schedule_overrides],
   );
 
   const totals = useMemo(() => {
@@ -353,9 +355,8 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
           { account_code: intExp.code, account_name: intExp.name, cr: amt, description: 'Reverse interest expense' },
         ],
       });
-      // ต้องตั้ง is_reversal = true "ก่อน" post — ใบกลับรายการใช้ source งวดเดียวกับใบตั้งค้าง
-      // ถ้า post ทั้งที่ is_reversal ยัง false จะชนกับใบตั้งค้างใน unique index uq_je_source_once
-      // (ดัชนีคิดเฉพาะ Posted + ไม่ใช่ใบกลับรายการ) → post ล้มเหลว ใบตั้งค้างค้าง ปุ่มไม่อัปเดต
+      // ตั้ง is_reversal=true "ก่อน" post — ไม่งั้นชน unique index uq_je_source_once
+      //   (1 ใบ Posted ที่ is_reversal=false ต่อ source+period) · ใบ accrued กินสิทธิ์ไปแล้ว → reversal จะค้าง Draft
       await supabase.from('journal_entries').update({ is_reversal: true }).eq('id', reversal.id);
       await postJE(reversal.id, 'user');
       return accrued.je_number;
@@ -382,7 +383,8 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // Per MoM Day 1: "ยอด PN = ผลรวมราคารถทุกคันใต้สัญญา" — Option C: AMOUNT is ceiling, Σ chassis ≤ AMOUNT
   const pnChassisSum = useMemo(
-    () => (form.chassis_list ?? []).reduce((s, c) => s + (c.amount || 0), 0),
+    // ยอด PN = Σ ยอดเบิกของรถทุกคัน (cap 100% → amount = ราคาเต็ม) · ข้ามคันที่คืนแล้ว
+    () => (form.chassis_list ?? []).reduce((s, c) => s + (c.status !== 'Returned' ? (c.amount || 0) : 0), 0),
     [form.chassis_list],
   );
 
@@ -411,23 +413,11 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (!form.amount || form.amount <= 0) {
         throw new Error('จำนวนเงินต้องมากกว่า 0 — กรอกช่อง AMOUNT ก่อนบันทึก');
       }
+      // วันทำรายการต้องอยู่ในช่วงที่ CA และ MA ครอบคลุม — ถ้าหลุดกรอบ บล็อก (helper กลาง)
+      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       // PN-13: ธนาคาร + สกุลเงิน ต้องตรงกับวงเงินที่เลือก — ถ้าไม่ตรง เตือน (ไม่ block · บันทึกต่อได้)
-      if (form.ca_id && (form.finance_institution || form.currency)) {
-        const { data: ca } = await supabase
-          .from('credit_agreements').select('finance_institution, currency').eq('id', form.ca_id).maybeSingle();
-        if (ca?.finance_institution && form.finance_institution && ca.finance_institution !== form.finance_institution) {
-          toast.warning(
-            `ธนาคาร (${form.finance_institution}) ไม่ตรงกับวงเงินที่เลือก (วงเงินเป็นของ ${ca.finance_institution}) — บันทึกต่อได้`,
-            { duration: 6000 },
-          );
-        }
-        if (ca?.currency && form.currency && ca.currency !== form.currency) {
-          toast.warning(
-            `สกุลเงิน (${form.currency}) ไม่ตรงกับวงเงินที่เลือก (วงเงินเป็น ${ca.currency}) — บันทึกต่อได้`,
-            { duration: 6000 },
-          );
-        }
-      }
+      // ใช้ helper กลาง caMismatchWarnings (ใช้ร่วมทุกโมดูลธุรกรรม · MoM 30 ก.ย. §4)
+      for (const w of await caMismatchWarnings(form)) toast.warning(w, { duration: 6000 });
       // Option C (MoM Day 1): Σ chassis.cost ต้อง ≤ AMOUNT (เพดาน)
       if (pnChassisSum > 0 && (form.amount ?? 0) > 0 && pnChassisSum > (form.amount ?? 0)) {
         throw new Error(`Σ Chassis (${pnChassisSum.toLocaleString()}) เกินเพดาน AMOUNT (${(form.amount ?? 0).toLocaleString()}) — ลด Chassis หรือเพิ่ม AMOUNT`);
@@ -462,16 +452,16 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (pnPlaceholders.length > 0) {
         toast.info(`📝 ใส่ chassis '000' ให้ ${pnPlaceholders.length} แถว · กลับมาแก้ภายหลังเมื่อรถมาถึง`, { duration: 5000 });
       }
-      await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'promissory_notes', id });
-      // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
+      // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ (กัน auto-link ผิดตอน import)
       await assertBankRefUnique(form.bank_ref, { table: 'promissory_notes', id });
-      const payload: any = {
+      const payload = {
         ...toDbPayload(form),
         effective_rate: effRate,
         updated_by: userLabel,
       };
-      if (!(form as any).schedule_manual) { delete payload.schedule_manual; delete payload.schedule_overrides; }
+      // แก้ตารางเอง: ส่งเข้า DB เฉพาะเมื่อเปิดใช้ (กันพังก่อนรัน migration 0130)
+      if (!(form as any).schedule_manual) { delete (payload as any).schedule_manual; delete (payload as any).schedule_overrides; }
       if (mode === 'new') {
         const nm = (form.name ?? '').trim() || await nextRunningNo(RUNNING_PREFIX.pn);
         const { data, error } = await supabase.from('promissory_notes').insert({ ...payload, name: nm, created_by: userLabel }).select().single();
@@ -500,9 +490,12 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (id) return id;
     const pnNo = (form.pn_number ?? '').trim() || `DRAFT-${Date.now()}`;
     const name = (form.name ?? '').trim() || pnNo;
+    const draftPayload: any = { ...toDbPayload(form), pn_number: pnNo, name, status: 'Draft', effective_rate: effRate };
+    // กันพังก่อนรัน migration 0130 — ไม่ส่ง column ใหม่ตอนยังไม่ได้เปิดแก้ตาราง
+    if (!(form as any).schedule_manual) { delete draftPayload.schedule_manual; delete draftPayload.schedule_overrides; }
     const { data, error } = await supabase
       .from('promissory_notes')
-      .insert({ ...(() => { const pl: any = toDbPayload(form); delete pl.schedule_manual; delete pl.schedule_overrides; return pl; })(), pn_number: pnNo, name, status: 'Draft', effective_rate: effRate })
+      .insert(draftPayload)
       .select()
       .single();
     if (error) throw error;
@@ -670,15 +663,20 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
               )}
             </div>
           )}
+          {/* แก้ตารางเอง (แบบ Loan) — ปรับดอก/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร */}
           <label className="flex items-center gap-2 text-sm mb-3 w-fit">
-            <input type="checkbox" checked={scheduleManual} disabled={viewOnly}
-              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))} />
-            <span className="text-red-600 font-medium">แก้ตารางเอง (Interest Paid / Principal Bal. / Interest Bal.)</span>
+            <input
+              type="checkbox"
+              checked={scheduleManual}
+              disabled={viewOnly}
+              onChange={(e) => setForm((f) => ({ ...f, schedule_manual: e.target.checked } as any))}
+            />
+            <span className="text-red-600 font-medium">แก้ตารางเอง (Interest Paid / Principal Bal. / Interest Bal.) — เพิ่มใหม่</span>
           </label>
           {scheduleManual && (
             <div className="flex items-start gap-2 mb-2">
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 flex-1">
-                พิมพ์ทับได้: ดอกต่องวด · เงินต้นคงเหลือ · ดอกคงเหลือ (ถอดกลับเป็นดอกงวดนั้น) · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
+                พิมพ์ทับได้: ดอกต่องวด (Interest Paid) · เงินต้นคงเหลือ (Principal Bal.) · ดอกคงเหลือ (Interest Bal. → ถอดกลับเป็นดอกงวดนั้น) · งวดสุดท้ายระบบปิดยอดให้อัตโนมัติ
               </p>
               {(() => {
                 const clearable = ((form as any).schedule_overrides ?? []).some((o: any) => !pnAccruedPeriods?.get(o.period));
@@ -714,11 +712,13 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <tr key={p.period}>
                   <td className="text-right tabular-nums">{p.period}</td>
                   <td>{fmtDate(p.startDate)}</td>
-                  <td>{p.period === 0 ? fmtDate(p.endDate) : fmtDate(p.endDate)}</td>
+                  {/* MoM 30Sep2026: End Date = ขอบงวด − 1 วัน (เริ่ม 15 → สิ้นสุด 14) · แดง = ปรับใหม่ */}
+                  <td className={p.period === 0 ? '' : 'text-red-600'}>{p.period === 0 ? fmtDate(p.endDate) : fmtDate(p.coverageEndDate)}</td>
                   <td className="text-right tabular-nums">{p.days || '—'}</td>
                   <td className="text-right tabular-nums">{p.rate ? p.rate.toFixed(2) : '—'}</td>
                   {scheduleManual && p.period > 0 && !pnAccruedPeriods?.get(p.period) ? (
                     <>
+                      {/* แก้ตารางเอง: ดอก/เงินต้นคงเหลือ/ดอกคงเหลือ · Interest Bal. ถอดกลับเป็นดอกงวดนั้น · งวดที่ลง JE แล้วล็อก */}
                       <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(p.interestPaid)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', v)} /></td>
                       <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(p.principalBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'principalBalance', v)} /></td>
                       <td className="text-right tabular-nums"><NumInput className={SCHED_EDIT_CLS} value={round2(p.interestBalance)} decimals={2} onChange={(v: number) => setOverride(p.period, 'interest', round2((p.interestBalance + p.interestPaid) - v))} /></td>
@@ -1113,8 +1113,16 @@ function PrimaryInfoSection({
         .select('id, ca_name, finance_institution, subsidiary, start_date, end_date')
         .order('ca_name');
       if (error) return [];
+      const mapped = (data ?? []).map((c: any) => ({
+        id: c.id as string,
+        ca_name: c.ca_name as string,
+        finance_institution: (c.finance_institution ?? null) as string | null,
+        subsidiary: (c.subsidiary ?? null) as string | null,
+        start_date: (c.start_date ?? null) as string | null,
+        end_date: (c.end_date ?? null) as string | null,
+      }));
       // เห็นเฉพาะวงเงินของบริษัทที่ตัวเองดูแล
-      return filterCaOptions(scope, (data ?? []) as { id: string; ca_name: string; finance_institution: string | null; subsidiary: string | null }[]);
+      return filterCaOptions(scope, mapped);
     },
   });
 
@@ -1154,7 +1162,7 @@ function PrimaryInfoSection({
                   <FieldLabel required>FINANCE INSTITUTION</FieldLabel>
             <SearchableSelect
               value={form.finance_institution}
-              onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value }))}
+              onChange={(e) => setForm((f) => ({ ...f, finance_institution: e.target.value, ca_id: caIdAfterBankChange(caList, e.target.value, f.ca_id) }))}
             >
               <option value="">— เลือกสถาบันการเงิน —</option>
                 {bankCodes.map((x) => (
@@ -1177,13 +1185,13 @@ function PrimaryInfoSection({
               onChange={async (e) => { const caId = e.target.value || null; setForm((f) => ({ ...f, ca_id: caId })); if (caId) { const cc = await fetchCaCards(caId); setForm((f) => ({ ...f, ...caInheritPatch(f, cc) })); } }}
             >
               <option value="">— เลือก —</option>
+              {/* กรอง CA ตามธนาคารที่เลือก + ต้องครอบคลุมวันทำรายการ (helper กลาง) · คง CA ที่เลือกไว้เสมอ */}
               {filterCaByDate(filterCaByBank(caList, form.finance_institution, form.ca_id), form.transaction_date, form.ca_id).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.ca_name}
                 </option>
               ))}
             </SearchableSelect>
-            <CaDateCoverageNote ca={(caList).find((c:any)=>c.id===form.ca_id)} txDate={form.transaction_date} />
             {caList.length === 0 && (
               <p className="text-[10px] text-muted italic mt-0.5">
                 ยังไม่มีวงเงินที่อนุมัติแล้วให้เลือก — สร้างวงเงินก่อน
@@ -1197,15 +1205,15 @@ function PrimaryInfoSection({
             <Input readOnly value={form.name} placeholder="auto — running no. (สร้างเมื่อ Save)" className="bg-gray-50 text-muted" />
           </div>
           <div>
-            <FieldLabel required tipKey="P/N NUMBER">P/N NUMBER</FieldLabel>
+            <FieldLabel required tipKey="P/N NUMBER" className="text-red-600">P/N NUMBER</FieldLabel>
             <Input
               value={form.pn_number ?? ''}
               onChange={(e) => setForm((f) => ({ ...f, pn_number: e.target.value || null }))}
               placeholder="P112245679"
             />
           </div>
-          <BankReferenceField value={form.bank_ref} onChange={(v) => setForm((f) => ({ ...f, bank_ref: v || null }))} />
-          {/* PO ย้ายไปอยู่ในแท็บ Chassis (นำเข้า PO ต่อคัน) — ไม่แสดงซ้ำที่ Primary */}
+          <BankReferenceField value={form.bank_ref} onChange={(v) => setForm((f) => ({ ...f, bank_ref: v }))} />
+          {/* PO ย้ายไปอยู่ที่แท็บ Chassis แล้ว (Multi-PO · MoM 30 ก.ย. บ.1517) — ไม่มี PO เดี่ยวใน Primary อีก */}
           <div>
             <FieldLabel required>TRANSACTION DATE</FieldLabel>
             <Input
