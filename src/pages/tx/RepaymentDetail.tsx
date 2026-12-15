@@ -636,6 +636,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
               contract_label: r.contract_label ?? '',
               category: r.category as LineCategory,
               amount: r.amount,
+              period: (r as any).period ?? null,   // คืนค่างวดที่เลือกไว้ — mig 0176
             }))
           : [newLine()],
       );
@@ -876,15 +877,18 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         contract_label: l.contract_label || null,
         category: l.category,
         amount: round2(l.amount),
+        period: l.period ?? null,   // งวดที่ดึงจากตาราง (NULL = กรอกเอง) — mig 0176
         sort_order: i,
       }));
     if (rows.length) {
       const { error } = await supabase.from('repayment_lines').insert(rows);
       if (error) {
-        // ฐานข้อมูลที่ยังไม่ได้เพิ่มช่องรหัสประเภทวงเงิน — ถอยไปเขียนเฉพาะช่องข้อความเดิม
-        const missingCol = /facility_type_id/i.test(String(error.message ?? ''));
+        // ฐานข้อมูลที่ยังไม่ได้เพิ่มคอลัมน์ใหม่ (facility_type_id · mig 0173 / period · mig 0176)
+        // — ถอยไปเขียนเฉพาะคอลัมน์เดิมที่มีแน่ ๆ
+        const msg = String(error.message ?? '');
+        const missingCol = /facility_type_id|\bperiod\b/i.test(msg);
         if (!missingCol) throw error;
-        const legacyRows = rows.map(({ facility_type_id: _ignored, ...rest }) => rest);
+        const legacyRows = rows.map(({ facility_type_id: _ft, period: _p, ...rest }) => rest);
         const retry = await supabase.from('repayment_lines').insert(legacyRows);
         if (retry.error) throw retry.error;
       }
