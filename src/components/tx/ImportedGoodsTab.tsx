@@ -131,19 +131,17 @@ export function ImportedGoodsTab({
 
   return (
     <div>
-      <div className="mb-3 flex justify-between items-center gap-3">
-        <p className="text-[11px] text-muted italic">
-          📌 รายการสินค้านำเข้าดึงจากระบบจัดซื้อ (ใบแจ้งหนี้ผู้ขาย + ใบตราส่ง) ·
-          ใบกำกับ 1 ใบผูกได้กับสัญญาเดียวเท่านั้น · เลือกได้เฉพาะสกุล <strong>{currency}</strong> ให้ตรงกับสัญญา
-        </p>
+      <div className="mb-3 flex justify-end items-center gap-3">
         {!ro && (
           <div className="flex gap-2 shrink-0">
             <Button onClick={addBlank} title="เพิ่มแถวเปล่าแล้วกรอกเอง">
               <Plus className="w-4 h-4" /> เพิ่มแถวเอง
             </Button>
+            {/* ซ่อนชั่วคราว — รอระบบจัดซื้อ (lookup สินค้านำเข้า) พร้อมใช้งาน
             <Button variant="primary" onClick={() => setLookupOpen(true)}>
               🔍 ค้นหาสินค้านำเข้า
             </Button>
+            */}
           </div>
         )}
       </div>
@@ -163,7 +161,7 @@ export function ImportedGoodsTab({
             {goods.length === 0 && (
               <tr>
                 <td colSpan={colCount} className="text-center text-muted py-6 italic">
-                  ยังไม่มีสินค้านำเข้า — กด <strong>🔍 ค้นหาสินค้านำเข้า</strong> หรือ <strong>เพิ่มแถวเอง</strong>
+                  ยังไม่มีสินค้านำเข้า — กด <strong>เพิ่มแถวเอง</strong>
                 </td>
               </tr>
             )}
