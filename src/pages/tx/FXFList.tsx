@@ -446,7 +446,7 @@ function MonthlyValuationDialog({
                     <TableCell>FXF</TableCell>
                     <TableCell>CCY</TableCell>
                     <TableCell align="right">Notional</TableCell>
-                    <TableCell align="right">Contract Rate</TableCell>
+                    <TableCell align="right">Forward Rate</TableCell>
                     <TableCell align="right">Rate เดิม</TableCell>
                     <TableCell align="right">NetSuite</TableCell>
                     <TableCell align="center">Replace</TableCell>
