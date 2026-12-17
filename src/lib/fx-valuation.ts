@@ -101,7 +101,9 @@ export async function findActiveForValuation(asOfDate: string): Promise<FXForwar
     .from('fx_forwards')
     .select('*')
     .eq('status', 'Active')
-    .gte('value_date', asOfDate)
+    // ใช้ > (ไม่รวมเท่ากับ) — สัญญาที่ครบกำหนดส่งมอบ "ตรงวันตีราคาพอดี" ถือว่า realized วันนั้น
+    // ไม่ใช่ position ที่เปิดอยู่ จึงไม่เอามา MTM (กันซ้ำกับใบ settle/จัดประเภทผิดเป็น unrealized)
+    .gt('value_date', asOfDate)
     .order('fxf_no');
   if (error) throw error;
   return (data ?? []) as FXForward[];
