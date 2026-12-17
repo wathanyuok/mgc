@@ -5,12 +5,43 @@
 // ยอดอิงตารางผ่อน · payment_method มาจากสัญญา (ตั้งไว้ตอนทำ transaction)
 // =====================================================================
 import { supabase } from './supabase';
+import { principalGLFor, ACCRUED_INTEREST_GL } from './repayment-gl';
+// บัญชีคงที่สำหรับ AP ตั้งหนี้
+const FEE_GL = '5511101';        // ค่าธรรมเนียมธนาคาร
+const INPUT_VAT_GL = '1191201';  // ภาษีซื้อ
+
+export interface ApBillLine { account_code: string; account_name: string; dr?: number; cr?: number; memo: string; }
+
+/** คู่บัญชีตั้งหนี้ AP — ใช้ร่วมกันทั้ง preview บนจอ และสร้าง payload ตอนส่ง NetSuite
+ *  Dr = exp_account แยกตาม category (เงินต้น/ดอก/fee/vat) · Cr = เจ้าหนี้ (ผลรวม)
+ *  ดอกเบี้ยใช้ 2197109 (reclass ดอกค้าง → AP) · LC ใช้เจ้าหนี้ต่างประเทศ 2121206 */
+export function apBillJELines(bill: {
+  facility_code: string; principal?: number; interest?: number; fee?: number; vat?: number; amount?: number; period?: number;
+}): ApBillLine[] {
+  const principalGL = principalGLFor(bill.facility_code);
+  const ap = bill.facility_code === 'LC'
+    ? { code: '2121206', name: 'เจ้าหนี้การค้าต่างประเทศ-Non RPT' }
+    : { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' };
+  const dr = ([
+    { account_code: principalGL.code,         account_name: principalGL.name,          dr: Number(bill.principal ?? 0), memo: 'เงินต้น' },
+    { account_code: ACCRUED_INTEREST_GL.code, account_name: ACCRUED_INTEREST_GL.name,   dr: Number(bill.interest ?? 0),  memo: 'ดอกเบี้ย (ล้างดอกค้าง)' },
+    { account_code: FEE_GL,                   account_name: 'ค่าธรรมเนียมธนาคาร',       dr: Number(bill.fee ?? 0),       memo: 'ค่าธรรมเนียม' },
+    { account_code: INPUT_VAT_GL,             account_name: 'ภาษีซื้อ',                 dr: Number(bill.vat ?? 0),       memo: 'ภาษีซื้อ' },
+  ] as ApBillLine[]).filter((l) => (l.dr ?? 0) > 0.005);
+  if (dr.length === 0) dr.push({ account_code: principalGL.code, account_name: principalGL.name, dr: Number(bill.amount ?? 0), memo: `งวด ${bill.period ?? ''}` });
+  const total = Math.round(dr.reduce((s, l) => s + (l.dr ?? 0), 0) * 100) / 100;
+  return [...dr, { account_code: ap.code, account_name: ap.name, cr: total, memo: 'เจ้าหนี้' }];
+}
 
 // facility code → ตารางสัญญา (เฉพาะโมดูลที่มีตารางผ่อน · OD เป็น revolving ไม่มีงวด)
 const CODE_TABLE: Record<string, string> = {
   FP: 'floor_plans', PN: 'promissory_notes', TR: 'trust_receipts',
   LC: 'letters_of_credit', LOAN: 'loans', LEASE: 'leases',
 };
+// ไม่กวาดเข้า AP — HP/Lease/Leasing Other ใช้กลไก lease ของตัวเอง (ดอกรอตัด/จ่ายตรง)
+// settle/จ่ายที่หน้าสัญญาเอง ไม่เข้า pattern ตั้งหนี้-จ่ายคืน
+// + LC: จ่ายผู้รับประโยชน์ที่หน้า LC เอง (Cr 2121206) ไม่ผ่าน AP Vendor Bill
+const AP_SKIP_CODES = new Set(['HP', 'LEASE', 'LEASE_OTHER', 'LeaseOther', 'LC']);
 
 export interface VendorBillRow {
   schedule_id: string;
@@ -56,6 +87,7 @@ export async function sweepDueSchedules(from: string, to: string): Promise<Vendo
   const byTable: Record<string, Set<string>> = {};
   for (const r of rows) {
     const code = r.facility_types?.code;
+    if (AP_SKIP_CODES.has(code)) continue;   // HP/Lease ไม่เข้า AP
     const table = CODE_TABLE[code];
     if (table) (byTable[table] ??= new Set()).add(r.facility_id);
   }
@@ -73,7 +105,8 @@ export async function sweepDueSchedules(from: string, to: string): Promise<Vendo
   const OPEN_STATUS = new Set(['Active', 'Approved']);
 
   return rows
-    .filter((r) => CODE_TABLE[r.facility_types?.code] && OPEN_STATUS.has(stMap.get(r.facility_id) ?? ''))
+    .filter((r) => !AP_SKIP_CODES.has(r.facility_types?.code)
+      && CODE_TABLE[r.facility_types?.code] && OPEN_STATUS.has(stMap.get(r.facility_id) ?? ''))
     .map((r) => ({
       schedule_id: r.id,
       facility_type_id: r.facility_type_id,
@@ -222,6 +255,12 @@ export async function pushVendorBillToNetSuite(id: string): Promise<{ netsuite_a
   if (error) throw error;
   if (bill.status === 'cancelled') throw new Error('ใบนี้ถูกยกเลิกแล้ว');
 
+  // คู่บัญชีตั้งหนี้ (F13): line[] = Dr (exp_account) · header account = Cr เจ้าหนี้
+  //   สร้างจาก apBillJELines (ตัวเดียวกับที่ preview บนจอ) → NetSuite ประกอบ Dr/Cr เอง
+  const je = apBillJELines(bill);
+  const crLine = je.find((l) => l.cr != null)!;
+  const line = je.filter((l) => l.dr != null).map((l) => ({ exp_account: l.account_code, amount: l.dr!, memo: l.memo }));
+
   const payload = {
     externalid: `AVB-${bill.bill_no ?? id.slice(0, 8)}`,
     refnumber: bill.contract_no ?? bill.bill_no,
@@ -229,8 +268,9 @@ export async function pushVendorBillToNetSuite(id: string): Promise<{ netsuite_a
     duedate: bill.due_date,
     memo: `AP Vendor Bill ${bill.facility_code} ${bill.contract_no ?? ''} งวด ${bill.period}`,
     amount: bill.amount,
+    account: crLine.account_code,          // header = Cr เจ้าหนี้
     payment_method: bill.payment_method,   // bank_statement | cheque
-    line: [{ amount: bill.amount, memo: `งวด ${bill.period}` }],
+    line,                                  // Dr แต่ละ exp_account
   };
 
   // STUB — ยังไม่ยิง NetSuite จริง

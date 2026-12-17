@@ -3,11 +3,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Send, Search, FileText } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { Button, Card, CardContent, Input, Select, Badge } from '@/components/ui';
+import { Button, Card, CardContent, Input, Select, Badge, Modal } from '@/components/ui';
 import { fmtMoney, fmtDate } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import {
-  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, type VendorBill,
+  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, apBillJELines, type VendorBill,
 } from '@/lib/ap-vendor-bill';
 import { usePaymentMethods } from '@/lib/payment-methods';
 
@@ -47,6 +47,7 @@ export function ApVendorBillList() {
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [preview, setPreview] = useState<VendorBill | null>(null);   // ใบที่กำลังดูคู่บัญชี
 
   const { data: bills = [], isLoading } = useQuery({
     queryKey: ['avb-list'],
@@ -310,6 +311,7 @@ export function ApVendorBillList() {
                     <th className="text-right">Fee</th>
                     <th className="text-right">VAT</th>
                     <th>วิธีจ่าย</th>
+                    <th>คู่บัญชี</th>
                     <th>สถานะ</th>
                     <th>NetSuite AP</th>
                   </tr>
@@ -342,6 +344,12 @@ export function ApVendorBillList() {
                         )}
                       </td>
                       <td>
+                        <button type="button" onClick={() => setPreview(b)} title="ดูคู่บัญชีที่จะส่ง"
+                          className="inline-flex items-center gap-1 text-xs text-brand hover:underline">
+                          <FileText className="w-3.5 h-3.5" /> ดู
+                        </button>
+                      </td>
+                      <td>
                         {b.status === 'draft' && b.sync_status === 'failed'
                           ? <Badge variant="danger" title={(b as any).sync_error ?? ''}>⚠ ส่งไม่สำเร็จ</Badge>
                           : <Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status}</Badge>}
@@ -369,6 +377,47 @@ export function ApVendorBillList() {
       <p className="text-[11px] text-muted italic mt-2">
         <FileText className="w-3 h-3 inline" /> ยอดอิงตารางผ่อน · วิธีจ่าย (Bank Statement/Cheque) มาจากสัญญา แก้ได้ที่นี่ก่อนส่ง · การส่งยังเป็นตัวจำลอง (stub)
       </p>
+
+      {/* Preview คู่บัญชี ที่จะส่งไป NetSuite (read-only · คำนวณต่อใบ) */}
+      <Modal open={!!preview} onClose={() => setPreview(null)}
+        title={`คู่บัญชีตั้งหนี้ — ${preview?.bill_no ?? ''} (${preview ? subType(preview) : ''} · งวด ${preview?.period ?? ''})`}>
+        {preview && (() => {
+          const je = apBillJELines(preview);
+          const drs = je.filter((l) => l.dr != null);
+          const cr = je.find((l) => l.cr != null);
+          return (
+            <div className="space-y-3">
+              <p className="text-xs text-muted">ตั้งหนี้ (AP Vendor Bill) → NetSuite ลง Dr/Cr · line = Dr · header = Cr เจ้าหนี้</p>
+              <table className="table-base text-sm w-full">
+                <thead>
+                  <tr><th className="text-left">บัญชี</th><th className="text-right">เดบิต</th><th className="text-right">เครดิต</th></tr>
+                </thead>
+                <tbody>
+                  {drs.map((l, i) => (
+                    <tr key={i}>
+                      <td>{l.account_code} {l.account_name} <span className="text-muted">— {l.memo}</span></td>
+                      <td className="text-right tabular-nums">{fmtMoney(l.dr!)}</td>
+                      <td></td>
+                    </tr>
+                  ))}
+                  {cr && (
+                    <tr className="border-t border-line">
+                      <td>{cr.account_code} {cr.account_name} <span className="text-muted">— {cr.memo}</span></td>
+                      <td></td>
+                      <td className="text-right tabular-nums">{fmtMoney(cr.cr!)}</td>
+                    </tr>
+                  )}
+                  <tr className="font-semibold">
+                    <td className="text-right">รวม</td>
+                    <td className="text-right tabular-nums">{fmtMoney(drs.reduce((s, l) => s + (l.dr ?? 0), 0))}</td>
+                    <td className="text-right tabular-nums">{fmtMoney(cr?.cr ?? 0)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }

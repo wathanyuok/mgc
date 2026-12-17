@@ -10,6 +10,7 @@ import { createJE, postJE } from '@/lib/je';
 import { facilitiesMissingDrawdown } from '@/lib/drawdown-guard';
 import {
   principalGLFor, accruedSourceTypeFor, ACCRUED_INTEREST_GL, interestExpenseGLFor,
+  repaymentPayableFor, isPayableClearFacility,
 } from '@/lib/repayment-gl';
 import {
   type Repayment,
@@ -48,7 +49,12 @@ const CATEGORY_LABEL: Record<LineCategory, string> = {
 // เดิมใช้รายการกลางซึ่งมีทั้ง LG และ BG ทั้งที่ระบบเก็บเป็นค่าเดียวกัน
 // (BG ถูกแปลงเป็น LG ก่อนบันทึกเสมอ) เลือกอันไหนก็ได้ผลเหมือนกัน — สับสนเปล่าๆ
 // และตกเลตเตอร์ออฟเครดิตไปทั้งที่มีโมดูลอยู่จริง
-const RP_FACILITY_TYPES = ['PN', 'LG', 'LC', 'FP', 'OD', 'TR', 'FXF', 'Loan', 'Lease', 'HP'] as const;
+// FXF/LG/LC เอาออกจาก dropdown — settle ที่หน้าตัวเอง ไม่มีเงินต้น/ดอกให้ชำระผ่าน Repayment:
+//   FXF  → ส่งมอบ/Settle ที่หน้า FXF (FX gain/loss)
+//   LG/BG → ค่าธรรมเนียมจ่ายล่วงหน้า (1191405) ที่หน้า LG · ปิดด้วยหมดอายุ/ยกเลิก ไม่ใช่จ่ายครบ
+//   LC   → จ่ายผู้รับประโยชน์ (Dr 2121206) ที่หน้า LC (อยู่ใน AP_SKIP อยู่แล้ว)
+// map ด้านล่างคงไว้เผื่อใบเก่าที่เคยผูกไว้แสดงผลได้
+const RP_FACILITY_TYPES = ['PN', 'TR', 'FP', 'OD', 'Loan', 'HP', 'Lease'] as const;
 
 // facility_types.code ในฐานข้อมูลเป็นตัวพิมพ์ใหญ่ (LEASE/LOAN) แต่ทุก map ในไฟล์นี้
 // (PAYOFF_RULE/FACILITY_TABLE/SCHEDULE_CODE/ตัวกรอง mode) ใช้ค่าจาก dropdown (Lease/Loan)
@@ -965,15 +971,33 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
    */
   const buildJELines = (clearableAccrued: number) => {
     const out: { account_code: string; account_name: string; dr?: number; cr?: number; description: string }[] = [];
+    const total = round2(totals.total);
+    if (total <= 0.005) return out;
 
-    // เงินต้น — ล้างบัญชีหนี้สินตัวเดียวกับที่ตั้งไว้ตอนเบิกของสัญญาชนิดนั้น
+    const creditGL = CHANNEL_GL[header.channel] ?? CHANNEL_GL['Bank Statement'];
+
+    // ─────────────────────────────────────────────────────────────────────
+    // สาย A (แบบ B) — สัญญาที่ "ตั้งหนี้" เป็นเจ้าหนี้ก้อนเดียวไว้ขั้นก่อน
+    //   PN/TR/FP/Loan → 2121106 (จาก AP Vendor Bill) · HP → 2129102 (จ่ายรายงวดที่หน้า HP)
+    //   ขั้นนี้แค่ Dr เจ้าหนี้ / Cr ธนาคาร
+    // ─────────────────────────────────────────────────────────────────────
+    if (isPayableClearFacility(header.facility_type)) {
+      const payable = repaymentPayableFor(header.facility_type);
+      out.push({ account_code: payable.code, account_name: payable.name, dr: total, description: 'ล้างเจ้าหนี้' });
+      out.push({ account_code: creditGL.code, account_name: creditGL.name, cr: total, description: `จ่ายชำระ (${header.channel})` });
+      return out;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // สาย B — สัญญาที่ไม่มีขั้นตั้งหนี้ (OD เงินต้นตรง · Lease direct debit)
+    //   ลงแยก category ตรงกับบัญชีที่หน้าสัญญาใช้ (เหมือนตอนเบิก)
+    //   เงินต้น → principalGLFor (OD 2142101 · Lease 2322104)
+    //   ดอกเบี้ย → ล้างดอกค้าง (≤ accrued) · ส่วนเกิน = ดอกเบี้ยจ่าย (Lease ไม่มี accrued → ลงดอกเบี้ยจ่าย 5513104)
+    // ─────────────────────────────────────────────────────────────────────
     if (round2(totals.Principal) > 0.005) {
       const gl = principalGLFor(header.facility_type);
       out.push({ account_code: gl.code, account_name: gl.name, dr: round2(totals.Principal), description: 'จ่ายคืนเงินต้น' });
     }
-    // ดอกเบี้ย — แยก 2 ส่วน (กฎ "ล้างได้ไม่เกินยอดค้างจ่ายจริง")
-    //   • ส่วนที่ ≤ ยอด accrued ค้างอยู่ → Dr 2197109 ล้างดอกเบี้ยค้างจ่าย
-    //   • ส่วนเกิน (งวดที่ยังไม่เคยตั้งค้างจ่าย) → Dr 5512110 ดอกเบี้ยจ่าย (รับรู้ตอนจ่าย)
     const totalInt = round2(totals.Interest);
     if (totalInt > 0.005) {
       const clear = Math.min(totalInt, round2(Math.max(0, clearableAccrued)));
@@ -994,13 +1018,7 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
         });
       }
     }
-    // ไม่มีบรรทัดภาษีในใบสำคัญนี้ — ภาษีมูลค่าเพิ่มลงที่โมดูลสัญญาเช่าไปแล้ว
-    // (ลงซ้ำที่นี่จะกลายเป็นบันทึกภาษีซ้ำ 2 รอบ) ส่วนภาษีหัก ณ ที่จ่ายหักที่ระบบเจ้าหนี้ปลายทาง
-    const creditGL = CHANNEL_GL[header.channel] ?? CHANNEL_GL['Bank Statement'];
-    out.push({
-      account_code: creditGL.code, account_name: creditGL.name,
-      cr: round2(totals.total), description: `จ่ายชำระ (${header.channel})`,
-    });
+    out.push({ account_code: creditGL.code, account_name: creditGL.name, cr: total, description: `จ่ายชำระ (${header.channel})` });
     return out;
   };
 

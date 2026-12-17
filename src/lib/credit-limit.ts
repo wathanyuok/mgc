@@ -280,3 +280,22 @@ export async function assertWithinCreditLine(
     );
   }
 }
+
+/**
+ * ตรวจวงเงินตอน Roll Over / Modify — ใช้ร่วมกันทุกโมดูลที่มีการต่อสัญญา (PN/TR/FP/OD/Loan/Lease)
+ *
+ * เงินต้นใหม่ (เงินต้นเดิม + ดอกที่ทบเข้าต้น ถ้ามี) ต้องไม่เกินวงเงินคงเหลือของ CA
+ *   • ต้อง exclude "ใบเดิม" ออกจากยอดใช้เสมอ เพราะ rollover = แทนที่ใบเดิมด้วยใบใหม่ (ไม่ใช่เบิกเพิ่มทับใบเดิม)
+ *     ถ้าไม่ exclude จะนับทั้งใบเดิม+ใบใหม่ → วงเงินเต็มทันทีแม้กรณีปกติ
+ *   • เต็มวงเงินแล้วทบดอกเข้าต้นไม่ได้ → ต้องจ่ายดอกเป็นเงินสด หรือเพิ่มวงเงินที่ MA/CA ก่อน
+ *
+ * เป็น wrapper ของ assertWithinCreditLine เพื่อให้ทุกจุด rollover เรียกแบบเดียวกัน
+ * (ชื่อชัด + การันตีว่า exclude ใบเดิมเสมอ + ข้อความ error เดียวกันทั้งระบบ)
+ */
+export async function assertRolloverWithinCreditLine(
+  caId: string | null | undefined,
+  newPrincipal: number,
+  oldFacility: { table: string; id: string | null | undefined },
+): Promise<void> {
+  await assertWithinCreditLine(caId, newPrincipal, oldFacility);
+}

@@ -24,7 +24,7 @@ import {
 } from '@/types/database';
 import { createJE, postJE, reverseJE } from '@/lib/je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
-import { assertWithinCreditLine } from '@/lib/credit-limit';
+import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { ChassisSubTab } from '@/components/tx/ChassisSubTab';
@@ -1021,7 +1021,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
 
       // สัญญาใหม่ยังกินวงเงินเหมือนเดิม ต้องตรวจก่อน ไม่งั้นต่อสัญญาไปเรื่อยๆ จนเกินวงเงินได้
       // ยกเว้นสัญญาเดิมออกให้ เพราะกำลังจะถูกปิดไปพร้อมกัน
-      await assertWithinCreditLine(form.ca_id, form.amount, { table: 'floor_plans', id });
+      await assertRolloverWithinCreditLine(form.ca_id, form.amount, { table: 'floor_plans', id });
 
       // Create new FP (copy form, override key fields)
       const { id: _i, created_at: _c, updated_at: _u, ...rest } = toDbPayload(form) as any;

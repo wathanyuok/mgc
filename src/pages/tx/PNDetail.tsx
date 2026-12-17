@@ -42,7 +42,7 @@ import { computeStatusLock, canSaveStatusChange, isRecordEditLocked } from '@/li
 import { assertCancelAllowed, skipRequiredForCancel } from '@/lib/cancel-guard';
 import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { ApprovalPanel } from '@/components/tx/ApprovalPanel';
-import { assertWithinCreditLine } from '@/lib/credit-limit';
+import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { checkChassisConflict, classifyConflicts } from '@/lib/chassis-lookup';
 import { useBankCodes } from '@/lib/banks';
@@ -575,6 +575,11 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
 
       const accrued = accruedInterest(form.amount, effRate, form.transaction_date, form.maturity_date);
       const newPrincipal = form.amount + accrued;
+
+      // ตรวจวงเงิน CA — PN ใหม่ที่ทบดอกเข้าต้น (เงินต้นเดิม + ดอกค้าง) ต้องไม่เกินวงเงินคงเหลือ
+      // exclude PN เดิม (id) ออกจากยอดใช้ เพราะ rollover = แทนที่ใบเดิมด้วยใบใหม่ ไม่ใช่เบิกเพิ่มทับใบเดิม
+      // ถ้าเต็มวงเงินอยู่แล้วจะทบดอกไม่ได้ → ต้องจ่ายดอกเป็นเงินสด หรือเพิ่มวงเงินที่ MA/CA ก่อน
+      await assertRolloverWithinCreditLine(form.ca_id, newPrincipal, { table: 'promissory_notes', id });
 
       // 1. Mark old PN as "Roll Over"
       await supabase.from('promissory_notes').update({ status: 'Roll Over' }).eq('id', id);

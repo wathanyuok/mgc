@@ -47,7 +47,7 @@ import { Tabs, type TabDef } from '@/components/tx/Tabs';
 import { RateCards, rateCardDupStartError, effectiveRate, type RateCard } from '@/components/tx/RateCards';
 import { ScheduleFields, StepPaymentTable } from '@/components/tx/ScheduleFields';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
-import { assertWithinCreditLine } from '@/lib/credit-limit';
+import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { AcctCards, type AcctCard } from '@/components/tx/AcctCards';
@@ -960,7 +960,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       // สัญญาเดิมกำลังจะถูกปิด จึงกันไม่ให้ถูกนับซ้ำด้วยการยกเว้นตัวมันเองออกจากยอดใช้ไป
       const newTotal = round2(p.newPrincipal)
         + (accruedOption === 2 && p.discountedAccrued > 0.005 ? p.discountedAccrued : 0);
-      await assertWithinCreditLine(form.ca_id, newTotal, { table: 'loans', id });
+      await assertRolloverWithinCreditLine(form.ca_id, newTotal, { table: 'loans', id });
 
       const cash = glFor('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
       const accr = glFor('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน');

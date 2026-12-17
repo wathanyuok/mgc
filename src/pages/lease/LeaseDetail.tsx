@@ -41,7 +41,7 @@ import { createJE, postJE } from '@/lib/je';
 import { fetchCaCards, covenantBreachWarnings } from '@/lib/ca-inherit';
 import { useAuth, useCurrentUserLabel } from '@/lib/auth';
 import { useReadOnly, ReadOnlyContext } from '@/lib/readonly';
-import { assertWithinCreditLine } from '@/lib/credit-limit';
+import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { AuditFooter } from '@/components/AuditFooter';
 import { computeStatusLock, canSaveStatusChange, isRecordEditLocked } from '@/lib/status-lock';
@@ -1203,6 +1203,8 @@ export function LeaseDetail({
       if (watched.status !== 'Active') throw new Error('Roll Over ทำได้เฉพาะสัญญา Active');
       const balloon = r2(watched.balloon_amount ?? 0);
       if (balloon <= 0) throw new Error('สัญญานี้ไม่มี Balloon — Roll Over ไม่ได้');
+      // สัญญาใหม่ (Balloon = เงินต้นใหม่) ต้องไม่เกินวงเงินคงเหลือ — exclude สัญญาเดิมที่กำลังจะถูกปิด
+      await assertRolloverWithinCreditLine(watched.ca_id, balloon, { table: 'leases', id });
       // 1) ปิดสัญญาเดิม — freeze ตารางผ่อน ณ วันต่อสัญญา (เก็บ balloon เดิมไว้ให้ตรง JE/ประวัติ)
       await supabase.from('leases').update({ status: 'Roll Over', end_date: rolloverDate, schedule_snapshot: hpSchedule as any }).eq('id', id);
       // 2) create new Draft contract — Balloon becomes new principal

@@ -44,9 +44,9 @@ import { ThTip, RowTip } from '@/components/tx/TipHelpers';
 import { RepaymentsReceived } from '@/components/tx/RepaymentsReceived';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
-import { createJE, postJE, reverseJE } from '@/lib/je';
+import { createJE, postJE } from '@/lib/je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
-import { assertWithinCreditLine } from '@/lib/credit-limit';
+import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
 import { buildPNSchedule, totalDays, totalInterest } from '@/lib/pn-schedule';
@@ -520,6 +520,11 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     () => (trJEs ?? []).some((j: any) => j.source_type === 'TR_DRAWDOWN' && j.status === 'Posted' && !j.is_reversal),
     [trJEs],
   );
+  // ใบสำคัญวันเบิกเงินที่ Active — ใช้ลิงก์ไปหน้า JE (reverse ทำที่นั่น · pattern เดียวกับ PN/FP)
+  const drawdownJE = useMemo(
+    () => (trJEs ?? []).find((j: any) => j.source_type === 'TR_DRAWDOWN' && j.status === 'Posted' && !j.is_reversal) ?? null,
+    [trJEs],
+  );
 
   // Bank Statement reconciliation — MoM Day4 §8.1 "ใช้ Import Bank Statement".
   // Show "🏦 Bank Confirmed" badge per TR period once Finance has linked a bank_statement_lines row.
@@ -651,33 +656,9 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     onError: (e: any) => toast.error(e.message),
   });
 
-  const reverseDrawdownJE = useMutation({
-    mutationFn: async () => {
-      // เดิมปุ่มนี้ไม่ตรวจอะไรเลย — กลับรายการใบสำคัญที่ลงไปแล้วได้ทันทีโดยไม่ต้องมีสิทธิ์
-      if (!can('tr', 'approve')) throw new Error('ไม่มีสิทธิ์กลับรายการใบสำคัญของ T/R');
-      if (!id) throw new Error('Save T/R ก่อน');
-      const { data: actives } = await supabase
-        .from('journal_entries')
-        .select('id')
-        .eq('source_type', 'TR_DRAWDOWN')
-        .eq('source_id', id)
-        .eq('status', 'Posted')
-        .eq('is_reversal', false);
-      for (const je of actives ?? []) {
-        await reverseJE(je.id, 'user');
-      }
-      // คืนสถานะกลับเป็นก่อนเบิก — เดิมค้างเป็น Active ทั้งที่ไม่มีใบสำคัญแล้ว
-      // ทำให้กดลงบัญชีใหม่ได้อีกและเกิดใบสำคัญซ้ำ
-      await supabase.from('trust_receipts').update({ status: 'Active' }).eq('id', id);
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tr-je', id] });
-      qc.invalidateQueries({ queryKey: ['je-list'] });
-      qc.invalidateQueries({ queryKey: ['tr', id] });
-      toast.success('กลับรายการใบสำคัญวันเบิกเงินแล้ว');
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
+  // การกลับรายการใบสำคัญวันเบิกเงิน (Reverse) ย้ายไปทำที่หน้า JE ที่เดียว — pattern เดียวกับ PN/FP
+  // (chip "✓ ลงบัญชีวันเบิกเงินแล้ว" บน top bar ลิงก์ไปหน้า JE) · ปุ่ม Post ด้านล่างใช้ hasActiveDrawdownJE
+  // (อิงการมี/ไม่มีใบสำคัญ Active) ตัดสินว่าจะโชว์ปุ่มลงบัญชีใหม่ได้ ไม่ต้องรีเซ็ตสถานะเอง
 
   // ── Post Accrued Interest JE per period ──
   const postPeriodJE = useMutation({
@@ -820,7 +801,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       const newPrincipal = parseFloat((form.amount + accrued).toFixed(2));
 
       // สัญญาใหม่ยังกินวงเงินเหมือนเดิม ต้องตรวจก่อน — ใช้ "ยอดใหม่ (รวมดอกทบ)" เพื่อให้บล็อกเมื่อวงเงินไม่พอ
-      await assertWithinCreditLine(form.ca_id, newPrincipal, { table: 'trust_receipts', id });
+      await assertRolloverWithinCreditLine(form.ca_id, newPrincipal, { table: 'trust_receipts', id });
 
       // toDbPayload — ตัดคีย์ที่มีไว้แสดงผลอย่างเดียวออก
       // เดิมจุดนี้ไม่ได้ตัด พอผู้ใช้แตะกล่องจัดประเภทก่อนต่อสัญญา จะพังด้วยข้อความดิบจากฐานข้อมูล
@@ -968,6 +949,27 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       label: 'Schedule Calculate',
       render: () => (
         <div>
+          {/* ลงบัญชีวันเบิกเงิน — วางในแท็บนี้ให้ตรงกับ PN/FP (reverse ทำที่หน้า JE) */}
+          {id && (
+            <div className="flex items-center gap-3 mb-3 p-2.5 rounded border border-line bg-soft text-sm">
+              {hasActiveDrawdownJE && drawdownJE ? (
+                <a
+                  href={`/je/${drawdownJE.id}`}
+                  className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
+                  title={`เปิดหน้า ${drawdownJE.je_number} — กลับรายการ (Reverse) ที่หน้า JE`}
+                >
+                  ✓ ลงบัญชีวันเบิกเงินแล้ว
+                </a>
+              ) : (
+                <>
+                  <Button type="button" variant="primary" size="sm" onClick={() => postDrawdownJE.mutate()} disabled={postDrawdownJE.isPending || form.amount <= 0 || !trApproved || !can('tr', 'approve')}>
+                    📋 {postDrawdownJE.isPending ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
+                  </Button>
+                  <span className="text-xs text-muted">{!trApproved ? 'ต้องอนุมัติสัญญาก่อน' : 'Dr สินค้าคงเหลือ-ยานพาหนะ / Cr เงินกู้ยืมระยะสั้น (เบิกใช้วงเงิน)'}</span>
+                </>
+              )}
+            </div>
+          )}
           {/* แก้ตารางเอง (แบบ PN) — ปรับดอก/เงินต้นคงเหลือรายงวดให้ตรงใบธนาคาร */}
           <label className="flex items-center gap-2 text-sm mb-3 w-fit">
             <input
@@ -1311,36 +1313,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
             className="absolute -top-1.5 -right-1.5 shadow-sm ring-2 ring-white"
           />
         </span>
-        {hasActiveDrawdownJE ? (
-          <Button
-            onClick={() => {
-              // กลับรายการใบสำคัญที่ลงบัญชีไปแล้ว ย้อนคืนเองไม่ได้ — ต้องถามก่อน
-              if (confirm('กลับรายการใบสำคัญวันเบิกเงินของ T/R นี้?')) reverseDrawdownJE.mutate();
-            }}
-            disabled={reverseDrawdownJE.isPending || !can('tr', 'approve')}
-            className="bg-amber-100 text-amber-800 border-amber-200 hover:bg-amber-200"
-            title={can('tr', 'approve') ? 'กลับรายการใบสำคัญวันเบิกเงิน' : 'ไม่มีสิทธิ์กลับรายการ'}
-          >
-            ↩ กลับรายการวันเบิกเงิน
-          </Button>
-        ) : (
-          <Button
-            onClick={() => postDrawdownJE.mutate()}
-            disabled={!id || postDrawdownJE.isPending || form.amount <= 0 || !trApproved || !can('tr', 'approve')}
-            className="bg-gray-700 text-white border-gray-700 hover:bg-gray-800 disabled:opacity-50"
-            title={
-              !id
-                ? 'Save ก่อน'
-                : form.amount <= 0
-                  ? 'Amount > 0 ก่อน'
-                  : !trApproved
-                    ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${form.status}"`
-                    : 'Post Drawdown JE → ระบบจะเปลี่ยน Status เป็น Active'
-            }
-          >
-            📋 {postDrawdownJE.isPending ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
-          </Button>
-        )}
+        {/* ปุ่มลงบัญชีวันเบิกเงิน / chip ย้ายไปไว้ในแท็บ Schedule Calculate แล้ว (ให้ตรงกับ PN/FP) */}
         <Button variant="primary" disabled={save.isPending || !can('tr', 'edit')} title={!can('tr', 'edit') ? 'ไม่มีสิทธิ์แก้ไข T/R' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
           <Save className="w-4 h-4" /> Save
         </Button>

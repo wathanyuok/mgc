@@ -59,9 +59,11 @@ const PRINCIPAL_GL: Record<string, GLRef> = {
   // ── สัญญาเช่าซื้อ / สัญญาเช่า ────────────────────────────────────
   // วันแรกตั้งหนี้สินตามสัญญาไว้ทั้งก้อน แล้วทยอยตัดทุกงวด
   // ตัวเลขตรงกับที่หน้าสัญญาเช่าลงจริงตอนวันแรกและตอนจ่ายรายงวด
-  // ต้องตรงกับ HP_GL.leaseLiabilityLT (default 2322106 หนี้สินตามสัญญาเช่าซื้อ HP · จากผัง COA จริง)
+  //   HP (facility_type='HP')      → 2322106 หนี้สินเช่าซื้อ · แต่ Repayment ล้างผ่าน 2129102 (ดู repaymentPayableFor)
+  //   Lease (facility_type='Lease') → 2322104 หนี้สินตามสัญญาเช่า ROU (LEASE_ROU_GL.leaseLiabilityLT)
+  //     Repayment ลงแยก category: Dr 2322104 (เงินต้น) + Dr 5513104 (ดอกเบี้ย ROU) / Cr ธนาคาร
   HP:    { code: '2322106', name: 'หนี้สินตามสัญญาเช่าซื้อ Hire purchase' },
-  Lease: { code: '2322106', name: 'หนี้สินตามสัญญาเช่าซื้อ Hire purchase' },
+  Lease: { code: '2322104', name: 'หนี้สินตามสัญญาเช่า ROU-ยานพาหนะ' },
 
   // ── หนังสือค้ำประกัน ─────────────────────────────────────────────
   // ตัวสัญญาเป็นภาระผูกพันนอกงบ เงินที่จ่ายจริงคือค่าธรรมเนียมที่จ่ายล่วงหน้า
@@ -88,6 +90,34 @@ export function principalGLFor(facilityType: string | null | undefined): GLRef {
   return PRINCIPAL_GL[canonCode(facilityType)] ?? PRINCIPAL_GL_FALLBACK;
 }
 
+/** บัญชี "เจ้าหนี้" ที่ Repayment (แบบ B) ต้อง Dr ล้าง — ต่างตามชนิดสัญญา
+ *  PN/TR/FP/OD/Loan/LG → 2121106 เจ้าหนี้ในประเทศ (จาก AP Vendor Bill)
+ *  HP → 2129102 บัญชีพักเจ้าหนี้-สัญญาเช่าซื้อ (จากจ่ายรายงวด HP)
+ *  LC → 2121206 เจ้าหนี้การค้าต่างประเทศ (จาก LC settle)  */
+const REPAYMENT_PAYABLE: Record<string, GLRef> = {
+  PN:   { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' },
+  TR:   { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' },
+  FP:   { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' },
+  Loan: { code: '2121106', name: 'เจ้าหนี้การค้าในประเทศ-Non RPT' },
+  HP:   { code: '2129102', name: 'บัญชีพักเจ้าหนี้-สัญญาเช่าซื้อ' },
+};
+export function repaymentPayableFor(facilityType: string | null | undefined): GLRef {
+  return REPAYMENT_PAYABLE[canonCode(facilityType)] ?? REPAYMENT_PAYABLE.PN;
+}
+
+/**
+ * สัญญาที่ Repayment ล้าง "เจ้าหนี้ก้อนเดียว" ที่ตั้งไว้ขั้นก่อน (Dr เจ้าหนี้ / Cr ธนาคาร)
+ *   PN/TR/FP/Loan → 2121106 (ตั้งหนี้ผ่าน AP Vendor Bill มาก่อน)
+ *   HP            → 2129102 (ตั้งเจ้าหนี้เช่าซื้อตอนจ่ายรายงวดที่หน้า HP)
+ * ที่ไม่อยู่ในชุดนี้ (OD เงินต้นตรง · Lease direct debit) — Repayment ลง JE แยก category
+ *   เงินต้น → principalGLFor · ดอกเบี้ย → ล้างดอกค้าง/ดอกเบี้ยจ่าย (เหมือนตอนเบิก)
+ * OD/LG/LC/LeaseOther/FXF ไม่เข้าชุดนี้ (settle ที่หน้าตัวเอง หรือใช้ per-category)
+ */
+const PAYABLE_CLEAR_TYPES = new Set(['PN', 'TR', 'FP', 'Loan', 'HP']);
+export function isPayableClearFacility(facilityType: string | null | undefined): boolean {
+  return PAYABLE_CLEAR_TYPES.has(canonCode(facilityType));
+}
+
 // ไฟล์นี้จงใจไม่มีบัญชีภาษี เพราะการตัดชำระไม่ได้จัดการภาษี
 //   • ภาษีมูลค่าเพิ่มของสัญญาเช่าซื้อ — โมดูลสัญญาเช่าตั้งภาษีรอตัดตอนลงบัญชีวันแรก
 //     แล้วปลดทีละงวดไปแล้ว · ถ้าตัดชำระลงภาษีอีกรอบจะกลายเป็นบันทึกซ้ำ
@@ -103,17 +133,22 @@ export const ACCRUED_INTEREST_GL: GLRef = {
 /** ดอกเบี้ยจ่าย — ใช้กับส่วนดอกเบี้ยที่ยังไม่เคยตั้งค้างจ่าย (รับรู้เป็นค่าใช้จ่ายทันทีตอนจ่าย)
  *
  *  ⚠ ต้องตรงกับบัญชีดอกเบี้ยจ่ายที่ขาตั้ง accrued ของโมดูลนั้นใช้ ไม่งั้นค่าใช้จ่ายกระจายคนละบัญชี
- *  โมดูลเงินกู้/สินเชื่อจากสถาบันการเงิน (PN/TR/FP/OD/Loan) ตั้ง accrued ที่ 5512110 → ตัดจ่ายต้อง 5512110 ด้วย
- *
- *  หมายเหตุผัง COA: 5512103 = "ดอกเบี้ยจ่าย-Loan from Associates" (เงินกู้บริษัทร่วม · คนละตัว)
- *                  5512110 = "ดอกเบี้ยจ่าย-Short term loan from financial institutions" (ตัวที่ถูกสำหรับ TR ฯลฯ)
+ *  แต่ละโมดูลมีบัญชีดอกเบี้ยเฉพาะของตัวเอง (ตาม accrual จริงในหน้าสัญญา):
+ *    PN  → 5512109 ดอกเบี้ยจ่าย-PN                     (PNDetail)
+ *    TR  → 5512110 ดอกเบี้ยจ่าย-Short term loan          (TRDetail)
+ *    FP  → 5512112 ดอกเบี้ยจ่าย-Floor Plan               (FPDetail)
+ *    OD  → 5512108 ดอกเบี้ยจ่าย-Bank Overdraft           (ODDetail)
+ *    Loan→ 5512110 ดอกเบี้ยจ่าย-Short term loan          (LoanDetail)
+ *  (เดิมยัดทุกตัวเป็น 5512110 → PN/FP/OD ผิด ไม่ตรงบัญชี accrual)
  */
 const INTEREST_EXPENSE_BY_TYPE: Record<string, GLRef> = {
-  PN:   { code: '5512110', name: 'ดอกเบี้ยจ่าย-Short term loan from financial institutions' },
+  PN:   { code: '5512109', name: 'ดอกเบี้ยจ่าย-PN' },
   TR:   { code: '5512110', name: 'ดอกเบี้ยจ่าย-Short term loan from financial institutions' },
-  FP:   { code: '5512110', name: 'ดอกเบี้ยจ่าย-Short term loan from financial institutions' },
-  OD:   { code: '5512110', name: 'ดอกเบี้ยจ่าย-Short term loan from financial institutions' },
+  FP:   { code: '5512112', name: 'ดอกเบี้ยจ่าย-Floor Plan' },
+  OD:   { code: '5512108', name: 'ดอกเบี้ยจ่าย-Bank Overdraft' },
   Loan: { code: '5512110', name: 'ดอกเบี้ยจ่าย-Short term loan from financial institutions' },
+  // สัญญาเช่า ROU — ดอกเบี้ยจ่ายของ Lease ไม่ได้ตั้งค้างจ่าย (2197109) จึงลงเป็นดอกเบี้ยจ่ายตรงตอน Repayment
+  Lease: { code: '5513104', name: 'ดอกเบี้ยจ่าย ROU-ยานพาหนะ' },
 };
 
 /** บัญชีดอกเบี้ยจ่ายตามชนิดสัญญา — ต้องตรงกับขาตั้งดอกเบี้ยค้างจ่าย (accrued) ของโมดูลนั้น */

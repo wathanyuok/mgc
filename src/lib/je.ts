@@ -312,6 +312,29 @@ export async function reverseJE(
 
   if (orig.status !== 'Posted') throw new Error('กลับรายการได้เฉพาะใบสำคัญที่ลงบัญชีแล้วเท่านั้น');
 
+  // Guard ลำดับการกลับรายการ (unwind LIFO) — ห้าม reverse ใบ "วันเบิกเงิน" (drawdown)
+  // ถ้ายังมีดอกเบี้ยรายงวด (accrued) ของสัญญาเดียวกันที่ Posted อยู่
+  //   ดอกรายงวดคิดบนเงินต้นที่เบิก → ถอนฐาน (เงินต้น) ทิ้งทั้งที่ดอกต่อยอดยังอยู่ = ดอกลอยไม่มีฐาน
+  //   ต้องกลับรายการดอกเบี้ยทุกงวดก่อน แล้วค่อยถอนวันเบิกเงิน (เข้าหลังออกก่อน)
+  //   naming สม่ำเสมอ: {PN,TR,FP,LOAN}_DRAWDOWN ↔ {PN,TR,FP,LOAN}_ACCRUED
+  if (typeof orig.source_type === 'string' && orig.source_type.endsWith('_DRAWDOWN') && orig.source_id) {
+    const accruedType = orig.source_type.replace(/_DRAWDOWN$/, '_ACCRUED');
+    const { data: activeAccrued } = await supabase
+      .from('journal_entries')
+      .select('je_number')
+      .eq('source_type', accruedType)
+      .eq('source_id', orig.source_id)
+      .eq('status', 'Posted')
+      .eq('is_reversal', false);
+    if (activeAccrued && activeAccrued.length > 0) {
+      throw new Error(
+        `กลับรายการวันเบิกเงินไม่ได้ — ยังมีดอกเบี้ยรายงวดที่ลงบัญชีอยู่ ${activeAccrued.length} งวด ` +
+          `(${activeAccrued.map((a: any) => a.je_number).join(', ')}) · ` +
+          `ต้องกลับรายการ (Reverse) ดอกเบี้ยรายงวดทุกงวดก่อน แล้วค่อยกลับรายการวันเบิกเงิน`,
+      );
+    }
+  }
+
   // เมื่อกลับรายการ JE ของ AR-AP Netting → ปลดล็อก record netting ต้นทางกลับเป็น Approved + ล้าง je_id
   // (เดิม reverseJE แตะแค่ตาราง JE · netting เลยค้าง Executed แก้/ทำใหม่ไม่ได้)
   // ร่องรอยการกลับรายการอยู่ฝั่ง JE แล้ว (ใบเดิม Reversed + ใบกลับรายการ) · netting กลับมา execute ใหม่ได้เลย

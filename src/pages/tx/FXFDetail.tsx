@@ -38,6 +38,7 @@ import {
   resolveFXValuationGL,
   type FxAcctCard,
 } from '@/lib/fx-valuation';
+import { fetchSpotRatesFromNetSuite } from '@/lib/netsuite-stub';
 import { AuditFooter } from '@/components/AuditFooter';
 import { computeStatusLock, canSaveStatusChange, isRecordEditLocked } from '@/lib/status-lock';
 import { assertCancelAllowed, skipRequiredForCancel } from '@/lib/cancel-guard';
@@ -1594,6 +1595,22 @@ function FairValueTab({
   // งวดตีราคาปกติจบที่สิ้นเดือน — ตั้งค่าตั้งต้นให้ตรงกับที่ใช้จริง
   const [accountingPeriod, setAccountingPeriod] = useState(() => lastDayOfMonthISO(new Date()));
   const [spotRateEom, setSpotRateEom] = useState(0);
+  // auto-fill SPOT RATE จากอัตรากลาง (NetSuite) ตาม currency + งวด — ไม่ต้องมีปุ่มดึงรายสัญญา
+  // ให้ rate ตรงกับที่ตีราคาทั้งพอร์ตใช้ (single source) · ผู้ใช้ override ได้ (spotTouchedRef กันไม่ให้ทับค่าที่แก้มือ)
+  const spotTouchedRef = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    spotTouchedRef.current = false; // งวด/สกุลเปลี่ยน → ดึงใหม่ได้
+    (async () => {
+      if (!accountingPeriod || !currency) return;
+      try {
+        const list = await fetchSpotRatesFromNetSuite(accountingPeriod, [currency]);
+        const hit = list.find((r) => r.ccy === (currency ?? '').toUpperCase());
+        if (!cancelled && hit && !spotTouchedRef.current) setSpotRateEom(hit.rate);
+      } catch { /* ดึงไม่ได้ → ปล่อยให้กรอกเอง */ }
+    })();
+    return () => { cancelled = true; };
+  }, [accountingPeriod, currency]);
 
   // มูลค่ายุติธรรมกับผลต่างคำนวณจากตัวเดียวกับปุ่มลงบัญชีทั้งพอร์ต
   const { fairValue, unrealized } = useMemo(() => {
@@ -1718,7 +1735,7 @@ function FairValueTab({
                 <FieldLabel required>SPOT RATE (ณ สิ้นงวด)</FieldLabel>
                 <NumInput
                   value={spotRateEom}
-                  onChange={setSpotRateEom}
+                  onChange={(v) => { spotTouchedRef.current = true; setSpotRateEom(v); }}
                   readOnly={!canPost}
                   placeholder={`เช่น 35.2000 (${currency} → THB)`}
                 />
