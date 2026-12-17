@@ -258,10 +258,11 @@ function lastDayOfMonth(d: Date) {
 
 interface PreviewRow {
   fxf: FXForward;
-  currentRate: number;    // อัตราปัจจุบัน (จากช่องวางเอง)
+  currentRate: number;    // อัตราปัจจุบัน (จาก Draft ที่บันทึกไว้ หรือช่องวางเอง)
   nsRate: number | null;  // อัตราที่ดึงจาก NetSuite (null = ยังไม่ดึง)
   replace: boolean;       // ใช้ NetSuite แทนอัตราปัจจุบันไหม
-  alreadyPosted: boolean;
+  alreadyPosted: boolean; // ลง JE งวดนี้แล้ว (status = Posted)
+  savedDraft: boolean;    // บันทึกอัตราเป็น Draft ไว้แล้ว (ยังไม่ลง JE)
 }
 
 function MonthlyValuationDialog({
@@ -278,6 +279,7 @@ function MonthlyValuationDialog({
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
   const [posting, setPosting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [fetchingRates, setFetchingRates] = useState(false);
   // อัตราที่ดึงจาก NetSuite — แยกจากช่องวางเอง (ratesText) เพื่อ "เทียบ" แล้วให้เลือก replace รายสัญญา
   const [nsRates, setNsRates] = useState<Map<string, number>>(new Map());
@@ -325,22 +327,27 @@ function MonthlyValuationDialog({
       const active = await findActiveForValuation(valuationDate);
       // Find already-posted to avoid double-posting
       const ids = active.map((a) => a.id);
-      let posted = new Set<string>();
+      const postedSet = new Set<string>();
+      const draftRate = new Map<string, number>();
       if (ids.length > 0) {
         const { data: existing } = await supabase
           .from('fx_valuations')
-          .select('fxf_id')
+          .select('fxf_id, status, month_end_rate')
           .in('fxf_id', ids)
           .eq('valuation_date', valuationDate);
-        posted = new Set((existing ?? []).map((r: any) => r.fxf_id as string));
+        (existing ?? []).forEach((r: any) => {
+          if (r.status === 'Posted') postedSet.add(r.fxf_id);
+          else if (r.status === 'Draft') draftRate.set(r.fxf_id, Number(r.month_end_rate));
+        });
       }
       const rows: PreviewRow[] = active.map((fxf) => {
         const ccy = (fxf.currency || fxf.ccy_buy || '').toUpperCase();
-        const currentRate = ratesMap.get(ccy) ?? 0;
+        // อัตราปัจจุบัน = Draft ที่บันทึกไว้ (ถ้ามี) · ไม่งั้นใช้ช่องวางเอง
+        const currentRate = draftRate.has(fxf.id) ? draftRate.get(fxf.id)! : (ratesMap.get(ccy) ?? 0);
         const nsRate = nsMap.has(ccy) ? nsMap.get(ccy)! : null;
         // ถ้าดึง NS ได้และต่างจากอัตราปัจจุบัน → ตั้ง default ให้ติ๊ก Replace ไว้
         const replace = nsRate != null && Math.abs(nsRate - currentRate) > 1e-9;
-        return { fxf, currentRate, nsRate, replace, alreadyPosted: posted.has(fxf.id) };
+        return { fxf, currentRate, nsRate, replace, alreadyPosted: postedSet.has(fxf.id), savedDraft: draftRate.has(fxf.id) };
       });
       setPreview(rows);
       if (rows.length === 0) toast.info('ไม่มี FX Forward ที่ Active ณ วันที่นี้');
@@ -355,6 +362,49 @@ function MonthlyValuationDialog({
   const effRateOf = (r: PreviewRow) => (r.replace && r.nsRate != null ? r.nsRate : r.currentRate);
   const toggleReplace = (id: string) =>
     setPreview((rows) => (rows ? rows.map((r) => (r.fxf.id === id ? { ...r, replace: !r.replace } : r)) : rows));
+  // เลือก/ยกเลิก Replace ทั้งหมด — เฉพาะแถวที่ดึง NetSuite ได้และยังไม่ posted
+  const setAllReplace = (val: boolean) =>
+    setPreview((rows) => (rows ? rows.map((r) => (r.nsRate != null && !r.alreadyPosted ? { ...r, replace: val } : r)) : rows));
+  const replaceable = (preview ?? []).filter((r) => r.nsRate != null && !r.alreadyPosted);
+  const allReplaceOn = replaceable.length > 0 && replaceable.every((r) => r.replace);
+  const someReplaceOn = replaceable.some((r) => r.replace);
+
+  // ขั้น 1 — บันทึกอัตราที่เลือกลง DB เป็น Draft (ยังไม่ลง JE) · กดอีกครั้งจะอัปเดตทับ
+  async function saveDraftRates() {
+    if (!preview) return;
+    if (!canPost) { toast.error('ไม่มีสิทธิ์บันทึกอัตรา'); return; }
+    setSaving(true);
+    let saved = 0, skipped = 0;
+    try {
+      for (const row of preview) {
+        if (row.alreadyPosted) { skipped++; continue; }   // ลง JE แล้ว ไม่แตะ
+        if (!row.replace) { skipped++; continue; }          // เฉพาะแถวที่ติ๊ก Replace
+        const rate = effRateOf(row);                         // = Spot Rate ใหม่ (NetSuite)
+        if (rate <= 0) { skipped++; continue; }
+        const { mtm_thb, notional_thb } = computeMTM(row.fxf, rate, valuationDate);
+        const { error } = await supabase
+          .from('fx_valuations')
+          .upsert({
+            fxf_id: row.fxf.id,
+            valuation_date: valuationDate,
+            month_end_rate: rate,
+            contract_rate: row.fxf.forward_rate,
+            notional_amount: row.fxf.notional_amount_foreign ?? row.fxf.amount_buy ?? 0,
+            notional_thb,
+            mtm_thb,
+            status: 'Draft',
+          }, { onConflict: 'fxf_id,valuation_date' });
+        if (error) { skipped++; continue; }
+        saved++;
+      }
+      toast.success(`✓ บันทึกอัตรา (Draft) ${saved} · ข้าม ${skipped} — ยังไม่ลงบัญชี`);
+      await runPreview();   // refresh → ขึ้น badge "saved"
+    } catch (e: any) {
+      toast.error(e.message ?? 'save failed');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function postAll() {
     if (!preview) return;
@@ -373,10 +423,10 @@ function MonthlyValuationDialog({
         try {
           await assertNoValuationJE(row.fxf.id, valuationPeriod(valuationDate));
         } catch { skipped++; continue; }
-        // Insert valuation row (Draft)
+        // Upsert valuation row (Draft) — รองรับทั้งกรณีบันทึก Draft มาก่อน หรือลงตรงเลย
         const { data: val, error } = await supabase
           .from('fx_valuations')
-          .insert({
+          .upsert({
             fxf_id: row.fxf.id,
             valuation_date: valuationDate,
             month_end_rate: rate,
@@ -385,7 +435,7 @@ function MonthlyValuationDialog({
             notional_thb,
             mtm_thb,
             status: 'Draft',
-          })
+          }, { onConflict: 'fxf_id,valuation_date' })
           .select()
           .single();
         if (error) { skipped++; continue; }
@@ -405,7 +455,7 @@ function MonthlyValuationDialog({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
       <DialogTitle>🧮 FX Forward — Monthly Valuation (MTM)</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
@@ -430,26 +480,38 @@ function MonthlyValuationDialog({
             />
           </Box>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            <Button variant="outlined" disabled={fetchingRates} onClick={fetchRatesFromNS}>
-              {fetchingRates ? 'กำลังดึง rate...' : '⬇ ดึง Spot Rate จาก NetSuite'}
+            <Button variant="outlined" disabled={fetchingRates || previewing} onClick={fetchRatesFromNS}>
+              {fetchingRates || previewing ? 'กำลังดึง/คำนวณ...' : '⬇ ดึง Spot Rate จาก NetSuite'}
             </Button>
-            <Button variant="outlined" disabled={previewing} onClick={() => runPreview()}>
-              {previewing ? 'กำลังคำนวณ...' : 'Preview'}
-            </Button>
+            {preview && preview.length > 0 && (
+              <Button variant="contained" color="primary" disabled={saving || posting} onClick={saveDraftRates}>
+                {saving ? 'กำลังบันทึก...' : 'Replace Spot Rate'}
+              </Button>
+            )}
           </Box>
 
           {preview && (
             <TableContainer component={Card} variant="outlined">
               <Table size="small">
                 <TableHead>
-                  <TableRow>
+                  <TableRow sx={{ '& th': { whiteSpace: 'nowrap', verticalAlign: 'bottom', fontWeight: 600, bgcolor: 'grey.50' } }}>
                     <TableCell>FXF</TableCell>
                     <TableCell>CCY</TableCell>
                     <TableCell align="right">Notional</TableCell>
                     <TableCell align="right">Forward Rate</TableCell>
-                    <TableCell align="right">Rate เดิม</TableCell>
-                    <TableCell align="right">NetSuite</TableCell>
-                    <TableCell align="center">Replace</TableCell>
+                    <TableCell align="right">Spot Rate เดิม</TableCell>
+                    <TableCell align="right">Spot Rate ใหม่&nbsp;(NetSuite)</TableCell>
+                    <TableCell align="center">
+                      <Checkbox
+                        size="small"
+                        sx={{ p: 0, mr: 0.5 }}
+                        checked={allReplaceOn}
+                        indeterminate={someReplaceOn && !allReplaceOn}
+                        disabled={replaceable.length === 0}
+                        onChange={() => setAllReplace(!allReplaceOn)}
+                      />
+                      Replace
+                    </TableCell>
                     <TableCell align="right">MTM (THB)</TableCell>
                     <TableCell>Status</TableCell>
                   </TableRow>
@@ -486,7 +548,7 @@ function MonthlyValuationDialog({
                         {used > 0 ? fmtMoney(mtm_thb) : '—'}
                       </TableCell>
                       <TableCell>
-                        {r.alreadyPosted ? <Chip size="small" label="posted" color="success" /> : used <= 0 ? <Chip size="small" label="no rate" color="warning" /> : <Chip size="small" label="ready" />}
+                        {r.alreadyPosted ? <Chip size="small" label="posted" color="success" /> : used <= 0 ? <Chip size="small" label="no rate" color="warning" /> : r.savedDraft ? <Chip size="small" label="saved" color="info" /> : <Chip size="small" label="ready" />}
                       </TableCell>
                     </TableRow>
                     );
