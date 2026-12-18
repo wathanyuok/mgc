@@ -404,6 +404,45 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
         </CardContent>
       </Card>
 
+      {/* ประวัติการปรับสัดส่วน (Adjustment History) — log ทุกการ Adjust ของสัญญานี้ · ครอบทุก trx (component ร่วม) */}
+      {adjustments.length > 0 && (
+        <Card sx={{ mb: 2 }}>
+          <CardContent>
+            <Typography sx={{ fontWeight: 700, mb: 1 }}>Adjustment History</Typography>
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ '& th': { whiteSpace: 'nowrap', fontWeight: 600, bgcolor: 'grey.50' } }}>
+                    <TableCell>PERIOD</TableCell>
+                    <TableCell align="right">SCHEDULE (Principal / Interest)</TableCell>
+                    <TableCell align="right">ADJUSTED (Principal / Interest)</TableCell>
+                    <TableCell>REASON</TableCell>
+                    <TableCell>NOTES</TableCell>
+                    <TableCell>DATE</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {[...adjustments].sort((a, b) => (a.period - b.period) || (a.created_at < b.created_at ? -1 : 1)).map((a) => (
+                    <TableRow key={a.id}>
+                      <TableCell>{a.period}</TableCell>
+                      <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'text.secondary' }}>
+                        {fmtMoney(a.original_principal, { decimals: 2 })} / {fmtMoney(a.original_interest, { decimals: 2 })}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                        {fmtMoney(a.adjusted_principal, { decimals: 2 })} / {fmtMoney(a.adjusted_interest, { decimals: 2 })}
+                      </TableCell>
+                      <TableCell sx={{ fontSize: 12 }}>{REASON_LABEL[a.reason as LoanAdjustReason] ?? a.reason}</TableCell>
+                      <TableCell sx={{ fontSize: 12, color: 'text.secondary' }}>{a.notes ?? '—'}</TableCell>
+                      <TableCell sx={{ fontSize: 12, color: 'text.secondary', whiteSpace: 'nowrap' }}>{fmtDate(a.created_at)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </CardContent>
+        </Card>
+      )}
+
       {adjustments.some((a) => a.refund_pending) && (
         <Card sx={{ mb: 2 }}>
           <CardContent>
@@ -601,6 +640,7 @@ export function ReconcileTab({ facilityType, facilityId, facilityNo, schedule, m
 
       <AdjustDialog
         row={dialogRow}
+        existing={dialogRow ? (adjByPeriod.get(dialogRow.period) ?? null) : null}
         bankAmount={dialogRow ? Number(bankLines?.byPeriod.get(dialogRow.period)?.amount ?? dialogRow.payment) : 0}
         bankLineId={dialogRow ? bankLines?.byPeriod.get(dialogRow.period)?.id ?? null : null}
         facilityType={facilityType}
@@ -726,9 +766,10 @@ function ShortfallDialog({
 // Adjust dialog
 // ────────────────────────────────────────────────────────────────
 function AdjustDialog({
-  row, bankAmount, bankLineId, facilityType, facilityId, facilityNo, locked, onClose, onDone,
+  row, existing, bankAmount, bankLineId, facilityType, facilityId, facilityNo, locked, onClose, onDone,
 }: {
   row: ReconcileScheduleRow | null;
+  existing: FacilityAdjustment | null;
   bankAmount: number;
   bankLineId: string | null;
   facilityType: AdjustFacilityType;
@@ -749,13 +790,22 @@ function AdjustDialog({
 
   useMemo(() => {
     if (row) {
-      setNewP(row.principal);
-      setNewI(row.interest);
-      setRefundPending(isOvercut);
-      setReason(isOvercut ? 'bank_overcut' : '');   // ตัดเกินมีเหตุผลเดียว เลือกให้ได้
-      setNotes('');
+      if (existing) {
+        // Re-adjust → prefill ค่าที่เคยปรับไว้ (ต้น/ดอก/เหตุผล/โน้ต) ให้เห็นของเดิม
+        setNewP(Number(existing.adjusted_principal));
+        setNewI(Number(existing.adjusted_interest));
+        setReason(existing.reason as LoanAdjustReason);
+        setNotes(existing.notes ?? '');
+        setRefundPending(!!existing.refund_pending);
+      } else {
+        setNewP(row.principal);
+        setNewI(row.interest);
+        setRefundPending(isOvercut);
+        setReason(isOvercut ? 'bank_overcut' : '');   // ตัดเกินมีเหตุผลเดียว เลือกให้ได้
+        setNotes('');
+      }
     }
-  }, [row?.id]);
+  }, [row?.id, existing?.id]);
 
   if (!row) return null;
   const r = row;
