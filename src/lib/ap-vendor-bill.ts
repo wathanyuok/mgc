@@ -43,6 +43,13 @@ const CODE_TABLE: Record<string, string> = {
 // + LC: จ่ายผู้รับประโยชน์ที่หน้า LC เอง (Cr 2121206) ไม่ผ่าน AP Vendor Bill
 const AP_SKIP_CODES = new Set(['HP', 'LEASE', 'LEASE_OTHER', 'LeaseOther', 'LC']);
 
+/** สัญญากลุ่มที่ "ต้องตั้งหนี้ผ่าน AP Vendor Bill ก่อนตัดชำระ" = CODE_TABLE − AP_SKIP (PN/TR/FP/Loan)
+ *  Repayment ของกลุ่มนี้ Dr 2121106 (ล้าง AP) → ต้องมี AP bill Cr 2121106 มาก่อน · OD/HP/Lease ไม่เข้า */
+export function usesApVendorBill(facilityCode: string | null | undefined): boolean {
+  const c = String(facilityCode ?? '').toUpperCase().replace(/\//g, ''); // 'P/N'→'PN', 'Loan'→'LOAN'
+  return !!CODE_TABLE[c] && !AP_SKIP_CODES.has(c);
+}
+
 export interface VendorBillRow {
   schedule_id: string;
   facility_type_id: string;

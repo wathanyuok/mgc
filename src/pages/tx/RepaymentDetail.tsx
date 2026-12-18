@@ -8,6 +8,7 @@ import { Button, Card, CardContent, Input, Select, SearchableSelect, Badge, Fiel
 import { fmtMoney, fmtDateISO} from '@/lib/format';
 import { createJE, postJE } from '@/lib/je';
 import { facilitiesMissingDrawdown } from '@/lib/drawdown-guard';
+import { usesApVendorBill } from '@/lib/ap-vendor-bill';
 import {
   principalGLFor, accruedSourceTypeFor, ACCRUED_INTEREST_GL, interestExpenseGLFor,
   repaymentPayableFor, isPayableClearFacility,
@@ -835,6 +836,15 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
     const facility_type_id = await facilityTypeIdByCode(header.facility_type);
     if (!facility_type_id) throw new Error(`ไม่พบประเภทวงเงิน "${header.facility_type}" ในทะเบียนประเภทวงเงิน`);
 
+    // PN/TR/FP/Loan: บังคับเลือก "งวด (ดึงจากตาราง)" ตั้งแต่ตอน Save — ห้ามกรอกเอง (period null)
+    // ต้องตัดตามงวดที่ตั้งหนี้ (AP bill) · กัน markPaid ลิงก์ schedule ไม่ได้ → หน้า AP เพี้ยน
+    if (usesApVendorBill(header.facility_type)) {
+      const bad = lines.filter((l) => l.facility_id && l.period == null);
+      if (bad.length > 0) {
+        throw new Error('กรุณาเลือก "งวด (ดึงจากตาราง)" ในทุกบรรทัดก่อนบันทึก — PN/TR/FP/Loan ต้องตัดชำระตามงวดที่ตั้งหนี้ไว้');
+      }
+    }
+
     // บรรทัดใบแจ้งยอดหนึ่งบรรทัดต้องผูกกับใบตัดชำระได้ใบเดียว
     // ฐานข้อมูลกันไว้แล้ว แต่ต้องขึ้นเป็นข้อความที่ผู้ใช้อ่านรู้เรื่องแทนข้อความของฐานข้อมูล
     if (sourceBankLineId) {
@@ -1207,6 +1217,32 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       // (Cheque ไม่ต้อง — บริษัทออกเช็คเอง บันทึกได้เลย แล้วค่อย reconcile ตอนเช็ค clear)
       if (header.channel === 'Bank Statement' && !sourceBankLineId) {
         throw new Error('ช่องทาง Bank Statement (Direct Debit) ต้องสร้างใบตัดชำระจาก Bank Statement ก่อน (หรือเปลี่ยนวิธีชำระเป็น Cheque)');
+      }
+
+      // กลุ่มที่ผ่าน AP Vendor Bill (PN/TR/FP/Loan): Repayment ลง Dr 2121106 (ล้าง AP) → ต้องตั้งหนี้ (AP bill)
+      // ของงวดนั้นและส่งเข้า NetSuite (status=sent) ก่อน ไม่งั้น 2121106 ไม่มียอด → GL เพี้ยน
+      // ไม่กระทบ event อื่น (เบิกเงิน/ดอกรายงวด/reversal/rollover) — gate เฉพาะขั้นตัดชำระนี้ · OD/HP/Lease ไม่เข้า
+      if (usesApVendorBill(header.facility_type)) {
+        const apLines = lines.filter((l) => l.facility_id);
+        // ต้องเลือกงวด (ดึงจากตาราง) ก่อน — ไม่งั้นตรวจการตั้งหนี้ (AP bill ต่องวด) ไม่ได้
+        if (apLines.some((l) => l.period == null)) {
+          throw new Error('กรุณาเลือก "งวด (ดึงจากตาราง)" ในทุกบรรทัดก่อน — PN/TR/FP/Loan ต้องตัดชำระตามงวดที่ตั้งหนี้ไว้ (ตรวจกับ AP Vendor Bill)');
+        }
+        const needPairs = apLines.map((l) => ({ fid: l.facility_id as string, p: l.period as number }));
+        if (needPairs.length > 0) {
+          const fids = [...new Set(needPairs.map((x) => x.fid))];
+          const { data: bills } = await supabase
+            .from('ap_vendor_bills')
+            .select('facility_id, period, status')
+            .in('facility_id', fids);
+          const billed = new Set((bills ?? [])
+            .filter((b: any) => b.status === 'sent' || b.status === 'paid')
+            .map((b: any) => `${b.facility_id}|${b.period}`));
+          const missing = needPairs.filter((x) => !billed.has(`${x.fid}|${x.p}`));
+          if (missing.length > 0) {
+            throw new Error('ต้องตั้งหนี้ (AP Vendor Bill) ของงวดนี้และส่งเข้า NetSuite ก่อน จึงจะตัดชำระได้');
+          }
+        }
       }
 
       // สัญญาปลายทางต้อง Active ก่อนจึงตัดชำระจริงได้ — กันตัดชำระสัญญาที่ยัง Draft/รออนุมัติ
@@ -1602,7 +1638,10 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
                         updateLine(l.key, { period, ...(sr ? { amount: round2(amtForCategory(sr, l.category)) } : {}) });
                       }}
                     >
-                      <option value="">— กรอกเอง —</option>
+                      {/* PN/TR/FP/Loan: บังคับเลือกงวดจากตาราง (ห้ามกรอกเอง) — ต้องตัดตามงวดที่ตั้งหนี้ (AP bill) · กันหน้า AP เพี้ยน */}
+                      <option value="" disabled={usesApVendorBill(header.facility_type)}>
+                        {usesApVendorBill(header.facility_type) ? '— เลือกงวด —' : '— กรอกเอง —'}
+                      </option>
                       {(schedByFacility[l.facility_id] ?? []).map((r) => (
                         <option key={r.period} value={r.period}>
                           งวด {r.period}{r.paid ? ' (จ่ายแล้ว)' : ''} · ต้น {fmtMoney(r.principal)} · ดอก {fmtMoney(r.interest)}

@@ -68,6 +68,31 @@ export function ApVendorBillList() {
         const modeMap = new Map(((ls ?? []) as any[]).map((l) => [l.id, l.mode]));
         for (const b of list) if (b.facility_code === 'LEASE') (b as any).lease_mode = modeMap.get(b.facility_id) ?? null;
       }
+      // เลขสัญญาระบบ (name/xxx_no) — ให้ตรงกับ Repayment/CA · contract_no เดิมเป็นเลขอ้างอิงแบงก์ (optional/ซ้ำได้)
+      const CODE_TABLE_LABEL: Record<string, [string, string]> = {
+        PN: ['promissory_notes', 'name'], TR: ['trust_receipts', 'tr_no'],
+        FP: ['floor_plans', 'fp_no'], LOAN: ['loans', 'loan_no'],
+        LC: ['letters_of_credit', 'lc_no'], LEASE: ['leases', 'lease_no'],
+      };
+      const byCode: Record<string, Set<string>> = {};
+      for (const b of list) {
+        const code = (b.facility_code ?? '').toUpperCase();
+        if (CODE_TABLE_LABEL[code] && b.facility_id) (byCode[code] ??= new Set()).add(b.facility_id);
+      }
+      const nameMap = new Map<string, string>();
+      for (const [code, ids] of Object.entries(byCode)) {
+        const [tbl, col] = CODE_TABLE_LABEL[code];
+        const sel = code === 'PN' ? 'id, name, pn_number' : `id, ${col}`;
+        const { data: rows } = await supabase.from(tbl).select(sel).in('id', [...ids]);
+        (rows ?? []).forEach((r: any) => {
+          const nm = code === 'PN'
+            ? (String(r.name ?? '').trim() || String(r.pn_number ?? '').trim())
+            : String(r[col] ?? '').trim();
+          if (nm) nameMap.set(r.id, nm);
+        });
+      }
+      for (const b of list) (b as any).contract_name = nameMap.get(b.facility_id) ?? b.contract_no ?? null;
+
       // เลขใบตัดชำระ (repayment) ที่ล้างใบตั้งหนี้นี้ — ผ่าน schedule_id → installment_schedules.repayment_id (MoM พี่ติ่ง: track ตัด/ยังตัด)
       const schedIds = [...new Set(list.map((b) => (b as any).schedule_id).filter(Boolean))] as string[];
       if (schedIds.length) {
@@ -124,7 +149,7 @@ export function ApVendorBillList() {
       (!typeFilter || subType(b) === typeFilter) &&
       (!dueFrom || (b.due_date ?? '') >= dueFrom) &&
       (!dueTo || (b.due_date ?? '') <= dueTo) &&
-      (!q || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
+      (!q || ((b as any).contract_name ?? b.contract_no ?? '').toLowerCase().includes(q) || (b.contract_no ?? '').toLowerCase().includes(q) || (b.bill_no ?? '').toLowerCase().includes(q)),
     );
   }, [bills, statusFilter, paymentFilter, typeFilter, dueFrom, dueTo, search]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -319,18 +344,18 @@ export function ApVendorBillList() {
                     <th className="w-8"><input type="checkbox" checked={allDraftSelected} onChange={toggleAll} disabled={draftRows.length === 0} /></th>
                     <th>Bill No</th>
                     <th>Type</th>
-                    <th>สัญญา</th>
-                    <th>งวด</th>
+                    <th>Contract</th>
+                    <th>Period</th>
                     <th>Due</th>
-                    <th className="text-right">ยอดจ่าย</th>
-                    <th className="text-right">เงินต้น</th>
-                    <th className="text-right">ดอกเบี้ย</th>
+                    <th className="text-right">Amount</th>
+                    <th className="text-right">Principal</th>
+                    <th className="text-right">Interest</th>
                     <th className="text-right">Fee</th>
                     <th className="text-right">VAT</th>
-                    <th>วิธีจ่าย</th>
-                    <th>คู่บัญชี</th>
-                    <th>สถานะ</th>
-                    <th>ตัดชำระ (Repayment)</th>
+                    <th>Payment Method</th>
+                    <th>Journal</th>
+                    <th>Status</th>
+                    <th>Repayment</th>
                     <th>NetSuite AP</th>
                   </tr>
                 </thead>
@@ -343,7 +368,7 @@ export function ApVendorBillList() {
                       </td>
                       <td className="tabular-nums font-medium">{b.bill_no ?? '—'}</td>
                       <td><Badge variant="default">{subType(b)}</Badge></td>
-                      <td>{b.contract_no ?? '—'}</td>
+                      <td>{(b as any).contract_name ?? b.contract_no ?? '—'}</td>
                       <td className="text-center tabular-nums">{b.period}</td>
                       <td>{fmtDate(b.due_date)}</td>
                       <td className="text-right tabular-nums font-semibold">{fmtMoney(b.amount)}</td>
@@ -370,12 +395,17 @@ export function ApVendorBillList() {
                       <td>
                         {b.status === 'draft' && b.sync_status === 'failed'
                           ? <Badge variant="danger" title={(b as any).sync_error ?? ''}>⚠ ส่งไม่สำเร็จ</Badge>
-                          : <Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status === 'paid' ? 'ตัดชำระแล้ว' : b.status}</Badge>}
+                          : (() => {
+                              // paid จริงก็ต่อเมื่อมี repayment ผูกอยู่จริง — กัน badge ค้าง (status=paid แต่ repayment ถูกลบ/ยกเลิก)
+                              const reallyPaid = b.status === 'paid' && !!(b as any).repayment_no;
+                              const shown = b.status === 'paid' && !reallyPaid ? 'sent' : b.status;
+                              return <Badge variant={STATUS_BADGE[shown] ?? 'default'}>{shown === 'paid' ? 'ตัดชำระแล้ว' : shown}</Badge>;
+                            })()}
                       </td>
                       <td>
                         {(b as any).repayment_no
                           ? <a href={`/tx/repayment/${(b as any).repayment_id}`} className="text-xs text-brand hover:underline tabular-nums">{(b as any).repayment_no}</a>
-                          : <span className="text-xs text-muted">— รอตัดชำระ</span>}
+                          : <span className="text-xs text-muted">รอตัดชำระ</span>}
                       </td>
                       <td className="text-[11px] font-mono text-muted">{b.netsuite_ap_id ?? '—'}</td>
                     </tr>
