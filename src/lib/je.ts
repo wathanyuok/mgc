@@ -355,6 +355,15 @@ export async function reverseJE(
         .from('repayments')
         .update({ status: 'Reversed' })
         .eq('id', orig.source_id);
+      //   3) ใบตั้งหนี้ (AP Vendor Bill) ที่ถูก stamp 'paid' จากงวดเหล่านี้ → คืนเป็น 'sent' (ยังตั้งหนี้แต่ยังไม่ตัด)
+      const { data: paidSch } = await supabase
+        .from('installment_schedules')
+        .select('ap_vendor_bill_id')
+        .eq('repayment_id', orig.source_id);
+      const billIds = [...new Set((paidSch ?? []).map((r: any) => r.ap_vendor_bill_id).filter(Boolean))] as string[];
+      if (billIds.length > 0) {
+        await supabase.from('ap_vendor_bills').update({ status: 'sent' }).in('id', billIds).eq('status', 'paid');
+      }
       await supabase
         .from('installment_schedules')
         .update({ paid: false, paid_date: null, paid_amount: 0, repayment_id: null })

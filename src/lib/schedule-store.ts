@@ -220,6 +220,14 @@ export async function markPaid(
   await supabase.from('installment_schedules')
     .update({ paid: true, paid_date: payDate, paid_amount: amount, repayment_id: repaymentId ?? null })
     .eq('facility_type_id', ftId).eq('facility_id', facilityId).eq('period', period);
+  // Stamp ใบตั้งหนี้ (AP Vendor Bill) ของงวดนี้ว่า "ตัดชำระแล้ว" → track paid/unpaid ได้ที่หน้า AP (MoM พี่ติ่ง)
+  const { data: sch } = await supabase.from('installment_schedules')
+    .select('ap_vendor_bill_id')
+    .eq('facility_type_id', ftId).eq('facility_id', facilityId).eq('period', period);
+  const billIds = [...new Set((sch ?? []).map((r: any) => r.ap_vendor_bill_id).filter(Boolean))] as string[];
+  if (billIds.length > 0) {
+    await supabase.from('ap_vendor_bills').update({ status: 'paid' }).in('id', billIds);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────

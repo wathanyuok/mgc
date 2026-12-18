@@ -21,7 +21,7 @@ function monthRange(): { from: string; to: string } {
 }
 
 const STATUS_BADGE: Record<string, 'default' | 'success' | 'warn' | 'danger'> = {
-  draft: 'warn', sent: 'success', cancelled: 'danger',
+  draft: 'warn', sent: 'success', cancelled: 'danger', paid: 'success',
 };
 
 export function ApVendorBillList() {
@@ -67,6 +67,23 @@ export function ApVendorBillList() {
         const { data: ls } = await supabase.from('leases').select('id, mode').in('id', leaseIds);
         const modeMap = new Map(((ls ?? []) as any[]).map((l) => [l.id, l.mode]));
         for (const b of list) if (b.facility_code === 'LEASE') (b as any).lease_mode = modeMap.get(b.facility_id) ?? null;
+      }
+      // เลขใบตัดชำระ (repayment) ที่ล้างใบตั้งหนี้นี้ — ผ่าน schedule_id → installment_schedules.repayment_id (MoM พี่ติ่ง: track ตัด/ยังตัด)
+      const schedIds = [...new Set(list.map((b) => (b as any).schedule_id).filter(Boolean))] as string[];
+      if (schedIds.length) {
+        const { data: schs } = await supabase.from('installment_schedules').select('id, repayment_id').in('id', schedIds);
+        const schToRep = new Map(((schs ?? []) as any[]).filter((s) => s.repayment_id).map((s) => [s.id, s.repayment_id as string]));
+        const repIds = [...new Set([...schToRep.values()])] as string[];
+        const repNoMap = new Map<string, string>();
+        if (repIds.length) {
+          const { data: reps } = await supabase.from('repayments').select('id, repayment_no').in('id', repIds);
+          ((reps ?? []) as any[]).forEach((r) => repNoMap.set(r.id, r.repayment_no));
+        }
+        for (const b of list) {
+          const repId = (b as any).schedule_id ? schToRep.get((b as any).schedule_id) : null;
+          (b as any).repayment_id = repId ?? null;
+          (b as any).repayment_no = repId ? (repNoMap.get(repId) ?? null) : null;
+        }
       }
       return list;
     },
@@ -313,6 +330,7 @@ export function ApVendorBillList() {
                     <th>วิธีจ่าย</th>
                     <th>คู่บัญชี</th>
                     <th>สถานะ</th>
+                    <th>ตัดชำระ (Repayment)</th>
                     <th>NetSuite AP</th>
                   </tr>
                 </thead>
@@ -352,7 +370,12 @@ export function ApVendorBillList() {
                       <td>
                         {b.status === 'draft' && b.sync_status === 'failed'
                           ? <Badge variant="danger" title={(b as any).sync_error ?? ''}>⚠ ส่งไม่สำเร็จ</Badge>
-                          : <Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status}</Badge>}
+                          : <Badge variant={STATUS_BADGE[b.status] ?? 'default'}>{b.status === 'paid' ? 'ตัดชำระแล้ว' : b.status}</Badge>}
+                      </td>
+                      <td>
+                        {(b as any).repayment_no
+                          ? <a href={`/tx/repayment/${(b as any).repayment_id}`} className="text-xs text-brand hover:underline tabular-nums">{(b as any).repayment_no}</a>
+                          : <span className="text-xs text-muted">— รอตัดชำระ</span>}
                       </td>
                       <td className="text-[11px] font-mono text-muted">{b.netsuite_ap_id ?? '—'}</td>
                     </tr>

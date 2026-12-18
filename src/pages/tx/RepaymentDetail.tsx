@@ -691,6 +691,29 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
     [lines],
   );
 
+  // ใบตั้งหนี้ (AP Vendor Bill) ที่ใบตัดชำระนี้กำลังล้าง — จับจากงวด (facility_id+period) → schedule → ap_vendor_bill (MoM พี่ติ่ง)
+  const linePeriodKey = useMemo(
+    () => lines.filter((l) => l.facility_id && l.period != null).map((l) => `${l.facility_id}:${l.period}`).sort().join(','),
+    [lines],
+  );
+  const { data: apBillNos = [] } = useQuery({
+    queryKey: ['rp-ap-bills', linePeriodKey],
+    enabled: allocatedFacilityIds.length > 0 && linePeriodKey.length > 0,
+    queryFn: async () => {
+      const { data: schs } = await supabase
+        .from('installment_schedules')
+        .select('facility_id, period, ap_vendor_bill_id')
+        .in('facility_id', allocatedFacilityIds as string[]);
+      const want = new Set(lines.filter((l) => l.facility_id && l.period != null).map((l) => `${l.facility_id}|${l.period}`));
+      const billIds = [...new Set((schs ?? [])
+        .filter((s: any) => s.ap_vendor_bill_id && want.has(`${s.facility_id}|${s.period}`))
+        .map((s: any) => s.ap_vendor_bill_id))] as string[];
+      if (!billIds.length) return [] as string[];
+      const { data: bills } = await supabase.from('ap_vendor_bills').select('bill_no').in('id', billIds);
+      return [...new Set((bills ?? []).map((b: any) => b.bill_no).filter(Boolean))] as string[];
+    },
+  });
+
   /**
    * ยอดดอกเบี้ยค้างจ่ายที่ "ล้าง 2197109 ได้จริง" ของสัญญาที่จัดสรรในใบนี้
    *
@@ -1335,6 +1358,13 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {/* แสดงใบตั้งหนี้ (AP Vendor Bill) ที่ใบตัดชำระนี้กำลังล้าง — MoM พี่ติ่ง: reference AP bill ↔ repayment */}
+      {apBillNos.length > 0 && (
+        <div className="mb-3 text-xs text-muted">
+          ล้างใบตั้งหนี้ (AP Vendor Bill): <span className="font-semibold text-ink">{apBillNos.join(', ')}</span>
+        </div>
       )}
 
       {/* ล็อกช่องกรอกทั้งหน้าเมื่อเป็นโหมดดูอย่างเดียว ไม่มีสิทธิ์แก้ หรือลงบัญชีไปแล้ว */}
