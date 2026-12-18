@@ -451,13 +451,29 @@ Table repayments {
   wht             "numeric(18,2)" [not null, default: 0]
   penalty         "numeric(18,2)" [not null, default: 0, note: 'migration 0020']
   je_id           uuid            [ref: > journal_entries.id, note: 'JE ที่ลงบัญชีการชำระนี้ · on delete set null · migration 0020']
-  channel         text            [default: 'Bank Statement', note: 'Bank Stmt / AP / Cash']
+  channel         text            [default: 'Bank Statement', note: 'Bank Statement (Direct Debit) / Cheque · migration 0047']
+  payment_type    text            [note: 'วิธีชำระ: Cheque / Direct Debit / Wire / EFT / CreditCard · NULL ได้ · migration 0047, ขยายชุดค่า 0175']
   reference_no    text
   remark          text
+  bank_statement_line_id uuid     [note: 'soft FK → bank_statement_lines.id · back-link บรรทัด Bank Statement ที่จ่ายใบนี้ · migration 0045']
   status          text            [not null, default: 'Posted', note: 'Draft / Posted / Reversed']
   created_at      timestamptz     [not null, default: `now()`]
   updated_at      timestamptz     [not null, default: `now()`]
   Note: 'การชำระคืนหนี้ (repayment) — 1 ใบต่อ 1 งวด · gen JE ตอน post · migration 0003/0020'
+}
+
+Table repayment_lines {
+  id               uuid            [pk, default: `gen_random_uuid()`]
+  repayment_id     uuid            [not null, ref: > repayments.id, note: 'on delete cascade']
+  facility_type    text            [not null, note: 'legacy string code (polymorphic)']
+  facility_id      uuid            [note: 'soft FK ตัวสัญญา']
+  facility_type_id uuid            [ref: > facility_types.id, note: 'FK ชนิดสัญญา (normalize)']
+  contract_label   text
+  category         text            [not null, default: 'Interest', note: 'Principal | Interest | Fee | Penalty']
+  amount           "numeric(18,2)" [not null, default: 0]
+  period           integer         [note: 'งวดที่ตัดชำระ · migration 0176']
+  sort_order       int             [not null, default: 0]
+  Note: 'บรรทัดจัดสรรการชำระ (allocation) ต่อสัญญา/งวด/ประเภท ภายใต้ repayment 1 ใบ'
 }
 
 Ref: gl_accounts.company > subsidiaries.code  // soft link (normalize 0172) — text match ไม่ hard FK
