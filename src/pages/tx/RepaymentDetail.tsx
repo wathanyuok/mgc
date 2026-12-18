@@ -1179,6 +1179,13 @@ export function RepaymentDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (!canEdit) throw new Error('ไม่มีสิทธิ์ลงบัญชีใบตัดชำระ');
       if (totals.total <= 0) throw new Error('กรอกยอดที่ตัดชำระก่อน — ยอดรวมต้องมากกว่า 0');
 
+      // ช่องทาง Bank Statement (Direct Debit) = แบงก์หักเอง → เงินออกจริงเมื่อขึ้น statement เท่านั้น
+      // จึงต้องผูกบรรทัด Bank Statement ก่อน (สร้างใบตัดชำระจากหน้า Bank Statement) ถึงจะลงบัญชีได้
+      // (Cheque ไม่ต้อง — บริษัทออกเช็คเอง บันทึกได้เลย แล้วค่อย reconcile ตอนเช็ค clear)
+      if (header.channel === 'Bank Statement' && !sourceBankLineId) {
+        throw new Error('ช่องทาง Bank Statement (Direct Debit) ต้องสร้างใบตัดชำระจาก Bank Statement ก่อน (หรือเปลี่ยนวิธีชำระเป็น Cheque)');
+      }
+
       // สัญญาปลายทางต้อง Active ก่อนจึงตัดชำระจริงได้ — กันตัดชำระสัญญาที่ยัง Draft/รออนุมัติ
       const [facTable, noCol] = FACILITY_TABLE[header.facility_type] ?? ['', ''];
       if (facTable && allocatedFacilityIds.length > 0) {
