@@ -3,7 +3,7 @@ import { confirmDelete } from '@/lib/confirm';
 import { ClearFilters } from '@/components/shared/ClearFilters';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus as AddIcon, Search as SearchIcon, Trash2 as DeleteIcon, Calculator as CalcIcon } from 'lucide-react';
+import { Plus as AddIcon, Search as SearchIcon, Trash2 as DeleteIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Box, Stack, Typography, Button, TextField, MenuItem, InputAdornment, Card, CardContent,
@@ -140,11 +140,11 @@ export function FXFList() {
       </Stack>
       <Box sx={{ mb: 2, display: 'flex', gap: 1 }}>
         <Button variant="contained" startIcon={<AddIcon size={16} />} onClick={() => navigate('/tx/fxf/new')}>New FX Forward</Button>
-        <Button variant="outlined" startIcon={<CalcIcon size={16} />}
+        <Button variant="outlined"
           disabled={!can('fxf', 'edit')}
           title={!can('fxf', 'edit') ? 'ไม่มีสิทธิ์ลงบัญชีตีราคา' : ''}
           onClick={() => setValuationOpen(true)}>
-          🧮 ตีราคาสิ้นเดือนทั้งพอร์ต
+          ตีราคาสิ้นเดือนทั้งพอร์ต
         </Button>
       </Box>
 
@@ -456,7 +456,7 @@ function MonthlyValuationDialog({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle>🧮 FX Forward — Monthly Valuation (MTM)</DialogTitle>
+      <DialogTitle>FX Forward — Monthly Valuation (MTM)</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography variant="body2" color="text.secondary">
