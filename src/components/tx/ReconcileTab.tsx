@@ -863,7 +863,7 @@ function AdjustDialog({
         refund_amount: refundAmount,
         notes: notes || undefined,
       });
-      toast.success(`✓ Adjust งวด ${r.period} แล้ว · สร้าง JE reallocation`);
+      toast.success(`✓ บันทึกการปรับงวด ${r.period} แล้ว · รอฝ่ายบัญชีตั้งรายการใน NetSuite`);
       onDone();
       onClose();
     } catch (e: any) {

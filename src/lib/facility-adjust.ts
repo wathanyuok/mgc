@@ -17,7 +17,6 @@
 //   ถ้า Δ < 0 (กลับด้าน)
 
 import { supabase } from './supabase';
-import { createJE, postJE } from './je';
 import { facilityTypeIdByCode, normalizeFacilityCode } from './facility-types';
 
 // รหัสจริงจากผัง COA (NetSuite) — เดิม 410100/120200 เป็น placeholder ไม่มีในผัง
@@ -131,61 +130,10 @@ export async function postFacilityAdjustment(input: FacilityAdjustInput): Promis
   if (error) throw error;
   if (!row) throw new Error('insert facility_adjustments returned no row');
 
-  const delta = round2(adjP - origP);
-  const today = new Date().toISOString().slice(0, 10);
-  const facLabel = input.facility_no ?? `${input.facility_type}/${input.facility_id.slice(0, 8)}`;
-  let jeId: string | null = null;
-
-  if (Math.abs(delta) >= 0.01) {
-    const amt = Math.abs(delta);
-    const lines = delta > 0
-      ? [
-          {
-            account_code: FACILITY_ADJUST_GL.interestIncome.code,
-            account_name: FACILITY_ADJUST_GL.interestIncome.name,
-            dr: amt,
-            description: `Reallocate: reduce interest recognised — ${facLabel} period ${input.period}`,
-          },
-          {
-            account_code: FACILITY_ADJUST_GL.loanPrincipal.code,
-            account_name: FACILITY_ADJUST_GL.loanPrincipal.name,
-            cr: amt,
-            description: `Reallocate: increase principal cut — ${facLabel} period ${input.period}`,
-          },
-        ]
-      : [
-          {
-            account_code: FACILITY_ADJUST_GL.loanPrincipal.code,
-            account_name: FACILITY_ADJUST_GL.loanPrincipal.name,
-            dr: amt,
-            description: `Reallocate: reverse principal cut — ${facLabel} period ${input.period}`,
-          },
-          {
-            account_code: FACILITY_ADJUST_GL.interestIncome.code,
-            account_name: FACILITY_ADJUST_GL.interestIncome.name,
-            cr: amt,
-            description: `Reallocate: increase interest recognised — ${facLabel} period ${input.period}`,
-          },
-        ];
-
-    const je = await createJE({
-      source_type: 'FACILITY_ADJUST',
-      source_id: row.id,
-      je_date: today,
-      description: `Reconcile — ${facLabel} period ${input.period} (${input.reason})`,
-      remark: `${input.facility_type} · Δ principal ${delta.toFixed(2)} · reason=${input.reason}${input.notes ? ' · ' + input.notes : ''}`,
-      lines,
-    });
-    await postJE(je.id, 'user');
-    jeId = je.id;
-
-    await supabase
-      .from('facility_adjustments')
-      .update({ je_id: jeId, updated_at: new Date().toISOString() })
-      .eq('id', row.id);
-  }
-
-  return { ...(row as any), je_id: jeId };
+  // ตาม MoM §6 (Reconcile): การกระทบยอด/ปรับสัดส่วน → "บันทึก (note) ไว้เฉยๆ" ไม่ลง JE จากระบบเรา
+  // ฝ่ายบัญชีจะเอา note ไปตั้งรายการปรับใน NetSuite (GL) เองหลังบ้าน · หน้า Reconcile ค้างสถานะไว้ให้เห็น
+  // (JE หลักของการตัดชำระ/repayment ยังลงปกติ — ที่ตัดออกคือเฉพาะ JE reallocation ตอน reconcile)
+  return { ...(row as any), je_id: null };
 }
 
 /** List all adjustments for a given facility, oldest period first, latest first within period. */
