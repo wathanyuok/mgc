@@ -927,21 +927,39 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (ex && ex.length > 0) throw new Error(`Fee JE มีอยู่แล้ว: ${ex[0].je_number}`);
       const fee = Math.round(feeCalc.fee * 100) / 100;
       if (fee <= 0) throw new Error('Fee = 0 — ตรวจสอบ Amount / Fee Rate');
+      const jeDate = form.issue_date ?? today;
+      const commitAmt = Math.round((form.amount ?? 0) * 100) / 100;
+
+      // แยกเป็น 2 ใบ: รายการจริง (LC_FEE) กับ memo นอกงบ (LC_COMMITMENT)
+      // — คนละชนิด (BS/P&L จริง vs disclosure) · กลับรายการคนละจังหวะ (fee ทยอยตัด · commitment กลับตอน Convert/Settle)
       const je = await createJE({
         source_type: 'LC_FEE',
         source_id: id,
-        je_date: form.issue_date ?? today,
+        je_date: jeDate,
         description: `L/C Fee — ${form.lc_no}`,
         lines: [
           // Upfront fee paid → Prepaid (amortized over L/C life in Schedule Calculate)
           { account_code: lcAccts.prepaidFee.code, account_name: lcAccts.prepaidFee.name, dr: fee, description: `L/C fee prepaid (${form.fee_mode})` },
           { account_code: lcAccts.bankPayable.code, account_name: lcAccts.bankPayable.name, cr: fee, description: 'Payable to bank' },
-          // Off-Balance memo (contingent commitment)
-          { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, dr: Math.round((form.amount ?? 0) * 100) / 100, description: 'L/C commitment (off-balance)' },
-          { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, cr: Math.round((form.amount ?? 0) * 100) / 100, description: 'Contra — off-balance' },
         ],
       });
       await postJE(je.id, 'user');
+
+      // Off-Balance memo (contingent commitment) — ใบแยก
+      if (commitAmt > 0.005) {
+        const commitJE = await createJE({
+          source_type: 'LC_COMMITMENT',
+          source_id: id,
+          je_date: jeDate,
+          description: `L/C Commitment (Off-Balance) — ${form.lc_no}`,
+          lines: [
+            { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, dr: commitAmt, description: 'L/C commitment (off-balance)' },
+            { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, cr: commitAmt, description: 'Contra — off-balance' },
+          ],
+        });
+        await postJE(commitJE.id, 'user');
+      }
+
       await supabase.from('letters_of_credit').update({ status: 'Active' }).eq('id', id);
       return je.je_number;
     },
@@ -1353,10 +1371,21 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
           </table>
           {id && (
             <div className="flex items-center gap-3">
-              <Button type="button" variant="primary" size="sm" disabled={postFeeJE.isPending || !can('lc', 'approve')} onClick={() => postFeeJE.mutate()}>
-                📋 ลงบัญชีค่าธรรมเนียมแรกเข้า
-              </Button>
-              <span className="text-xs text-muted">Dr Prepaid L/C Fee / Cr Bank Payable + Off-Balance memo → Active · ตัดบัญชีรายงวดที่ Schedule Calculate</span>
+              {hasUpfrontJE ? (
+                <>
+                  <Button type="button" variant="outline" size="sm" disabled>
+                    ✓ ลงบัญชีค่าธรรมเนียมแล้ว
+                  </Button>
+                  <span className="text-xs text-muted">ค่าธรรมเนียมแรกเข้า + ภาระนอกงบ ลงบัญชีแล้ว · ตัดบัญชีรายงวดที่ Schedule Calculate</span>
+                </>
+              ) : (
+                <>
+                  <Button type="button" variant="primary" size="sm" disabled={postFeeJE.isPending || !can('lc', 'approve')} onClick={() => postFeeJE.mutate()}>
+                    📋 ลงบัญชีค่าธรรมเนียมแรกเข้า
+                  </Button>
+                  <span className="text-xs text-muted">Dr Prepaid L/C Fee / Cr Bank Payable + Off-Balance memo → Active · ตัดบัญชีรายงวดที่ Schedule Calculate</span>
+                </>
+              )}
             </div>
           )}
         </div>

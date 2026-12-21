@@ -44,7 +44,7 @@ export interface NewJEInput {
 export const JE_SOURCE_MENUS: { menu: string; codes: string[] }[] = [
   { menu: 'Promissory Note',  codes: ['PN_DRAWDOWN', 'PN_ACCRUED'] },
   { menu: 'LG / BG',          codes: ['LG_ISSUE_OFFBALANCE', 'LG_FEE', 'LG_REFUND', 'LG_EXPIRE_REVERSE', 'LG_TERMINATE_REVERSE', 'LG_OFFBALANCE_REVERSE'] },
-  { menu: 'Letter of Credit', codes: ['LC_FEE', 'LC_FEE_RECOG', 'LC_CONVERT', 'LC_SETTLE', 'LC_OFFBALANCE_REVERSE'] },
+  { menu: 'Letter of Credit', codes: ['LC_FEE', 'LC_FEE_RECOG', 'LC_CONVERT', 'LC_SETTLE', 'LC_COMMITMENT', 'LC_OFFBALANCE_REVERSE'] },
   { menu: 'Floor Plan',       codes: ['FP_DRAWDOWN', 'FP_ACCRUED', 'FP_CURTAIL', 'AR_AP_NETTING', 'FA_TRANSFER'] },
   { menu: 'Overdraft',        codes: ['OD_ACCRUED'] },
   { menu: 'Trust Receipt',    codes: ['TR_DRAWDOWN', 'TR_ACCRUED'] },

@@ -995,6 +995,8 @@ export const JE_SOURCE_TYPES = [
   'FXF_FEE', 'FX_VALUATION', 'FXF_FAIRVALUE', 'FXF_SETTLEMENT',
   // LC
   'LC_FEE', 'LC_FEE_RECOG', 'LC_CONVERT', 'LC_SETTLE',
+  // ภาระผูกพันนอกงบ (memo) ตอนเปิด L/C — แยกใบจาก LC_FEE (รายการจริง)
+  'LC_COMMITMENT',
   // กลับรายการภาระผูกพันนอกงบทางอื่น — ปิดเอง ยกเลิกเอง หมดอายุเอง
   'LC_OFFBALANCE_REVERSE',
   // Loan — LOAN_PAY ถูกถอดออก การชำระเงินต้นลงผ่าน REPAYMENT ไม่มีโค้ดไหนสร้างค่านี้
