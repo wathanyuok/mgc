@@ -1030,9 +1030,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (blockSelfConvert) throw new Error('คุณเป็นคนขอแปลงรายการนี้เอง — ต้องให้คนอื่นเป็นผู้อนุมัติ');
       if (form.status === 'Converted') throw new Error('L/C นี้แปลงเป็น TR แล้ว');
 
-      // Idempotency — block if Convert JE already posted
+      // Idempotency — block if Convert JE หรือใบกลับภาระนอกงบ posted แล้ว
+      // (prepaid หมด → ไม่มี LC_CONVERT มีแต่ LC_COMMITMENT_REVERSE จึงต้องเช็กทั้งคู่)
       const { data: existingConvert } = await supabase.from('journal_entries')
-        .select('je_number').eq('source_type', 'LC_CONVERT').eq('source_id', id)
+        .select('je_number').in('source_type', ['LC_CONVERT', 'LC_COMMITMENT_REVERSE']).eq('source_id', id)
         .eq('status', 'Posted').eq('is_reversal', false);
       if (existingConvert && existingConvert.length > 0) {
         throw new Error(`Convert JE มีอยู่แล้ว: ${existingConvert[0].je_number}`);
@@ -1045,13 +1046,9 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         .reduce((s, r) => s + r.feeAmount, 0);
       const prepaidRemaining = Math.max(0, Math.round((feeCalc.fee - recognised) * 100) / 100);
 
-      // ── Build LC_CONVERT JE ──
-      // 1) Reverse Off-Balance contingent
-      // 2) Write-off any remaining Prepaid Fee → Fee Expense (early close)
-      const lines: any[] = [
-        { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, dr: amountTHB, description: 'Reverse contra — Convert to T/R' },
-        { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, cr: amountTHB, description: 'Reverse L/C commitment (off-balance) — Convert' },
-      ];
+      // ── Build LC_CONVERT JE ── (รายการจริงล้วน: write-off prepaid เท่านั้น)
+      // การกลับภาระนอกงบ (memo) แยกไปใบ LC_COMMITMENT_REVERSE
+      const lines: any[] = [];
       if (prepaidRemaining > 0.005) {
         lines.push(
           { account_code: lcAccts.feeExpense.code, account_name: lcAccts.feeExpense.name, dr: prepaidRemaining, description: 'Write-off remaining prepaid L/C fee (early Convert)' },
@@ -1059,15 +1056,33 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         );
       }
 
-      const convertJE = await createJE({
-        source_type: 'LC_CONVERT',
+      // มี write-off จริงถึงจะโพสต์ LC_CONVERT (ถ้า prepaid หมดแล้วไม่มีรายการจริง ก็ไม่ต้องมีใบเปล่า)
+      let convertJE: any = null;
+      if (lines.length > 0) {
+        convertJE = await createJE({
+          source_type: 'LC_CONVERT',
+          source_id: id,
+          je_date: convertDate,
+          description: `L/C Convert → T/R — ${form.lc_no}`,
+          remark: `LC ${form.lc_no} converted to T/R · Prepaid write-off ${fmtMoney(prepaidRemaining)}`,
+          lines,
+        });
+        await postJE(convertJE.id, 'user');
+      }
+
+      // ── LC_COMMITMENT_REVERSE: กลับภาระนอกงบ (memo) — ใบแยก ──
+      const convertRevJE = await createJE({
+        source_type: 'LC_COMMITMENT_REVERSE',
         source_id: id,
         je_date: convertDate,
-        description: `L/C Convert → T/R — ${form.lc_no}`,
-        remark: `LC ${form.lc_no} converted to T/R · Off-Balance ${fmtMoney(amountTHB)} reversed${prepaidRemaining > 0.005 ? ` · Prepaid write-off ${fmtMoney(prepaidRemaining)}` : ''}`,
-        lines,
+        description: `L/C Commitment Reverse (Convert → T/R) — ${form.lc_no}`,
+        remark: `LC ${form.lc_no} · Off-Balance ${fmtMoney(amountTHB)} reversed on Convert`,
+        lines: [
+          { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, dr: amountTHB, description: 'Reverse contra — Convert to T/R' },
+          { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, cr: amountTHB, description: 'Reverse L/C commitment (off-balance) — Convert' },
+        ],
       });
-      await postJE(convertJE.id, 'user');
+      await postJE(convertRevJE.id, 'user');
 
       // ── Create new TR (Draft) ──
       const trNo = `${form.lc_no}-TR`;
@@ -1230,21 +1245,20 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         .select('je_number').eq('source_type', 'LC_SETTLE').eq('source_id', id);
       if (ex && ex.length > 0) throw new Error(`Settlement JE มีอยู่แล้ว: ${ex[0].je_number}`);
 
+      // ── LC_SETTLE: รายการจริงล้วน (จ่าย supplier + FX + write-off prepaid) ──
+      // การกลับภาระนอกงบ (memo) แยกไปใบ LC_COMMITMENT_REVERSE เพื่อไม่ให้ Total ปนของจริง+memo
       const lines: any[] = [
         // (1) Pay supplier
         { account_code: lcAccts.apSupplier.code, account_name: lcAccts.apSupplier.name, dr: thbAtIssue, description: `Pay ${form.beneficiary ?? 'beneficiary'} (booked @ ${issueRate})` },
         { account_code: lcAccts.bankCash.code, account_name: lcAccts.bankCash.name, cr: thbAtSettle, description: `Cash out @ ${settleRate} on ${settleDate}` },
-        // (2) Reverse off-balance
-        { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, cr: thbAtIssue, description: 'Reverse L/C commitment (off-balance)' },
-        { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, dr: thbAtIssue, description: 'Reverse contra — off-balance' },
       ];
-      // (3) FX revaluation
+      // (2) FX revaluation
       if (fxDiff > 0.005) {
         lines.push({ account_code: lcAccts.fxLoss.code, account_name: lcAccts.fxLoss.name, dr: fxDiff, description: `FX loss (settle ${settleRate} > issue ${issueRate})` });
       } else if (fxDiff < -0.005) {
         lines.push({ account_code: lcAccts.fxGain.code, account_name: lcAccts.fxGain.name, cr: -fxDiff, description: `FX gain (settle ${settleRate} < issue ${issueRate})` });
       }
-      // (4) Write-off prepaid fee remaining (if closing before Expiry)
+      // (3) Write-off prepaid fee remaining (if closing before Expiry)
       if (prepaidRemaining > 0.005) {
         lines.push({ account_code: lcAccts.feeExpense.code, account_name: lcAccts.feeExpense.name, dr: prepaidRemaining, description: 'Write-off remaining prepaid L/C fee (early close)' });
         lines.push({ account_code: lcAccts.prepaidFee.code, account_name: lcAccts.prepaidFee.name, cr: prepaidRemaining, description: 'Clear prepaid L/C fee balance' });
@@ -1258,6 +1272,21 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         lines,
       });
       await postJE(je.id, 'user');
+
+      // ── LC_COMMITMENT_REVERSE: กลับภาระนอกงบ (memo) — ใบแยก ──
+      if (thbAtIssue > 0.005) {
+        const revJE = await createJE({
+          source_type: 'LC_COMMITMENT_REVERSE',
+          source_id: id,
+          je_date: settleDate,
+          description: `L/C Commitment Reverse (Pay & Close) — ${form.lc_no}`,
+          lines: [
+            { account_code: lcAccts.contingentContra.code, account_name: lcAccts.contingentContra.name, dr: thbAtIssue, description: 'Reverse contra — off-balance' },
+            { account_code: lcAccts.contingent.code, account_name: lcAccts.contingent.name, cr: thbAtIssue, description: 'Reverse L/C commitment (off-balance)' },
+          ],
+        });
+        await postJE(revJE.id, 'user');
+      }
 
       await supabase.from('letters_of_credit').update({
         status: 'Closed',

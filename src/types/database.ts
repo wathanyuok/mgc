@@ -997,6 +997,8 @@ export const JE_SOURCE_TYPES = [
   'LC_FEE', 'LC_FEE_RECOG', 'LC_CONVERT', 'LC_SETTLE',
   // ภาระผูกพันนอกงบ (memo) ตอนเปิด L/C — แยกใบจาก LC_FEE (รายการจริง)
   'LC_COMMITMENT',
+  // กลับภาระนอกงบ (memo) ตอน Pay & Close / Convert — แยกใบจาก LC_SETTLE/LC_CONVERT
+  'LC_COMMITMENT_REVERSE',
   // กลับรายการภาระผูกพันนอกงบทางอื่น — ปิดเอง ยกเลิกเอง หมดอายุเอง
   'LC_OFFBALANCE_REVERSE',
   // Loan — LOAN_PAY ถูกถอดออก การชำระเงินต้นลงผ่าน REPAYMENT ไม่มีโค้ดไหนสร้างค่านี้
