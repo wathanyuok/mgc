@@ -141,13 +141,30 @@ export async function generateVendorBills(
 ): Promise<{ created: number; skipped: number }> {
   if (rows.length === 0) return { created: 0, skipped: 0 };
 
+  // กันตั้งหนี้ซ้ำ: เช็คใบที่ "ยังไม่ยกเลิก" ของ (สัญญา, งวด) แล้วกรองออก
+  //   แถว cancelled ไม่กันซ้ำ → reverse แล้วกวาดตั้งใหม่ได้ (ตรงกับ partial index uq_avb_period_active · mig 0177)
+  const ftIds = [...new Set(rows.map((r) => r.facility_type_id))];
+  const fIds = [...new Set(rows.map((r) => r.facility_id))];
+  const { data: existingActive } = await supabase
+    .from('ap_vendor_bills')
+    .select('facility_type_id, facility_id, period')
+    .in('facility_type_id', ftIds).in('facility_id', fIds)
+    .neq('status', 'cancelled');
+  const existSet = new Set(
+    (existingActive ?? []).map((b: any) => `${b.facility_type_id}|${b.facility_id}|${b.period}`),
+  );
+  const rowsToInsert = rows.filter(
+    (r) => !existSet.has(`${r.facility_type_id}|${r.facility_id}|${r.period}`),
+  );
+  if (rowsToInsert.length === 0) return { created: 0, skipped: rows.length };
+
   // running number — นับฐานครั้งเดียวแล้ว +index (ไม่เรียก RPC ต่อแถว)
   const { count } = await supabase
     .from('ap_vendor_bills')
     .select('*', { count: 'exact', head: true });
   let n = count ?? 0;
 
-  const payloads = rows.map((r) => {
+  const payloads = rowsToInsert.map((r) => {
     n += 1;
     return {
       bill_no: `AVB${String(n).padStart(5, '0')}`,
@@ -171,10 +188,9 @@ export async function generateVendorBills(
     };
   });
 
-  // bulk upsert — รายการที่ซ้ำ (unique สัญญา+งวด) ถูกข้ามอัตโนมัติ
   const { data, error } = await supabase
     .from('ap_vendor_bills')
-    .upsert(payloads, { onConflict: 'facility_type_id,facility_id,period', ignoreDuplicates: true })
+    .insert(payloads)
     .select('id, schedule_id');
   if (error) throw error;
   const inserted = (data ?? []) as { id: string; schedule_id: string | null }[];
