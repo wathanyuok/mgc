@@ -302,7 +302,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
           .from('journal_entries').select('je_number, sync_status').in('id', revIds);
         const pending = (revs ?? []).filter((r: any) => r.sync_status !== 'synced');
         if (pending.length > 0) {
-          throw new Error(`ต้อง Push ใบกลับรายการ (${pending.map((r: any) => r.je_number).join(', ')}) เข้า NetSuite ก่อน จึงจะลงบัญชีวันเบิกเงินใหม่ได้ — ไม่งั้นยอดใน NetSuite จะซ้ำ`);
+          throw new Error(`ไม่สามารถลงบัญชีวันเบิกเงินใหม่ได้ เนื่องจากใบกลับรายการ ${pending.map((r: any) => r.je_number).join(', ')} ยังไม่ได้ส่งเข้า NetSuite — กรุณากด “Push to NetSuite” ก่อน`);
         }
       }
 
