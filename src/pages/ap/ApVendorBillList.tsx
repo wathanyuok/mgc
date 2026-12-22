@@ -10,6 +10,7 @@ import {
   sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, apBillJELines, type VendorBill,
 } from '@/lib/ap-vendor-bill';
 import { usePaymentMethods } from '@/lib/payment-methods';
+import { confirmDelete } from '@/lib/confirm';
 
 // วันที่ 1 และวันสิ้นเดือนของเดือนปัจจุบัน (ค่า default ของช่วง due date)
 function monthRange(): { from: string; to: string } {
@@ -220,6 +221,27 @@ export function ApVendorBillList() {
     qc.invalidateQueries({ queryKey: ['avb-list'] });
   };
 
+  // Reverse = void ใบตั้งหนี้ทิ้ง (NS void + ปลดลิงก์งวด) · guard: paid ต้องกลับ Repayment ก่อน
+  // หมายเหตุ: การแก้ข้อมูลไม่ต้องใช้ตัวนี้ — แก้ต้นทาง → draft → ส่งใหม่ (NS upsert ทับด้วย externalid เดิม AVB-<bill_no>)
+  const cancelBill = useMutation({
+    mutationFn: async (b: VendorBill) => {
+      const reallyPaid = b.status === 'paid' && !!(b as any).repayment_no;
+      if (reallyPaid) throw new Error('ใบนี้ถูกตัดชำระแล้ว — กลับรายการที่ Repayment ก่อน จึงจะยกเลิกได้');
+      // TODO(NetSuite): void Vendor Bill ฝั่ง NS (F13) — stub
+      await supabase.from('ap_vendor_bills')
+        .update({ status: 'cancelled', sync_status: null, netsuite_ap_id: null })
+        .eq('id', b.id);
+      // ปลดลิงก์งวด → กวาดตั้งหนี้ใหม่ได้
+      if ((b as any).schedule_id) {
+        await supabase.from('installment_schedules')
+          .update({ ap_vendor_bill_id: null, ap_billed: false })
+          .eq('id', (b as any).schedule_id);
+      }
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['avb-list'] }); toast.success('ยกเลิกใบตั้งหนี้แล้ว (void NS · stub) · งวดนี้กวาดตั้งใหม่ได้'); },
+    onError: (e: any) => toast.error(e?.message ?? 'ยกเลิกไม่สำเร็จ'),
+  });
+
   const toggle = (id: string) =>
     setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const draftRows = rows.filter((b) => b.status === 'draft');
@@ -357,6 +379,7 @@ export function ApVendorBillList() {
                     <th>Status</th>
                     <th>Repayment</th>
                     <th>NetSuite AP</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -408,6 +431,36 @@ export function ApVendorBillList() {
                           : <span className="text-xs text-muted">รอตัดชำระ</span>}
                       </td>
                       <td className="text-[11px] font-mono text-muted">{b.netsuite_ap_id ?? '—'}</td>
+                      <td className="whitespace-nowrap">
+                        {(() => {
+                          // ใช้ logic เดียวกับ badge: paid จริงต้องมี repayment ผูกอยู่ · ไม่งั้นถือเป็น sent (reverse ได้)
+                          const reallyPaid = b.status === 'paid' && !!(b as any).repayment_no;
+                          const effStatus = b.status === 'paid' && !reallyPaid ? 'sent' : b.status;
+                          if (effStatus === 'sent') {
+                            // ปุ่มเดียว "Reverse" = void ใบตั้งหนี้ทิ้ง (NS void + ปลดลิงก์งวด)
+                            // แก้ข้อมูลไม่ต้องใช้ปุ่มนี้ — แก้ต้นทาง → draft → ส่งใหม่ (NS upsert ทับด้วย externalid เดิม)
+                            return (
+                              <Button type="button" variant="outline" size="sm"
+                                disabled={cancelBill.isPending}
+                                onClick={async () => {
+                                  const ok = await confirmDelete({
+                                    title: `Reverse ใบตั้งหนี้ ${b.bill_no ?? ''}?`,
+                                    html: 'ใบนี้จะถูก void ที่ NetSuite และงวดนี้จะกลับเป็นยังไม่ตั้งหนี้<br/>ใช้เฉพาะเมื่อไม่ต้องตั้งหนี้ใบนี้แล้ว<br/><br/><span style="color:#6b7280;font-size:0.82em">(กรณีแก้ข้อมูล: ไม่ต้อง Reverse — แก้ที่ต้นทางแล้วส่งใหม่ได้เลย)</span>',
+                                    confirmText: 'Reverse',
+                                  });
+                                  if (ok) cancelBill.mutate(b);
+                                }}
+                                title="Reverse — void Vendor Bill ที่ NetSuite + ปลดลิงก์งวด (สำหรับใบที่ไม่ต้องตั้งหนี้แล้ว)">
+                                ↩ Reverse
+                              </Button>
+                            );
+                          }
+                          if (reallyPaid) {
+                            return <span className="text-[11px] text-muted" title="ตัดชำระแล้ว — ยกเลิกต้องกลับรายการที่ Repayment ก่อน">กลับที่ Repayment</span>;
+                          }
+                          return <span className="text-muted">—</span>;
+                        })()}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -282,10 +282,29 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (form.status !== 'Approved' && form.status !== 'Active')
         throw new Error(`ลงบัญชีวันเบิกเงินได้เฉพาะ P/N ที่อนุมัติแล้ว — สถานะปัจจุบัน: "${form.status}"`);
       if (!form.amount) throw new Error('ยังไม่มีเงินต้น (Amount)');
+      // นับเฉพาะใบเบิกที่ยัง active (is_reversal=false) — ใบที่ถูกกลับรายการแล้วไม่บล็อก (เบิกใหม่ได้)
       const { data: ex } = await supabase
         .from('journal_entries').select('je_number')
-        .eq('source_type', 'PN_DRAWDOWN').eq('source_id', id).eq('status', 'Posted');
+        .eq('source_type', 'PN_DRAWDOWN').eq('source_id', id)
+        .eq('status', 'Posted').eq('is_reversal', false);
       if (ex && ex.length > 0) throw new Error(`Drawdown JE มีอยู่แล้ว: ${ex[0].je_number}`);
+
+      // กัน NetSuite บวม: ถ้าใบเบิกเดิม "เคยส่ง NS แล้ว" ถูกกลับรายการ แต่ใบกลับ "ยังไม่ push NS"
+      //   → ต้อง push ใบกลับก่อน ไม่งั้น NS จะค้างใบเบิกเก่า + เบิกใหม่ = ซ้ำ 2 เท่า (F5 Reverse = push แยก)
+      const { data: reversedOrigs } = await supabase
+        .from('journal_entries').select('reversed_by_je_id')
+        .eq('source_type', 'PN_DRAWDOWN').eq('source_id', id)
+        .eq('status', 'Reversed').eq('is_reversal', false)
+        .eq('sync_status', 'synced').not('reversed_by_je_id', 'is', null);
+      const revIds = (reversedOrigs ?? []).map((r: any) => r.reversed_by_je_id).filter(Boolean);
+      if (revIds.length > 0) {
+        const { data: revs } = await supabase
+          .from('journal_entries').select('je_number, sync_status').in('id', revIds);
+        const pending = (revs ?? []).filter((r: any) => r.sync_status !== 'synced');
+        if (pending.length > 0) {
+          throw new Error(`ต้อง Push ใบกลับรายการ (${pending.map((r: any) => r.je_number).join(', ')}) เข้า NetSuite ก่อน จึงจะลงบัญชีวันเบิกเงินใหม่ได้ — ไม่งั้นยอดใน NetSuite จะซ้ำ`);
+        }
+      }
 
       const cash = glFor('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
       const note = glFor('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน');
