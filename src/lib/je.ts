@@ -4,6 +4,7 @@ import type { JournalEntry, JELine } from '@/types/database';
 
 import { toast } from 'sonner';
 import { logAudit } from './audit-trail';
+import { assertReversalPushed } from './reversal-guard';
 
 export interface NewJELine {
   account_code?: string;
@@ -21,6 +22,8 @@ export interface NewJEInput {
   description?: string;
   remark?: string;
   lines: NewJELine[];
+  /** ข้ามการเช็ค reversal-pushed — ใช้เฉพาะตอนสร้างใบกลับรายการเอง (reverseJE) */
+  skipReversalGuard?: boolean;
 }
 
 /**
@@ -73,6 +76,12 @@ export function jeSourceLabel(code: string | null | undefined): string {
 }
 
 export async function createJE(input: NewJEInput): Promise<JournalEntry> {
+  // กัน NetSuite บวม (ส่วนกลาง · ครอบทุก event): ถ้าใบเดิมของ (source_type, source_id, งวด) นี้
+  //   synced แล้วถูกกลับรายการ แต่ใบกลับยังไม่ push NS → ห้ามสร้างใบใหม่จนกว่าจะ push ใบกลับก่อน
+  //   ข้ามเฉพาะตอนสร้างใบกลับเอง (skipReversalGuard จาก reverseJE)
+  if (!input.skipReversalGuard && input.source_id) {
+    await assertReversalPushed(input.source_type, input.source_id, 'ลงบัญชีใบนี้', input.source_period ?? null);
+  }
   // 1. Get next JE number from function
   const { data: numData, error: numErr } = await supabase.rpc('next_je_number');
   if (numErr) throw numErr;
@@ -427,6 +436,7 @@ export async function reverseJE(
     source_type: orig.source_type,
     source_id: orig.source_id,
     source_period: orig.source_period,
+    skipReversalGuard: true,   // ใบกลับรายการเอง — ไม่ต้องเช็ค
     je_date: (() => {
       // Local-timezone-safe today.
       const d = new Date();

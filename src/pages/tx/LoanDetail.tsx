@@ -1228,7 +1228,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
       const { data: ex } = await supabase
         .from('journal_entries')
         .select('je_number')
-        .eq('source_type', 'LOAN_DRAWDOWN').eq('source_id', id).eq('status', 'Posted');
+        .eq('source_type', 'LOAN_DRAWDOWN').eq('source_id', id).eq('status', 'Posted').eq('is_reversal', false);
       if (ex && ex.length > 0) throw new Error(`Drawdown JE มีอยู่แล้ว: ${ex[0].je_number}`);
 
       const cash = glFor('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
