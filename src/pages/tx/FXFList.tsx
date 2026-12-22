@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { confirmDelete } from '@/lib/confirm';
 import { ClearFilters } from '@/components/shared/ClearFilters';
 import { Link, useNavigate } from 'react-router-dom';
@@ -210,7 +210,7 @@ export function FXFList() {
                     <TableCell>{r.ccy_buy}/{r.ccy_sell}</TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(r.amount_buy, { decimals: 4 })}</TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(r.amount_sell, { decimals: 2 })}</TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.forward_rate.toFixed(6)}</TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.forward_rate.toFixed(4)}</TableCell>
                     <TableCell>{fmtDate(r.deal_date)}</TableCell>
                     <TableCell>{fmtDate(r.value_date)}</TableCell>
                     <TableCell>
@@ -275,7 +275,7 @@ function MonthlyValuationDialog({
 }) {
   const [valuationDate, setValuationDate] = useState<string>(() => fmtDateISO(lastDayOfMonth(new Date())));
   // Per-currency spot rates the user pastes in (e.g. USD=35.60)
-  const [ratesText, setRatesText] = useState<string>('USD=35.60\nJPY=0.2400\nEUR=38.50');
+  const [ratesText, setRatesText] = useState<string>('USD=35.6000\nJPY=0.2400\nEUR=38.5000');
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
   const [posting, setPosting] = useState(false);
@@ -283,6 +283,12 @@ function MonthlyValuationDialog({
   const [fetchingRates, setFetchingRates] = useState(false);
   // อัตราที่ดึงจาก NetSuite — แยกจากช่องวางเอง (ratesText) เพื่อ "เทียบ" แล้วให้เลือก replace รายสัญญา
   const [nsRates, setNsRates] = useState<Map<string, number>>(new Map());
+
+  // เปิด dialog → ดึง Spot Rate จาก NetSuite อัตโนมัติ (กล่องจะโชว์เฉพาะสกุลที่มีสัญญา Active จริง · ตรงกับตอนกดดึง)
+  useEffect(() => {
+    if (open) fetchRatesFromNS();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   async function fetchRatesFromNS() {
     setFetchingRates(true);
@@ -301,6 +307,11 @@ function MonthlyValuationDialog({
       const m = new Map<string, number>();
       list.forEach((r) => m.set(r.ccy.toUpperCase(), r.rate));
       setNsRates(m);
+      // เติมค่าที่ดึงจาก NetSuite ลงกล่อง "Spot Rates per Currency" ด้วย — ผู้ใช้เห็นค่าเดียวกัน (แก้ manual override ต่อได้)
+      if (list.length > 0) {
+        // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
+        setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
+      }
       toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
@@ -471,12 +482,11 @@ function MonthlyValuationDialog({
               InputLabelProps={{ shrink: true }}
             />
             <TextField inputProps={{ maxLength: 2000 }}
-              label="Spot Rates per Currency (วางทีละบรรทัด)"
+              label="Spot Rates per Currency (NetSuite)"
               multiline
               minRows={3}
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
-              helperText={`รูปแบบ CCY=rate เช่น USD=35.60 · ${ratesText.length.toLocaleString()} / 2,000`}
             />
           </Box>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>

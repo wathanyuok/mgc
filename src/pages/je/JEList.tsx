@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
-import { reverseJE, jeSourceLabel, jeSourceCodes, JE_SOURCE_MENUS } from '@/lib/je';
+import { reverseJE, jeSourceLabel, jeEventLabel, jeSourceCodes, JE_SOURCE_MENUS } from '@/lib/je';
 import { pushJournalEntryToNetSuite } from '@/lib/netsuite-stub';
 import { useAuth, useCurrentUserLabel } from '@/lib/auth';
 import { useReadOnly } from '@/lib/readonly';
@@ -130,6 +130,17 @@ export function JEList() {
           (r.source_id && matchedSourceIds.has(r.source_id)),
         );
       }
+      // ใบกลับรายการ (REV) — หา "ใบเดิม" ที่ถูกกลับ (ใบเดิม.reversed_by_je_id = ใบกลับ.id) เพื่อโชว์ลิงก์ในหน้า list
+      const revIds = rows.filter((r) => r.is_reversal).map((r) => r.id);
+      if (revIds.length > 0) {
+        const { data: origs } = await supabase
+          .from('journal_entries')
+          .select('id, je_number, reversed_by_je_id')
+          .in('reversed_by_je_id', revIds);
+        const byRev = new Map((origs ?? []).map((o: any) => [o.reversed_by_je_id, { id: o.id, je_number: o.je_number }]));
+        rows = rows.map((r) => (r.is_reversal && byRev.has(r.id) ? { ...r, reverses: byRev.get(r.id) } as any : r));
+      }
+
       // ไม่จำกัดตามบริษัทที่ผู้ใช้ดูแล — ตั้งใจไม่กรอง
       //
       // ใบสำคัญเป็นงานของฝ่ายบัญชีซึ่งทำงานรวมศูนย์ และใบที่สร้างเองไม่มีสัญญาต้นทางให้ไล่หาบริษัท
@@ -264,7 +275,8 @@ export function JEList() {
                         เดิมไม่กำหนดเลย เบราว์เซอร์เฉลี่ยให้เท่าๆ กัน คอลัมน์เลขที่ใบเลยกว้างเวิ้งว้าง */}
                     <th className="w-[190px]">JE Number</th>
                     <th className="w-[120px]">JE Date</th>
-                    <th>Source</th>
+                    <th className="w-[130px]">Source</th>
+                    <th>Event</th>
                     <th className="w-[100px]">Status</th>
                     <th className="w-[120px]">NetSuite</th>
                     <th className="text-center w-[230px]">Actions</th>
@@ -282,12 +294,23 @@ export function JEList() {
                             REV
                           </Badge>
                         )}
+                        {(j as any).reverses && (
+                          <div className="mt-0.5">
+                            <Link to={`/je/${(j as any).reverses.id}`} className="text-[11px] text-muted hover:text-brand hover:underline"
+                              title={`กลับรายการของ ${(j as any).reverses.je_number}`}>
+                              ↩ กลับ {(j as any).reverses.je_number}
+                            </Link>
+                          </div>
+                        )}
                       </td>
                       <td>{fmtDate(j.je_date)}</td>
                       <td>
                         {/* ป้ายที่มาใช้สีเทา ไม่ใช่สีเข้ม — เป็นการจัดหมวด ไม่ใช่สถานะที่ต้องสะดุดตา
                             ปล่อยให้สีเด่นเหลือแค่ Status กับ NetSuite ที่ต้องกวาดตาหา */}
                         <Badge variant="default" title={j.source_type}>{jeSourceLabel(j.source_type)}</Badge>
+                      </td>
+                      <td className="text-xs" title={j.source_type}>
+                        {jeEventLabel(j.source_type)}{j.is_reversal ? ' (กลับรายการ)' : ''}
                       </td>
                       <td><Badge variant={statusVariant[j.status] ?? 'default'}>{j.status}</Badge></td>
                       <td className="text-xs">

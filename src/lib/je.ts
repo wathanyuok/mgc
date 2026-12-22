@@ -75,6 +75,27 @@ export function jeSourceLabel(code: string | null | undefined): string {
   return JE_SOURCE_MENU_OF[code] ?? code;
 }
 
+/** รหัส source_type → ชื่อ "เหตุการณ์" (event) ภาษาคน · fallback = รหัสเดิม */
+const JE_EVENT_LABEL: Record<string, string> = {
+  PN_DRAWDOWN: 'เบิกเงิน', PN_ACCRUED: 'ดอกเบี้ยค้างจ่าย',
+  LG_ISSUE_OFFBALANCE: 'บันทึกภาระนอกงบ', LG_FEE: 'ค่าธรรมเนียม', LG_REFUND: 'คืนเงิน',
+  LG_EXPIRE_REVERSE: 'หมดอายุ (กลับภาระนอกงบ)', LG_TERMINATE_REVERSE: 'ยกเลิก (กลับภาระนอกงบ)', LG_OFFBALANCE_REVERSE: 'กลับภาระนอกงบ',
+  LC_FEE: 'ค่าธรรมเนียมแรกเข้า', LC_FEE_RECOG: 'ตัดค่าธรรมเนียมรายงวด', LC_CONVERT: 'แปลงเป็น T/R',
+  LC_SETTLE: 'จ่ายผู้รับประโยชน์ (Pay & Close)', LC_COMMITMENT: 'บันทึกภาระนอกงบ', LC_COMMITMENT_REVERSE: 'กลับภาระนอกงบ', LC_OFFBALANCE_REVERSE: 'กลับภาระนอกงบ',
+  FP_DRAWDOWN: 'เบิกเงิน', FP_ACCRUED: 'ดอกเบี้ยค้างจ่าย', FP_CURTAIL: 'ทยอยคืนเงินต้น', AR_AP_NETTING: 'หักกลบ AR/AP', FA_TRANSFER: 'โอนสินทรัพย์',
+  OD_ACCRUED: 'ดอกเบี้ยรายเดือน',
+  TR_DRAWDOWN: 'เบิกเงิน', TR_ACCRUED: 'ดอกเบี้ยค้างจ่าย',
+  FXF_FEE: 'ค่าธรรมเนียม', FX_VALUATION: 'ตีราคา (MTM)', FXF_SETTLEMENT: 'ปิดสัญญา', FXF_FAIRVALUE: 'ตีราคามูลค่ายุติธรรม',
+  LOAN_DRAWDOWN: 'เบิกเงิน', LOAN_ACCRUED: 'ดอกเบี้ยค้างจ่าย', LOAN_INT_PAY: 'จ่ายดอกเบี้ย', LOAN_PREPAY: 'ชำระก่อนกำหนด',
+  LEASE_DAY1: 'วันแรก (Inception)', LEASE_PAY: 'จ่ายค่างวด', LEASE_DEPR: 'ค่าเสื่อมราคา', LEASE_REBATE: 'ปิดก่อนกำหนด (Rebate)', LEASE_REMEASURE: 'ทบทวนมูลค่า', LEASE_TRANSFER: 'โอนสินทรัพย์',
+  REPAYMENT: 'ตัดชำระ', FACILITY_ADJUST: 'ปรับสัดส่วน (Reconcile)', MANUAL: 'บันทึกเอง',
+};
+
+export function jeEventLabel(code: string | null | undefined): string {
+  if (!code) return '—';
+  return JE_EVENT_LABEL[code] ?? code;
+}
+
 export async function createJE(input: NewJEInput): Promise<JournalEntry> {
   // กัน NetSuite บวม (ส่วนกลาง · ครอบทุก event): ถ้าใบเดิมของ (source_type, source_id, งวด) นี้
   //   synced แล้วถูกกลับรายการ แต่ใบกลับยังไม่ push NS → ห้ามสร้างใบใหม่จนกว่าจะ push ใบกลับก่อน

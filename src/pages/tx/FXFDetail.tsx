@@ -947,6 +947,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
               <NumInput
                 value={form.forward_rate ?? 0}
                 onChange={(v) => edit((f) => ({ ...f, forward_rate: v }))}
+                decimals={4}
                 placeholder="35.0000"
               />
             </div>
@@ -965,6 +966,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
               <NumInput
                 value={form.spot_rate ?? 0}
                 onChange={(v) => edit((f) => ({ ...f, spot_rate: v }))}
+                decimals={4}
                 placeholder="36.0000"
               />
             </div>
@@ -1737,6 +1739,7 @@ function FairValueTab({
                   value={spotRateEom}
                   onChange={(v) => { spotTouchedRef.current = true; setSpotRateEom(v); }}
                   readOnly={!canPost}
+                  decimals={4}
                   placeholder={`เช่น 35.2000 (${currency} → THB)`}
                 />
                 <p className="text-[10px] text-muted mt-0.5">
