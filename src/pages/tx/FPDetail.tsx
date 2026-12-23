@@ -2224,7 +2224,7 @@ function ChassisWithBillsTab({
             return (
               <div key={je.id}>
                 <h4 className="text-sm font-bold text-ink mb-2">
-                  📒 Generated Journal Entry ({statusLabel})
+                  Generated Journal Entry ({statusLabel})
                 </h4>
                 <div className={`border rounded p-4 ${je.is_reversal ? 'bg-gray-50 border-line' : posted ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}`}>
                   <table className="table-base">
