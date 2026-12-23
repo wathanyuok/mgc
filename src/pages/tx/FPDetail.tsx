@@ -1415,7 +1415,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                                   disabled={postChassisCurtail.isPending || viewOnly}
                                   className="text-brand hover:underline font-medium"
                                   title={`ลงบัญชีลดต้นเฉพาะคัน ${c.chassis_no}`}
-                                >📋 ลงบัญชี</button>
+                                >📋 ลงบัญชีงวดนี้</button>
                               );
                               return <span className="text-muted">—</span>;
                             })()}

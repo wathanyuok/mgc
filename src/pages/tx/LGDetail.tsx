@@ -1039,7 +1039,7 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
           {(showJE || upfrontPosted) && form.fee_amount && (
             <div>
               <h4 className="text-sm font-bold text-ink mb-2">
-                📒 Generated Journal Entry {upfrontPosted ? '(Posted)' : '(Preview)'}
+                Generated Journal Entry {upfrontPosted ? '(Posted)' : '(Preview)'}
               </h4>
               <div className={`border rounded p-4 ${upfrontPosted ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}`}>
                 <table className="table-base">
