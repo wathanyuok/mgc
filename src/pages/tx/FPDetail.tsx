@@ -2170,9 +2170,6 @@ function ChassisWithBillsTab({
                   View JE →
                 </a>
               </div>
-              <div className="text-xs italic text-muted text-right">
-                💡 มี JE Posted แล้ว — ถ้าจะลงใหม่ ให้กลับรายการ (Reverse) ใบเดิมก่อน แล้วค่อยกดลงบัญชีอีกครั้ง
-              </div>
             </>
           ) : (
             <>
