@@ -1403,7 +1403,8 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
                           </td>
                           <td colSpan={3}></td>
                           <td className="text-right tabular-nums" title="ยอดคงเหลือของคันนี้หลังงวดนี้">{fmtMoney(outstanding < 0.005 ? 0 : outstanding)}</td>
-                          <td></td>
+                          <td></td>{/* Interest Balance */}
+                          <td></td>{/* BANK — เว้นให้ตรงคอลัมน์ ไม่งั้นปุ่มเลื่อนไปทับ BANK */}
                           <td className="text-xs whitespace-nowrap">
                             {(() => {
                               const cp = chassisCurtailPosted(r.period, c.chassis_no);
