@@ -2172,30 +2172,43 @@ function ChassisWithBillsTab({
                 : <span className="text-muted">💡 JE ยังไม่ได้โพสต์ — กด Post เพื่อสร้าง JE Drawdown</span>;
             })()}
           </div>
-          {/* ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element) */}
-          {/* มี JE แล้ว → ปุ่ม Post disabled · ต้องกลับรายการ (Reverse) ใบเดิมก่อนถึงจะลงใหม่ได้ (เหมือนหน้าอื่น) */}
-          <span
-            className="inline-block"
-            title={
-              !fpId
-                ? 'บันทึก Floor Plan ก่อน'
-                : !(fpStatus === 'Approved' || fpStatus === 'Active')
-                  ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
-                  : chassis.length === 0
-                    ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
-                    : hasActiveJE
-                      ? 'มี JE แล้ว — กลับรายการ (Reverse) ใบเดิมก่อน ถ้าจะลงใหม่'
+          {/* มี JE แล้ว → แสดงสถานะ "ลงบัญชีแล้ว: JE-xxxx" + View JE (layout เดียวกับ LG) · ยังไม่ลง → ปุ่ม Post */}
+          {hasActiveJE && activeJEs[0] ? (
+            <div className="flex items-center gap-2">
+              <Button
+                disabled
+                className="bg-emerald-100 text-emerald-700 border-emerald-200 cursor-not-allowed"
+                title={`ลงบัญชีวันเบิกเงินแล้ว: ${activeJEs[0].je_number}`}
+              >
+                ✓ ลงบัญชีแล้ว: {activeJEs[0].je_number}
+              </Button>
+              <a href={`/je/${activeJEs[0].id}`} className="text-brand text-xs hover:underline">
+                View JE →
+              </a>
+            </div>
+          ) : (
+            /* ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element) */
+            <span
+              className="inline-block"
+              title={
+                !fpId
+                  ? 'บันทึก Floor Plan ก่อน'
+                  : !(fpStatus === 'Approved' || fpStatus === 'Active')
+                    ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
+                    : chassis.length === 0
+                      ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
                       : 'ลงบัญชีวันเบิกเงิน แล้วเปลี่ยนสถานะเป็น Active'
-            }
-          >
-            <Button
-              variant="primary"
-              onClick={onPost}
-              disabled={!fpId || posting || chassis.length === 0 || hasActiveJE || !(fpStatus === 'Approved' || fpStatus === 'Active')}
+              }
             >
-              📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
-            </Button>
-          </span>
+              <Button
+                variant="primary"
+                onClick={onPost}
+                disabled={!fpId || posting || chassis.length === 0 || !(fpStatus === 'Approved' || fpStatus === 'Active')}
+              >
+                📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
+              </Button>
+            </span>
+          )}
         </div>
       )}
 
