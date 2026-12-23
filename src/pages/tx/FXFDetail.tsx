@@ -9,7 +9,7 @@ import { ArrowLeft, FileText, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, covenantBreachWarnings } from '@/lib/ca-inherit';
 import { nextRunningNo, RUNNING_PREFIX } from '@/lib/running-no';
-import { CharCount, Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, HintButton } from '@/components/ui';
+import { CharCount, Button, SaveButton, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, HintButton } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
 import {
@@ -743,9 +743,7 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
         >
           💱 {requestSettlement.isPending ? 'กำลังส่งคำขอ…' : 'ขอปิดสัญญา'}
         </HintButton>
-        <Button variant="primary" disabled={save.isPending || !can('fxf', 'edit')} title={!can('fxf', 'edit') ? 'ไม่มีสิทธิ์แก้ไข FX Forward' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> Save
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('fxf', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข FX Forward" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={leavePage}>Cancel</Button>
       </div>
 

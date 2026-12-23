@@ -12,7 +12,7 @@ import { fetchCaCards, caInheritPatch, fetchCaCollateralsGuarantors , filterCaBy
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
 import { CollateralCards, type Collateral } from '@/components/ma/CollateralCards';
 import { GuarantorCards, invalidGuarantorIds, type Guarantor } from '@/components/ma/GuarantorCards';
-import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Modal } from '@/components/ui';
+import { CharCount, Button, SaveButton, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Modal } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp} from '@/lib/format';
 import { BankConfirmedBadge } from '@/components/tx/BankConfirmedBadge';
@@ -2071,9 +2071,7 @@ export function LoanDetail({ mode }: { mode: 'new' | 'edit' }) {
             );
           })()}
         </div>
-        <Button variant="primary" disabled={save.isPending || !can('loan', 'edit')} title={!can('loan', 'edit') ? 'ไม่มีสิทธิ์แก้ไข Loan' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> {save.isPending ? 'Saving...' : 'Save'}
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('loan', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข Loan" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => { if (confirmLeave()) navigate('/tx/loan'); }}>Cancel</Button>
       </div>
 

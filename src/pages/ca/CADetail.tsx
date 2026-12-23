@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { CharCount, Button, Input, Select, SearchableSelect, FieldLabel, NumInput} from '@/components/ui';
+import { CharCount, Button, SaveButton, Input, Select, SearchableSelect, FieldLabel, NumInput} from '@/components/ui';
 import { fmtMoney, fmtDateISO, fmtDate } from '@/lib/format';
 import {
   type CreditAgreement,
@@ -1031,7 +1031,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
           <h1 className="text-2xl font-bold">Credit Agreement</h1>
           <p className="text-muted text-sm font-medium">{mode === 'new' ? '+ New Credit Agreement' : form.ca_name}</p>
         </div>
-        <Button variant="primary" disabled={save.isPending || readOnly} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}><Save className="w-4 h-4" /> {save.isPending ? 'Saving...' : 'Save'}</Button>
+        <SaveButton pending={save.isPending} locked={formLock} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => navigate('/ca')}>Cancel</Button>
       </div>
 

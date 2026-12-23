@@ -19,7 +19,7 @@ import { checkChassisConflict, classifyConflicts, approveChassisGuard } from '@/
 import { checkLeaseOtherAssetConflict, classifyLeaseAssetConflicts } from '@/lib/lease-asset-conflict';
 import type { Vendor } from '@/types/database';
 import { supabase } from '@/lib/supabase';
-import { Button, Input, Select, SearchableSelect, Badge, Modal, FieldLabel, HoverTooltip, NumInput, CharCount } from '@/components/ui';
+import { Button, SaveButton, Input, Select, SearchableSelect, Badge, Modal, FieldLabel, HoverTooltip, NumInput, CharCount } from '@/components/ui';
 import { TOOLTIPS } from '@/lib/tooltips';
 import { Section } from '@/components/tx/Section';
 import { Tabs } from '@/components/tx/Tabs';
@@ -2083,9 +2083,14 @@ export function LeaseDetail({
             </span>
           </span>
         )}
-        <Button variant="primary" disabled={!isDirty || save.isPending || !can(menuKey, 'edit')} title={!can(menuKey, 'edit') ? 'ไม่มีสิทธิ์แก้ไขสัญญาเช่า' : ''} onClick={handleSubmit((d) => { if (skipRequiredForCancel(watched.status) || checkRequiredFields()) save.mutate(d); })}>
-          <Save className="w-4 h-4" /> {save.isPending ? 'กำลังบันทึก...' : 'Save'}
-        </Button>
+        <SaveButton
+          pending={save.isPending}
+          canEdit={can(menuKey, 'edit')}
+          locked={formLock}
+          dirty={isDirty}
+          noPermLabel="ไม่มีสิทธิ์แก้ไขสัญญาเช่า"
+          onClick={handleSubmit((d) => { if (skipRequiredForCancel(watched.status) || checkRequiredFields()) save.mutate(d); })}
+        />
       </div>
 
       <AuditFooter createdBy={(existing as any)?.created_by} createdAt={(existing as any)?.created_at} updatedBy={(existing as any)?.updated_by} updatedAt={(existing as any)?.updated_at} />

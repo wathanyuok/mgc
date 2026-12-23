@@ -11,7 +11,7 @@ import { supabase } from '@/lib/supabase';
 import { syncScheduleFor } from '@/lib/schedule-store';
 import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
-import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, NumInput } from '@/components/ui';
+import { CharCount, Button, SaveButton, Card, CardContent, Input, Select, SearchableSelect, Modal, Badge, FieldLabel, NumInput } from '@/components/ui';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO} from '@/lib/format';
 import {
@@ -1309,9 +1309,7 @@ export function LGDetail({ mode }: { mode: 'new' | 'edit' }) {
           )}
         </div>
 
-        <Button variant="primary" disabled={save.isPending || !can('lg', 'edit')} title={!can('lg', 'edit') ? 'ไม่มีสิทธิ์แก้ไข LG/BG' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> {save.isPending ? 'Saving...' : 'Save'}
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('lg', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข LG/BG" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => navigate('/tx/lg')}>Cancel</Button>
       </div>
 

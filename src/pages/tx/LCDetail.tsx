@@ -9,7 +9,7 @@ import { ArrowLeft, FileText, Repeat2, Save, CheckCircle2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
-import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
+import { Button, SaveButton, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { BankReferenceField } from '@/components/shared/FacilityRefFields';
 import { fmtDate, fmtMoney, fmtDateISO, addDaysISO, diffDaysISO } from '@/lib/format';
@@ -1871,9 +1871,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         >
           <Repeat2 className="w-4 h-4" /> {hasUnrecognisedFee && canConvert && '⚠ '}Convert → T/R
         </Button>
-        <Button variant="primary" disabled={save.isPending || !can('lc', 'edit')} title={!can('lc', 'edit') ? 'ไม่มีสิทธิ์แก้ไข' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> {save.isPending ? 'กำลังบันทึก...' : 'Save'}
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('lc', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
       </div>
 
       <AuditFooter createdBy={(existing as any)?.created_by} createdAt={(existing as any)?.created_at} updatedBy={(existing as any)?.updated_by} updatedAt={(existing as any)?.updated_at} />

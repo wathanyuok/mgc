@@ -9,7 +9,7 @@ import { ArrowLeft, FileText, Save } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
-import { Button, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Textarea } from '@/components/ui';
+import { Button, SaveButton, Input, Select, SearchableSelect, Badge, FieldLabel, NumInput, Textarea } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtPercent, fmtDateISO} from '@/lib/format';
 import {
@@ -694,9 +694,7 @@ export function ODDetail({ mode }: { mode: 'new' | 'edit' }) {
             {mode === 'new' ? '+ New Overdraft' : (form.name ?? form.od_no)}
           </p>
         </div>
-        <Button variant="primary" disabled={save.isPending || !can('od', 'edit')} title={!can('od', 'edit') ? 'ไม่มีสิทธิ์แก้ไข O/D' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> Save
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('od', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข O/D" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => navigate('/tx/od')}>Cancel</Button>
       </div>
 

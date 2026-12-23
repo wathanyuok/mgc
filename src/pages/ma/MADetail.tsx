@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, ChevronDown, ChevronRight, Plus, Save, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge , FieldLabel, NumInput } from '@/components/ui';
+import { CharCount, Button, SaveButton, Card, CardContent, Input, Select, SearchableSelect, Badge , FieldLabel, NumInput } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtDateISO} from '@/lib/format';
 import { cn } from '@/lib/cn';
 import {
@@ -522,9 +522,7 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
           <h1 className="text-2xl font-bold">Master Agreement</h1>
           <p className="text-muted text-sm font-medium">{titleNo}</p>
         </div>
-        <Button variant="primary" disabled={save.isPending || readOnly} onClick={() => { if (skipRequiredForCancel(ma.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> {save.isPending ? 'Saving...' : 'Save'}
-        </Button>
+        <SaveButton pending={save.isPending} locked={formLock} onClick={() => { if (skipRequiredForCancel(ma.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => navigate('/ma')}>Cancel</Button>
       </div>
 

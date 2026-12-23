@@ -10,7 +10,7 @@ import { ArrowLeft, FileText, Plus, Repeat2, Save, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch , filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
-import { CharCount, Button, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
+import { CharCount, Button, SaveButton, Card, CardContent, Input, Select, SearchableSelect, Badge, FieldLabel, Modal, NumInput, HelpDot } from '@/components/ui';
 import { PaymentMethodSelect } from '@/components/shared/PaymentMethodSelect';
 import { fmtDate, fmtMoney, fmtDateISO, rateDp, addDaysISO, diffDaysISO } from '@/lib/format';
 import { checkRollover, isRolloverMaxedByTimes } from '@/lib/rollover-guard';
@@ -1653,9 +1653,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
             className="absolute -top-1.5 -right-1.5 shadow-sm ring-2 ring-white"
           />
         </span>
-        <Button variant="primary" disabled={save.isPending || !can('fp', 'edit')} title={!can('fp', 'edit') ? 'ไม่มีสิทธิ์แก้ไข Floor Plan' : ''} onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }}>
-          <Save className="w-4 h-4" /> Save
-        </Button>
+        <SaveButton pending={save.isPending} canEdit={can('fp', 'edit')} locked={formLock} noPermLabel="ไม่มีสิทธิ์แก้ไข Floor Plan" onClick={() => { if (skipRequiredForCancel(form.status) || checkRequiredFields()) save.mutate(); }} />
         <Button onClick={() => navigate('/tx/fp')}>Cancel</Button>
       </div>
 
