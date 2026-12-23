@@ -2153,61 +2153,66 @@ function ChassisWithBillsTab({
       {sub === 'rental' && <RentalUnitSubTab chassis={chassis} rateCards={rateCards} effRate={effRate} startDate={startDate} maturityDate={maturityDate} />}
 
       {/* ── Post JE button — แสดงเฉพาะ Chassis sub-tab (Rental = report view) · มี JE แล้ว = disabled (reverse ก่อน) ── */}
+      {/* มี JE แล้ว → ปุ่มสถานะอยู่ "ด้านซ้าย" + hint อยู่ขวา (layout เดียวกับ LG) · ยังไม่ลง → hint ซ้าย + ปุ่ม Post ขวา */}
       {sub === 'chassis' && (
-        <div className="mt-4 flex justify-between items-center">
-          <div className="text-xs italic">
-            {hasActiveJE ? (
-              <span className="text-muted">💡 มี JE Posted แล้ว — ถ้าจะลงใหม่ ให้กลับรายการ (Reverse) ใบเดิมก่อน แล้วค่อยกดลงบัญชีอีกครั้ง</span>
-            ) : (() => {
-              // แสดงเหตุผลที่ปุ่มยังกดไม่ได้ให้เห็นเลย (tooltip บนปุ่ม disabled ไม่ขึ้นในหลายเบราว์เซอร์)
-              const reason = !fpId
-                ? 'บันทึก Floor Plan ก่อน'
-                : !(fpStatus === 'Approved' || fpStatus === 'Active')
-                  ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
-                  : chassis.length === 0
-                    ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
-                    : null;
-              return reason
-                ? <span className="text-amber-700 not-italic">⚠ {reason}</span>
-                : <span className="text-muted">💡 JE ยังไม่ได้โพสต์ — กด Post เพื่อสร้าง JE Drawdown</span>;
-            })()}
-          </div>
-          {/* มี JE แล้ว → แสดงสถานะ "ลงบัญชีแล้ว: JE-xxxx" + View JE (layout เดียวกับ LG) · ยังไม่ลง → ปุ่ม Post */}
+        <div className="mt-4 flex justify-between items-center gap-3">
           {hasActiveJE && activeJEs[0] ? (
-            <div className="flex items-center gap-2">
-              <Button
-                disabled
-                className="bg-emerald-100 text-emerald-700 border-emerald-200 cursor-not-allowed"
-                title={`ลงบัญชีวันเบิกเงินแล้ว: ${activeJEs[0].je_number}`}
-              >
-                ✓ ลงบัญชีแล้ว: {activeJEs[0].je_number}
-              </Button>
-              <a href={`/je/${activeJEs[0].id}`} className="text-brand text-xs hover:underline">
-                View JE →
-              </a>
-            </div>
+            <>
+              <div className="flex items-center gap-2">
+                <Button
+                  disabled
+                  className="bg-emerald-100 text-emerald-700 border-emerald-200 cursor-not-allowed"
+                  title={`ลงบัญชีวันเบิกเงินแล้ว: ${activeJEs[0].je_number}`}
+                >
+                  ✓ ลงบัญชีแล้ว: {activeJEs[0].je_number}
+                </Button>
+                <a href={`/je/${activeJEs[0].id}`} className="text-brand text-xs hover:underline">
+                  View JE →
+                </a>
+              </div>
+              <div className="text-xs italic text-muted text-right">
+                💡 มี JE Posted แล้ว — ถ้าจะลงใหม่ ให้กลับรายการ (Reverse) ใบเดิมก่อน แล้วค่อยกดลงบัญชีอีกครั้ง
+              </div>
+            </>
           ) : (
-            /* ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element) */
-            <span
-              className="inline-block"
-              title={
-                !fpId
-                  ? 'บันทึก Floor Plan ก่อน'
-                  : !(fpStatus === 'Approved' || fpStatus === 'Active')
-                    ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
-                    : chassis.length === 0
-                      ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
-                      : 'ลงบัญชีวันเบิกเงิน แล้วเปลี่ยนสถานะเป็น Active'
-              }
-            >
-              <Button
-                variant="primary"
-                onClick={onPost}
-                disabled={!fpId || posting || chassis.length === 0 || !(fpStatus === 'Approved' || fpStatus === 'Active')}
+            <>
+              <div className="text-xs italic">
+                {(() => {
+                  // แสดงเหตุผลที่ปุ่มยังกดไม่ได้ให้เห็นเลย (tooltip บนปุ่ม disabled ไม่ขึ้นในหลายเบราว์เซอร์)
+                  const reason = !fpId
+                    ? 'บันทึก Floor Plan ก่อน'
+                    : !(fpStatus === 'Approved' || fpStatus === 'Active')
+                      ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
+                      : chassis.length === 0
+                        ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
+                        : null;
+                  return reason
+                    ? <span className="text-amber-700 not-italic">⚠ {reason}</span>
+                    : <span className="text-muted">💡 JE ยังไม่ได้โพสต์ — กด Post เพื่อสร้าง JE Drawdown</span>;
+                })()}
+              </div>
+              {/* ครอบด้วย <span title> — เพราะปุ่มที่ disabled ไม่แสดง tooltip เอง (browser ไม่ส่ง hover ให้ disabled element) */}
+              <span
+                className="inline-block"
+                title={
+                  !fpId
+                    ? 'บันทึก Floor Plan ก่อน'
+                    : !(fpStatus === 'Approved' || fpStatus === 'Active')
+                      ? `ต้องอนุมัติสัญญาก่อน — สถานะปัจจุบัน: "${fpStatus}"`
+                      : chassis.length === 0
+                        ? 'เพิ่มเลขตัวถังก่อนลงบัญชี'
+                        : 'ลงบัญชีวันเบิกเงิน แล้วเปลี่ยนสถานะเป็น Active'
+                }
               >
-                📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
-              </Button>
-            </span>
+                <Button
+                  variant="primary"
+                  onClick={onPost}
+                  disabled={!fpId || posting || chassis.length === 0 || !(fpStatus === 'Approved' || fpStatus === 'Active')}
+                >
+                  📋 {posting ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
+                </Button>
+              </span>
+            </>
           )}
         </div>
       )}
