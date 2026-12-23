@@ -883,7 +883,22 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
             dscrOp={cond.dscr_op} dscrValue={cond.dscr_value} dscrActual={cond.dscr_actual}
             fetchedAt={cond.ratios_fetched_at} source={cond.ratios_source}
             readOnly={formLock}
-            onFetched={(a) => setCond((c) => ({ ...c, de_actual: a.de, dscr_actual: a.dscr, ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt, ratios_source: a.source, ratios_frequency: 'monthly' }))}
+            onFetched={async (a) => {
+              setCond((c) => ({ ...c, de_actual: a.de, dscr_actual: a.dscr, ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt, ratios_source: a.source, ratios_frequency: 'monthly' }));
+              // persist ทันที — ค่าที่ดึงจาก NetSuite จะได้ไม่หายตอน refresh (ไม่ต้องรอกด Save)
+              if (id) {
+                const { error } = await supabase.from('ca_conditions').upsert({
+                  ca_id: id,
+                  de_op: cond.de_op, de_value: cond.de_value,
+                  dscr_op: cond.dscr_op, dscr_value: cond.dscr_value,
+                  de_actual: a.de, dscr_actual: a.dscr,
+                  ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt,
+                  ratios_source: a.source, ratios_frequency: 'monthly',
+                });
+                if (error) toast.error(`บันทึกค่าที่ดึงมาไม่สำเร็จ: ${error.message}`);
+                else toast.success('ดึง + บันทึกอัตราส่วนจาก NetSuite แล้ว');
+              }
+            }}
           />
         </div>
       ),

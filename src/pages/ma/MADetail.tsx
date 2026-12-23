@@ -803,7 +803,7 @@ export function MADetail({ mode }: { mode: 'new' | 'edit' }) {
 
       <Card className="rounded-t-none">
         <CardContent>
-          {tab === 'condition' && <ConditionPane cond={cond} setCond={setCond} subsidiary={ma.subsidiary} readOnly={baseReadOnly} />}
+          {tab === 'condition' && <ConditionPane cond={cond} setCond={setCond} subsidiary={ma.subsidiary} readOnly={baseReadOnly} maId={id} />}
           {tab === 'collateral' && <CollateralCards items={collaterals} onChange={setCollaterals} />}
           {tab === 'guarantee' && (
             <div>
@@ -918,11 +918,13 @@ function ConditionPane({
   setCond,
   subsidiary,
   readOnly,
+  maId,
 }: {
   cond: MACondition;
   setCond: React.Dispatch<React.SetStateAction<MACondition>>;
   subsidiary: string;
   readOnly: boolean;
+  maId?: string;
 }) {
   return (
    <div>
@@ -995,7 +997,22 @@ function ConditionPane({
       dscrOp={cond.dscr_op} dscrValue={cond.dscr_value} dscrActual={cond.dscr_actual}
       fetchedAt={cond.ratios_fetched_at} source={cond.ratios_source}
       readOnly={readOnly}
-      onFetched={(a) => setCond((c) => ({ ...c, de_actual: a.de, dscr_actual: a.dscr, ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt, ratios_source: a.source, ratios_frequency: 'monthly' }))}
+      onFetched={async (a) => {
+        setCond((c) => ({ ...c, de_actual: a.de, dscr_actual: a.dscr, ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt, ratios_source: a.source, ratios_frequency: 'monthly' }));
+        // persist ทันที — ค่าที่ดึงจาก NetSuite จะได้ไม่หายตอน refresh (ไม่ต้องรอกด Save)
+        if (maId) {
+          const { error } = await supabase.from('ma_conditions').upsert({
+            ma_id: maId,
+            de_op: cond.de_op, de_value: cond.de_value,
+            dscr_op: cond.dscr_op, dscr_value: cond.dscr_value,
+            de_actual: a.de, dscr_actual: a.dscr,
+            ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt,
+            ratios_source: a.source, ratios_frequency: 'monthly',
+          });
+          if (error) toast.error(`บันทึกค่าที่ดึงมาไม่สำเร็จ: ${error.message}`);
+          else toast.success('ดึง + บันทึกอัตราส่วนจาก NetSuite แล้ว');
+        }
+      }}
     />
    </div>
   );
