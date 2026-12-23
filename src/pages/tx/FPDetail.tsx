@@ -23,6 +23,7 @@ import {
   type FPStatus,
 } from '@/types/database';
 import { createJE, postJE, reverseJE } from '@/lib/je';
+import { postRolloverReclassJE } from '@/lib/rollover-je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
 import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
@@ -88,6 +89,21 @@ async function buildAndPostDrawdownJE(
   // ผังบัญชีอ่านจากแท็บ Accounting ของสัญญา — ยังไม่ผูกค่อยใช้บัญชีตั้งต้น
   const invGL = glFrom(form.acct_cards, 'INVENTORY FLOOR PLAN ACCOUNT', '1151101 Inventory — Floor Plan');
   const apGL = glFrom(form.acct_cards, 'AP CAR ACCOUNT', '2142101 AP — Floor Plan (Bank)');
+
+  // ตั๋วที่มาจาก Roll Over = ไม่รับสินค้าเข้าสต็อกใหม่/ไม่มีเงินสด → reclass หนี้ตั๋วเดิม → ตั๋วใหม่
+  // (FP ไม่ทบดอกเข้าต้น · ยอดเท่าเดิม) — กันลง Inventory + หนี้สินซ้ำ
+  if (form.rollover_parent_id) {
+    return postRolloverReclassJE({
+      sourceType: 'FP_ROLLOVER',
+      sourceId: fpId,
+      jeDate: form.transaction_date ?? form.start_date,
+      label: form.name ?? form.fp_no ?? 'Floor Plan',
+      note: apGL,
+      newPrincipal: parseFloat(ap.toFixed(2)),
+      accruedAmount: 0,
+    });
+  }
+
   const lines: any[] = [
     {
       account_code: invGL.code,
@@ -640,7 +656,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       const { data } = await supabase
         .from('journal_entries')
         .select('id, je_number, status, is_reversal, total_dr, total_cr, je_date, description, je_lines ( line_no, account_code, account_name, dr, cr, description )')
-        .eq('source_type', 'FP_DRAWDOWN')
+        .in('source_type', ['FP_DRAWDOWN', 'FP_ROLLOVER'])
         .eq('source_id', id!)
         .order('created_at', { ascending: false });
       return data ?? [];
@@ -672,7 +688,7 @@ export function FPDetail({ mode }: { mode: 'new' | 'edit' }) {
       const { data: existing } = await supabase
         .from('journal_entries')
         .select('id, je_number')
-        .eq('source_type', 'FP_DRAWDOWN')
+        .in('source_type', ['FP_DRAWDOWN', 'FP_ROLLOVER'])
         .eq('source_id', id)
         .eq('status', 'Posted')
         .eq('is_reversal', false);

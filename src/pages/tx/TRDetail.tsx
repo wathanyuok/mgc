@@ -45,6 +45,7 @@ import { RepaymentsReceived } from '@/components/tx/RepaymentsReceived';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
 import { createJE, postJE } from '@/lib/je';
+import { postRolloverReclassJE } from '@/lib/rollover-je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
 import { assertWithinCreditLine, assertRolloverWithinCreditLine } from '@/lib/credit-limit';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
@@ -498,7 +499,7 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       const { data } = await supabase
         .from('journal_entries')
         .select('id, je_number, status, is_reversal, total_dr, total_cr, je_date, description, source_type, source_period')
-        .in('source_type', ['TR_DRAWDOWN', 'TR_ACCRUED'])
+        .in('source_type', ['TR_DRAWDOWN', 'TR_ACCRUED', 'TR_ROLLOVER'])
         .eq('source_id', id!)
         .order('created_at', { ascending: false });
       return data ?? [];
@@ -516,13 +517,14 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
     return map;
   }, [trJEs]);
 
+  // รวม TR_ROLLOVER (ตั๋วต่ออายุ = reclass ไม่มีเงินสด) เป็น "ใบวันเบิก" ด้วย — ปุ่มจะได้ไม่โชว์ซ้ำ
   const hasActiveDrawdownJE = useMemo(
-    () => (trJEs ?? []).some((j: any) => j.source_type === 'TR_DRAWDOWN' && j.status === 'Posted' && !j.is_reversal),
+    () => (trJEs ?? []).some((j: any) => (j.source_type === 'TR_DRAWDOWN' || j.source_type === 'TR_ROLLOVER') && j.status === 'Posted' && !j.is_reversal),
     [trJEs],
   );
   // ใบสำคัญวันเบิกเงินที่ Active — ใช้ลิงก์ไปหน้า JE (reverse ทำที่นั่น · pattern เดียวกับ PN/FP)
   const drawdownJE = useMemo(
-    () => (trJEs ?? []).find((j: any) => j.source_type === 'TR_DRAWDOWN' && j.status === 'Posted' && !j.is_reversal) ?? null,
+    () => (trJEs ?? []).find((j: any) => (j.source_type === 'TR_DRAWDOWN' || j.source_type === 'TR_ROLLOVER') && j.status === 'Posted' && !j.is_reversal) ?? null,
     [trJEs],
   );
 
@@ -598,12 +600,14 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
       // ต้องกรอง 'Reversed' ออกด้วย — ใบที่กดกลับรายการแล้วถือว่าไม่มีผลแล้ว ต้องลงใหม่ได้
       // (เดิมกรองแค่ Cancelled/Void · ปุ่มกลับมาเป็น "ลงบัญชีวันเบิก" (hasActiveDrawdownJE
       //  ไม่ได้นับใบ Reversed) แต่พอกดกลับเด้งว่า "มีใบอยู่แล้ว" เพราะ guard ยังนับใบ Reversed)
+      // ตั๋วที่มาจาก Roll Over (rollover_parent_id) = ไม่มีเงินสด/ไม่รับสินค้าเข้าใหม่ → reclass หนี้ตั๋วเดิม → ตั๋วใหม่
+      const isRollover = !!(form as any).rollover_parent_id;
       const DEAD_JE_STATUSES = ['Cancelled', 'Void', 'Reversed'];
       const countDrawdown = async () => {
         const { data } = await supabase
           .from('journal_entries')
           .select('je_number, status')
-          .eq('source_type', 'TR_DRAWDOWN')
+          .in('source_type', ['TR_DRAWDOWN', 'TR_ROLLOVER'])
           .eq('source_id', id)
           .eq('is_reversal', false);
         return (data ?? []).filter((j: any) => !DEAD_JE_STATUSES.includes(j.status));
@@ -613,34 +617,49 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
         throw new Error(`ใบสำคัญวันเบิกเงินมีอยู่แล้ว: ${before[0].je_number}`);
       }
 
-      const je = await createJE({
-        source_type: 'TR_DRAWDOWN',
-        source_id: id,
-        source_period: 0,
-        je_date: db.transaction_date ?? db.invoice_date ?? db.due_date,
-        description: `${db.name ?? db.tr_no} — T/R Drawdown`,
-        remark: `Supplier: ${db.supplier ?? '—'} · ${db.currency} ${fmtMoney(db.amount_foreign ?? 0)}`,
-        lines: [
-          {
-            account_code: glFor('INVENTORY ACCOUNT', '1151101 สินค้าคงเหลือ-ยานพาหนะ').code,
-            account_name: glFor('INVENTORY ACCOUNT', '1151101 สินค้าคงเหลือ-ยานพาหนะ').name,
-            dr: db.amount,
-            description: 'Imported goods financed via T/R',
-          },
-          {
-            account_code: glFor('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน').code,
-            account_name: glFor('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน').name,
-            cr: db.amount,
-            description: 'Note Payable — Trust Receipt',
-          },
-        ],
-      });
-      // ตรวจอีกครั้งหลังสร้าง — กันกรณีอีกหน้าต่างสร้างใบแทรกมาระหว่างนี้
-      const after = (await countDrawdown()).filter((j: any) => j.je_number !== je.je_number);
-      if (after.length > 0) {
-        throw new Error(`มีใบสำคัญวันเบิกเงินถูกสร้างพร้อมกันจากอีกหน้าต่าง (${after[0].je_number}) — ยกเลิกการลงบัญชีรอบนี้ กรุณาโหลดหน้าใหม่`);
+      const note = glFor('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน');
+      let je: Awaited<ReturnType<typeof createJE>>;
+      if (isRollover) {
+        je = await postRolloverReclassJE({
+          sourceType: 'TR_ROLLOVER',
+          sourceId: id,
+          jeDate: db.transaction_date ?? db.invoice_date ?? db.due_date,
+          label: db.name ?? db.tr_no ?? 'T/R',
+          note,
+          accrued: glFor('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน'),
+          newPrincipal: Number(db.amount),
+          accruedAmount: Number((form as any).accrued_interest ?? 0),
+        });
+      } else {
+        je = await createJE({
+          source_type: 'TR_DRAWDOWN',
+          source_id: id,
+          source_period: 0,
+          je_date: db.transaction_date ?? db.invoice_date ?? db.due_date,
+          description: `${db.name ?? db.tr_no} — T/R Drawdown`,
+          remark: `Supplier: ${db.supplier ?? '—'} · ${db.currency} ${fmtMoney(db.amount_foreign ?? 0)}`,
+          lines: [
+            {
+              account_code: glFor('INVENTORY ACCOUNT', '1151101 สินค้าคงเหลือ-ยานพาหนะ').code,
+              account_name: glFor('INVENTORY ACCOUNT', '1151101 สินค้าคงเหลือ-ยานพาหนะ').name,
+              dr: db.amount,
+              description: 'Imported goods financed via T/R',
+            },
+            {
+              account_code: note.code,
+              account_name: note.name,
+              cr: db.amount,
+              description: 'Note Payable — Trust Receipt',
+            },
+          ],
+        });
+        // ตรวจอีกครั้งหลังสร้าง — กันกรณีอีกหน้าต่างสร้างใบแทรกมาระหว่างนี้
+        const after = (await countDrawdown()).filter((j: any) => j.je_number !== je.je_number);
+        if (after.length > 0) {
+          throw new Error(`มีใบสำคัญวันเบิกเงินถูกสร้างพร้อมกันจากอีกหน้าต่าง (${after[0].je_number}) — ยกเลิกการลงบัญชีรอบนี้ กรุณาโหลดหน้าใหม่`);
+        }
+        await postJE(je.id, 'user');
       }
-      await postJE(je.id, 'user');
 
       // Auto-promote status: Approved → Active after successful Drawdown post
       await supabase.from('trust_receipts').update({ status: 'Active' }).eq('id', id);
@@ -958,14 +977,18 @@ export function TRDetail({ mode }: { mode: 'new' | 'edit' }) {
                   className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
                   title={`เปิดหน้า ${drawdownJE.je_number} — กลับรายการ (Reverse) ที่หน้า JE`}
                 >
-                  ✓ ลงบัญชีวันเบิกเงินแล้ว
+                  ✓ {(form as any).rollover_parent_id ? 'ลงบัญชี Roll Over แล้ว' : 'ลงบัญชีวันเบิกเงินแล้ว'}
                 </a>
               ) : (
                 <>
                   <Button type="button" variant="primary" size="sm" onClick={() => postDrawdownJE.mutate()} disabled={postDrawdownJE.isPending || form.amount <= 0 || !trApproved || !can('tr', 'approve')}>
-                    📋 {postDrawdownJE.isPending ? 'กำลังลงบัญชี…' : 'ลงบัญชีวันเบิกเงิน'}
+                    📋 {postDrawdownJE.isPending ? 'กำลังลงบัญชี…' : ((form as any).rollover_parent_id ? 'ลงบัญชี Roll Over (reclass)' : 'ลงบัญชีวันเบิกเงิน')}
                   </Button>
-                  <span className="text-xs text-muted">{!trApproved ? 'ต้องอนุมัติสัญญาก่อน' : 'Dr สินค้าคงเหลือ-ยานพาหนะ / Cr เงินกู้ยืมระยะสั้น (เบิกใช้วงเงิน)'}</span>
+                  <span className="text-xs text-muted">
+                    {(form as any).rollover_parent_id
+                      ? (!trApproved ? 'ต้องอนุมัติตั๋วใหม่ก่อน — reclass ตั๋วเดิม → ตั๋วใหม่ (ไม่มีเงินสด)' : 'Dr ตั๋วเดิม + ดอกค้าง / Cr ตั๋วใหม่ · reclass ไม่มีเงินสด (กันนับซ้ำ)')
+                      : (!trApproved ? 'ต้องอนุมัติสัญญาก่อน' : 'Dr สินค้าคงเหลือ-ยานพาหนะ / Cr เงินกู้ยืมระยะสั้น (เบิกใช้วงเงิน)')}
+                  </span>
                 </>
               )}
             </div>
