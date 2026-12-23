@@ -2212,64 +2212,49 @@ function ChassisWithBillsTab({
         </div>
       )}
 
-      {/* ── JE list / preview cards ── */}
+      {/* ── JE list / preview cards (layout เดียวกับ LG — หัวข้อ "Generated Journal Entry (Posted)" + ตาราง + footer) ── */}
       {fpJEs.length > 0 && (
-        <div className="mt-5">
-          <div className="text-sm font-bold mb-2 flex items-center gap-2">
-            📒 <span>Generated Journal Entries ({activeJEs.length} active / {fpJEs.length} total)</span>
-          </div>
-          <div className="space-y-4">
-            {fpJEs.map((je: any) => {
-              const jeLines = [...(je.je_lines ?? [])].sort((a: any, b: any) => (a.line_no ?? 0) - (b.line_no ?? 0));
-              const posted = je.status === 'Posted' && !je.is_reversal;
-              return (
-                <div key={je.id}>
-                  {/* หัวใบ — เลขที่ · วันที่ · คำอธิบาย · สถานะ (layout เดียวกับ LG) */}
-                  <div className="text-sm font-semibold mb-1 flex items-center flex-wrap gap-x-2 gap-y-1">
-                    <a className="font-bold text-brand hover:underline" href={`/je/${je.id}`}>
-                      {je.je_number}
-                    </a>
-                    <span className="text-muted">·</span>
-                    <span>{je.je_date ? fmtDate(je.je_date) : '—'}</span>
-                    <span className="text-muted">·</span>
-                    <span className="font-normal">{je.description}</span>
-                    {je.is_reversal && <Badge variant="warn">REVERSAL</Badge>}
-                    <Badge variant={je.status === 'Posted' ? 'success' : je.status === 'Reversed' ? 'default' : 'warn'}>
-                      {je.status}
-                    </Badge>
-                  </div>
-                  {/* ตารางบรรทัดบัญชี — Account / Dr / Cr */}
-                  <div className={`border rounded p-4 ${je.is_reversal ? 'bg-gray-50 border-line' : posted ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}`}>
-                    <table className="table-base">
-                      <thead>
-                        <tr>
-                          <ThTip>Account</ThTip>
-                          <ThTip align="right" tipKey="DR">Dr.</ThTip>
-                          <ThTip align="right" tipKey="CR">Cr.</ThTip>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {jeLines.length === 0 ? (
-                          <tr><td colSpan={3} className="text-center text-muted italic py-3">— ไม่มีบรรทัดบัญชี —</td></tr>
-                        ) : (
-                          jeLines.map((l: any) => (
-                            <tr key={l.line_no}>
-                              <td>{l.account_code} {l.account_name}</td>
-                              <td className="text-right tabular-nums">{Number(l.dr) ? fmtMoney(l.dr) : '—'}</td>
-                              <td className="text-right tabular-nums">{Number(l.cr) ? fmtMoney(l.cr) : '—'}</td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                    <p className="text-xs text-muted mt-2 italic">
-                      Posting Date: {je.je_date ? fmtDate(je.je_date) : '—'} · Dr {fmtMoney(je.total_dr)} / Cr {fmtMoney(je.total_cr)}
-                    </p>
-                  </div>
+        <div className="mt-5 space-y-4">
+          {fpJEs.map((je: any) => {
+            const jeLines = [...(je.je_lines ?? [])].sort((a: any, b: any) => (a.line_no ?? 0) - (b.line_no ?? 0));
+            const posted = je.status === 'Posted' && !je.is_reversal;
+            const statusLabel = je.is_reversal ? 'REVERSAL' : je.status;
+            return (
+              <div key={je.id}>
+                <h4 className="text-sm font-bold text-ink mb-2">
+                  📒 Generated Journal Entry ({statusLabel})
+                </h4>
+                <div className={`border rounded p-4 ${je.is_reversal ? 'bg-gray-50 border-line' : posted ? 'bg-emerald-50 border-emerald-200' : 'bg-soft border-line'}`}>
+                  <table className="table-base">
+                    <thead>
+                      <tr>
+                        <ThTip>Account</ThTip>
+                        <ThTip align="right" tipKey="DR">Dr.</ThTip>
+                        <ThTip align="right" tipKey="CR">Cr.</ThTip>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {jeLines.length === 0 ? (
+                        <tr><td colSpan={3} className="text-center text-muted italic py-3">— ไม่มีบรรทัดบัญชี —</td></tr>
+                      ) : (
+                        jeLines.map((l: any) => (
+                          <tr key={l.line_no}>
+                            <td>{l.account_code} {l.account_name}</td>
+                            <td className="text-right tabular-nums">{Number(l.dr) ? fmtMoney(l.dr) : '—'}</td>
+                            <td className="text-right tabular-nums">{Number(l.cr) ? fmtMoney(l.cr) : '—'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                  <p className="text-xs text-muted mt-2 italic">
+                    Posting Date: {je.je_date ? fmtDate(je.je_date) : '—'} · {je.description} ·{' '}
+                    <a href={`/je/${je.id}`} className="text-brand not-italic hover:underline">{je.je_number} →</a>
+                  </p>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
