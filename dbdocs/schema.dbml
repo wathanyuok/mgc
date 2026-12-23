@@ -477,3 +477,809 @@ Table repayment_lines {
 }
 
 Ref: gl_accounts.company > subsidiaries.code  // soft link (normalize 0172) — text match ไม่ hard FK
+
+// ==========================================================================
+// Auto-generated from migrations — ตารางที่ยังไม่มีใน dbml
+// สกัดจาก CREATE TABLE + ALTER ADD/RENAME/DROP COLUMN · type อาจไม่ครบทุก constraint
+// ==========================================================================
+
+Table ap_cheque_requests {
+  id                 uuid [pk]
+  source_type        varchar(30)
+  source_id          uuid
+  repayment_id       uuid
+  vendor_name        varchar(120)
+  amount             numeric(18,2)
+  currency           varchar(3)
+  due_date           date
+  memo               text
+  je_id              uuid
+  gl_account         varchar(20)
+  cheque_no          varchar(20)
+  issued_date        date
+  cleared_date       date
+  status             varchar(20)
+  netsuite_ap_id     varchar(80)
+  netsuite_payload   jsonb
+  netsuite_response  jsonb
+  sync_status        varchar(20)
+  sync_error         text
+  created_at         timestamptz
+  created_by         text
+  updated_at         timestamptz
+  updated_by         text
+  vendor_id          uuid
+  bank_code          text
+  branch_code        text
+  check_amount       numeric(18,2)
+}
+Table app_user_subsidiaries {
+  id             uuid [pk]
+  user_id        uuid
+  subsidiary_id  uuid
+  created_at     timestamptz
+}
+Table ar_ap_nettings {
+  id                      uuid [pk]
+  netting_no              text
+  finance_institution     text
+  finance_institution_id  uuid
+  counterparty_vendor_id  uuid
+  ar_amount               numeric(18,2)
+  ap_amount               numeric(18,2)
+  net_amount              numeric(18,2)
+  direction               varchar(10)
+  netting_date            date
+  status                  varchar(20)
+  je_id                   uuid
+  remark                  text
+  created_at              timestamptz
+  created_by              text
+  updated_at              timestamptz
+  updated_by              text
+  fp_id                   uuid
+}
+Table audit_trail {
+  id            uuid [pk]
+  user_id       uuid
+  user_email    text
+  action        varchar(40)
+  table_name    varchar(60)
+  record_id     text
+  record_label  text
+  summary       text
+  before_data   jsonb
+  after_data    jsonb
+  ip_address    text
+  user_agent    text
+  created_at    timestamptz
+}
+Table bank_statement_lines {
+  id                uuid [pk]
+  statement_id      uuid
+  tx_date           date
+  tx_time           text
+  txn_code          text
+  description       text
+  debit             numeric(18,2)
+  credit            numeric(18,2)
+  balance           numeric(18,2)
+  source            text
+  remark            text
+  sort_order        int
+  created_at        timestamptz
+  facility_type_id  uuid
+}
+Table bank_statements {
+  id                   uuid [pk]
+  finance_institution  text
+  account_no           text
+  statement_name       text
+  statement_period     text
+  source               text
+  inactive             boolean
+  remark               text
+  created_at           timestamptz
+  updated_at           timestamptz
+  opening_balance      numeric(18,2)
+}
+Table ca_collaterals {
+  id                uuid [pk]
+  ca_id             uuid
+  type              text
+  fields            jsonb
+  sort_order        int
+  created_at        timestamptz
+  description       varchar(255)
+  amount            decimal(18,2)
+  insurance_amount  decimal(18,2)
+  chassis_no        varchar(50)
+  fa_asset_no       varchar(50)
+  source            varchar(20)
+  value             decimal(18,2)
+  appraisal         decimal(18,2)
+  appr_date         date
+  asset_no          varchar(50)
+  doc_no            varchar(50)
+  location          varchar(255)
+  mortgage_limit    decimal(18,2)
+  vreg              varchar(30)
+  vmodel            varchar(120)
+  pledge            decimal(18,2)
+  bank              varchar(120)
+  acct_no           varchar(50)
+  acct_name         varchar(200)
+  deposit_amt       decimal(18,2)
+  pledge_amt        decimal(18,2)
+  reg_no            varchar(50)
+  reg_limit         decimal(18,2)
+  desc_             text
+  secured_limit     decimal(18,2)
+  usage_percent     decimal(5,2)
+  area_total        decimal(18,2)
+  area_total_unit   text
+  area_used         decimal(18,2)
+  area_used_unit    text
+}
+Table ca_conditions {
+  ca_id              uuid
+  de_op              text
+  de_value           numeric(8, 2)
+  dscr_op            text
+  dscr_value         numeric(8, 2)
+  other_requirement  text
+  consent_waiver     text
+  id                 uuid [pk]
+  created_at         timestamptz
+  de_actual          numeric(18,4)
+  dscr_actual        numeric(18,4)
+  ratios_fetched_at  timestamptz
+  ratios_source      text
+  ratios_frequency   text
+  ratios_inputs      jsonb
+}
+Table ca_documents {
+  id            uuid [pk]
+  ca_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table ca_guarantors {
+  id                 uuid [pk]
+  ca_id              uuid
+  type               text
+  fields             jsonb
+  sort_order         int
+  created_at         timestamptz
+  name               varchar(200)
+  company_name       varchar(200)
+  id_card_or_tax_id  varchar(40)
+  position           varchar(100)
+  amount             decimal(18,2)
+  expiry_date        date
+  phone              varchar(30)
+  address            text
+  remark             text
+}
+Table classes {
+  id                 uuid [pk]
+  code               varchar(30)
+  name               varchar(120)
+  netsuite_class_id  varchar(80)
+  active             boolean
+  created_at         timestamptz
+  updated_at         timestamptz
+}
+Table curtailments {
+  id                    uuid [pk]
+  vendor                text
+  vehicle_type          text
+  effective_start_date  date
+  effective_end_date    date
+  tier1_days            int
+  tier1_pct             numeric(6, 2)
+  tier2_days            int
+  tier2_pct             numeric(6, 2)
+  tier3_days            int
+  tier3_pct             numeric(6, 2)
+  status                text
+  remark                text
+  created_at            timestamptz
+  updated_at            timestamptz
+  tier4_days            integer
+  tier4_pct             numeric(6,2)
+  tier5_days            integer
+  tier5_pct             numeric(6,2)
+  tier6_days            integer
+  tier6_pct             numeric(6,2)
+}
+Table departments {
+  id                      uuid [pk]
+  code                    varchar(30)
+  name                    varchar(120)
+  parent_id               uuid
+  netsuite_department_id  varchar(80)
+  active                  boolean
+  created_at              timestamptz
+  updated_at              timestamptz
+  subsidiary_id           uuid
+  class_id                uuid
+}
+Table fa_transfers {
+  id                  uuid [pk]
+  facility_id         uuid
+  chassis_id          uuid
+  chassis_no          varchar(40)
+  transferred_amount  numeric(18,2)
+  transfer_date       date
+  status              varchar(20)
+  je_id               uuid
+  remark              text
+  created_at          timestamptz
+  created_by          text
+  updated_at          timestamptz
+  updated_by          text
+  facility_type_id    uuid
+}
+Table facility_adjustments {
+  id                      uuid [pk]
+  facility_id             uuid
+  period                  integer
+  bank_statement_line_id  uuid
+  original_principal      numeric(18,2)
+  original_interest       numeric(18,2)
+  original_total          numeric(18,2)
+  adjusted_principal      numeric(18,2)
+  adjusted_interest       numeric(18,2)
+  adjusted_total          numeric(18,2)
+  refund_pending          boolean
+  refund_amount           numeric(18,2)
+  refund_received_date    date
+  reason                  varchar(20)
+  notes                   text
+  je_id                   uuid
+  status                  varchar(20)
+  created_at              timestamptz
+  created_by              text
+  updated_at              timestamptz
+  updated_by              text
+  facility_type_id        uuid
+  shortfall_pending       boolean
+  shortfall_amount        numeric(18,2)
+  shortfall_cleared_date  date
+}
+Table fp_ap_bills {
+  id                uuid [pk]
+  fp_id             uuid
+  invoice_no        text
+  vendor_name       text
+  inventory_amount  numeric(18,2)
+  ap_amount         numeric(18,2)
+  sort_order        int
+  created_at        timestamptz
+}
+Table fp_ar_bills {
+  id             uuid [pk]
+  fp_id          uuid
+  ar_invoice_no  text
+  customer_name  text
+  ar_amount      numeric(18,2)
+  status         text
+  sort_order     int
+  created_at     timestamptz
+}
+Table fp_documents {
+  id            uuid [pk]
+  fp_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table fx_valuations {
+  id               uuid [pk]
+  fxf_id           uuid
+  valuation_date   date
+  month_end_rate   numeric(12,4)
+  contract_rate    numeric(12,4)
+  notional_amount  numeric(18,2)
+  notional_thb     numeric(18,2)
+  mtm_thb          numeric(18,2)
+  je_id            uuid
+  status           varchar(20)
+  remark           text
+  created_at       timestamptz
+  created_by       text
+  updated_at       timestamptz
+  updated_by       text
+}
+Table fxf_documents {
+  id            uuid [pk]
+  fxf_id        uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table fxf_fair_values {
+  id                    uuid [pk]
+  fxf_id                uuid
+  accounting_period     date
+  fair_value            numeric(18,2)
+  unrealized_gain_loss  numeric(18,2)
+  je_id                 uuid
+  remark                text
+  created_at            timestamptz
+}
+Table fxf_fees {
+  id                          uuid [pk]
+  fxf_id                      uuid
+  gl_date                     date
+  spot_fee                    numeric(18,2)
+  cancellation_amendment_fee  numeric(18,2)
+  je_id                       uuid
+  remark                      text
+  created_at                  timestamptz
+}
+Table group_permissions {
+  id           uuid [pk]
+  group_id     uuid
+  menu_key     text
+  can_view     boolean
+  can_edit     boolean
+  can_approve  boolean
+}
+Table installment_schedules {
+  id                 uuid [pk]
+  facility_type_id   uuid
+  facility_id        uuid
+  contract_no        text
+  period             int
+  due_date           date
+  begin_balance      numeric(18,2)
+  principal          numeric(18,2)
+  interest           numeric(18,2)
+  fee                numeric(18,2)
+  vat                numeric(18,2)
+  payment            numeric(18,2)
+  end_balance        numeric(18,2)
+  curtail_days       int
+  curtail_pct        numeric(6,3)
+  chassis_no         text
+  paid               boolean
+  paid_date          date
+  paid_amount        numeric(18,2)
+  repayment_id       uuid
+  je_posted          boolean
+  je_id              uuid
+  note               text
+  created_at         timestamptz
+  updated_at         timestamptz
+  ap_billed          boolean
+  ap_vendor_bill_id  uuid
+}
+Table interest_rates {
+  id                   bigserial [pk]
+  finance_institution  text
+  interest_type        interest_type
+  base_rate            numeric(7, 4)
+  margin               numeric(7, 4)
+  effective_rate       numeric(7, 4)
+  date_effective       date
+  end_effective_date   date
+  status               text
+  remark               text
+  created_at           timestamptz
+  updated_at           timestamptz
+}
+Table lc_documents {
+  id            uuid [pk]
+  lc_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table lc_imported_goods {
+  id              uuid [pk]
+  lc_id           uuid
+  reference_no    text
+  description     text
+  vendor          text
+  import_code     text
+  amount_foreign  numeric(18,2)
+  sort_order      int
+  created_at      timestamptz
+}
+Table lease_asset_transfers {
+  id             uuid [pk]
+  lease_id       uuid
+  transfer_date  date
+  scenario       text
+  from_type      text
+  to_type        text
+  amount         numeric
+  je_id          uuid
+  note           text
+  created_by     text
+  created_at     timestamptz
+}
+Table lease_documents {
+  id            uuid [pk]
+  lease_id      uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table lease_schedules {
+  id                         uuid [pk]
+  lease_id                   uuid
+  period                     int
+  due_date                   date
+  begin_balance              numeric(18, 2)
+  payment                    numeric(18, 2)
+  interest                   numeric(18, 2)
+  principal                  numeric(18, 2)
+  end_balance                numeric(18, 2)
+  note                       text
+  paid                       boolean
+  paid_date                  date
+  created_at                 timestamptz
+  vat                        numeric(18,2)
+  total_inc_vat              numeric(18,2)
+  deferred_interest_balance  numeric(18,2)
+  vat_balance                numeric(18,2)
+}
+Table lease_versions {
+  id               uuid [pk]
+  lease_id         uuid
+  version          integer
+  effective_date   date
+  rou_asset        numeric
+  lease_liability  numeric
+  annual_rate      numeric
+  term_months      integer
+  pl_amount        numeric
+  reason           text
+  je_id            uuid
+  created_at       timestamptz
+}
+Table letter_guarantees {
+  id                        uuid [pk]
+  lg_no                     text
+  lg_type                   text
+  ca_id                     uuid
+  finance_institution       text
+  beneficiary               text
+  subject                   text
+  amount                    numeric(18,2)
+  currency                  text
+  issue_date                date
+  expiry_date               date
+  status                    lg_status
+  remark                    text
+  created_at                timestamptz
+  updated_at                timestamptz
+  acct_cards                jsonb
+  name                      text
+  prepaid                   boolean
+  amount_foreign            numeric(18, 2)
+  conversion_date           date
+  conversion_rate           numeric(12, 6)
+  reference_contract        text
+  rate_cards                jsonb
+  payment_cycle             text
+  payment_date              date
+  fee_amount                numeric(18, 2)
+  rollover_parent_id        uuid
+  termination_requested_by  text
+  schedule_manual           boolean
+  schedule_overrides        jsonb
+  bank_ref                  text
+}
+Table lg_documents {
+  id            uuid [pk]
+  lg_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table lg_fees {
+  id           uuid [pk]
+  lg_id        uuid
+  fee_date     date
+  description  text
+  rate_pct     numeric(7,4)
+  amount       numeric(18,2)
+  paid         boolean
+  paid_date    date
+  sort_order   int
+}
+Table loan_documents {
+  id            uuid [pk]
+  loan_id       uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table loan_prepayments {
+  id                uuid [pk]
+  loan_id           uuid
+  prepay_date       date
+  kind              text
+  amount            numeric(18,2)
+  accrued_interest  numeric(18,2)
+  fee               numeric(18,2)
+  fee_rate          numeric(7,4)
+  fee_base          text
+  reamortize_mode   text
+  total_paid        numeric(18,2)
+  je_id             uuid
+  created_by        text
+  created_at        timestamptz
+}
+Table loan_schedules {
+  id             uuid [pk]
+  loan_id        uuid
+  period         int
+  due_date       date
+  begin_balance  numeric(18,2)
+  payment        numeric(18,2)
+  interest       numeric(18,2)
+  principal      numeric(18,2)
+  end_balance    numeric(18,2)
+  paid           boolean
+  paid_date      date
+  created_at     timestamptz
+}
+Table locations {
+  id                    uuid [pk]
+  code                  varchar(30)
+  name                  varchar(120)
+  subsidiary_id         uuid
+  netsuite_location_id  varchar(80)
+  active                boolean
+  created_at            timestamptz
+  updated_at            timestamptz
+}
+Table ma_collaterals {
+  id                uuid [pk]
+  ma_id             uuid
+  type              text
+  fields            jsonb
+  sort_order        int
+  created_at        timestamptz
+  description       varchar(255)
+  amount            decimal(18,2)
+  insurance_amount  decimal(18,2)
+  chassis_no        varchar(50)
+  fa_asset_no       varchar(50)
+  source            varchar(20)
+  value             decimal(18,2)
+  appraisal         decimal(18,2)
+  appr_date         date
+  asset_no          varchar(50)
+  doc_no            varchar(50)
+  location          varchar(255)
+  mortgage_limit    decimal(18,2)
+  vreg              varchar(30)
+  vmodel            varchar(120)
+  pledge            decimal(18,2)
+  bank              varchar(120)
+  acct_no           varchar(50)
+  acct_name         varchar(200)
+  deposit_amt       decimal(18,2)
+  pledge_amt        decimal(18,2)
+  reg_no            varchar(50)
+  reg_limit         decimal(18,2)
+  desc_             text
+  secured_limit     decimal(18,2)
+  usage_percent     decimal(5,2)
+  area_total        decimal(18,2)
+  area_total_unit   text
+  area_used         decimal(18,2)
+  area_used_unit    text
+}
+Table ma_conditions {
+  ma_id              uuid
+  de_op              text
+  de_value           numeric(8, 2)
+  dscr_op            text
+  dscr_value         numeric(8, 2)
+  other_requirement  text
+  consent_waiver     text
+  id                 uuid [pk]
+  created_at         timestamptz
+  de_actual          numeric(18,4)
+  dscr_actual        numeric(18,4)
+  ratios_fetched_at  timestamptz
+  ratios_source      text
+  ratios_frequency   text
+  ratios_inputs      jsonb
+}
+Table ma_documents {
+  id            uuid [pk]
+  ma_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  uploaded_by   text
+  uploaded_at   timestamptz
+  storage_path  text
+}
+Table ma_guarantors {
+  id                 uuid [pk]
+  ma_id              uuid
+  type               text
+  fields             jsonb
+  sort_order         int
+  created_at         timestamptz
+  name               varchar(200)
+  company_name       varchar(200)
+  id_card_or_tax_id  varchar(40)
+  position           varchar(100)
+  amount             decimal(18,2)
+  expiry_date        date
+  phone              varchar(30)
+  address            text
+  remark             text
+}
+Table ma_subsidiaries {
+  id           uuid [pk]
+  ma_id        uuid
+  subsidiary   text
+  credit_line  numeric(18, 2)
+  utilization  numeric(18, 2)
+  remaining    numeric(18, 2)
+  sort_order   int
+}
+Table netsuite_sync_log {
+  id               uuid [pk]
+  je_id            uuid
+  je_number        varchar(40)
+  sync_method      varchar(10)
+  triggered_by     text
+  request_payload  jsonb
+  response_status  integer
+  response_body    jsonb
+  netsuite_je_id   varchar(80)
+  sync_status      varchar(20)
+  error_message    text
+  duration_ms      integer
+  created_at       timestamptz
+}
+Table od_bank_transactions {
+  id              uuid [pk]
+  od_id           uuid
+  tx_date         date
+  ending_balance  numeric(18,2)
+  source          text
+  last_modified   timestamptz
+  remark          text
+}
+Table od_documents {
+  id            uuid [pk]
+  od_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table overdrafts {
+  id                   uuid [pk]
+  od_no                text
+  ca_id                uuid
+  finance_institution  text
+  facility_limit       numeric(18,2)
+  used_amount          numeric(18,2)
+  interest_rate_id     bigint
+  effective_rate       numeric(7,4)
+  start_date           date
+  end_date             date
+  account_no           text
+  status               od_status
+  remark               text
+  created_at           timestamptz
+  updated_at           timestamptz
+  rate_cards           jsonb
+  acct_cards           jsonb
+  name                 text
+  transaction_date     date
+  amount               numeric(18,2)
+  rollover_parent_id   uuid
+  inactive             boolean
+  currency             text
+  schedule_manual      boolean
+  schedule_overrides   jsonb
+  reference_contract   text
+  payment_method       text
+}
+Table pn_documents {
+  id            uuid [pk]
+  pn_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table running_counters {
+  prefix   text
+  last_no  bigint
+}
+Table tr_documents {
+  id            uuid [pk]
+  tr_id         uuid
+  file_name     text
+  file_type     text
+  size_bytes    bigint
+  storage_path  text
+  uploaded_by   text
+  uploaded_at   timestamptz
+}
+Table tr_imported_goods {
+  id              uuid [pk]
+  tr_id           uuid
+  reference_no    text
+  description     text
+  vendor          text
+  amount_foreign  numeric(18,2)
+  sort_order      int
+  created_at      timestamptz
+  import_code     text
+}
+Table vehicle_movements {
+  id             uuid [pk]
+  vehicle_id     uuid
+  from_location  text
+  to_location    text
+  moved_at       timestamptz
+  moved_by       text
+  reason         text
+}
+Table vehicles {
+  id                 uuid [pk]
+  chassis_no         text
+  engine_no          text
+  car_model          text
+  brand              text
+  color              text
+  model_year         int
+  original_location  text
+  current_location   text
+  location_note      text
+  moved_at           timestamptz
+  status             text
+  receive_date       date
+  sold_date          date
+  sold_source        text
+  sold_amount        numeric(18,2)
+  cost               numeric(18,2)
+  subsidiary         text
+  netsuite_item_id   text
+  remark             text
+  created_at         timestamptz
+  updated_at         timestamptz
+}
