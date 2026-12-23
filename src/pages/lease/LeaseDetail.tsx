@@ -108,6 +108,27 @@ const LEASE_ROU_GL: Partial<Record<LeaseGLKey, { code: string; name: string }>> 
   accumDepRou: { code: '1432104', name: 'ค่าเสื่อมราคาสะสม-สิทธิการใช้ยานพาหนะ' },
 };
 
+// Leasing Other (mode = 'other') — เช่าอาคาร/ที่ดิน/อุปกรณ์ ไม่ใช่รถ
+// รถใช้ได้แค่ HP / Finance Lease — Leasing Other ต้อง default เป็นบัญชี "อาคาร" ไม่ใช่ยานพาหนะ
+// รหัสจาก COA master จริง (NetSuite) · ยังผูกทับในแท็บ Accounting ได้ตามชนิดสินทรัพย์ (ที่ดิน/อุปกรณ์)
+const LEASE_OTHER_GL: Partial<Record<LeaseGLKey, { code: string; name: string }>> = {
+  asset: { code: '1431102', name: 'สิทธิการใช้สินทรัพย์ - อาคาร โรงงานและสิ่งปลูกสร้าง' },
+  leaseLiabilityLT: { code: '2322102', name: 'หนี้สินตามสัญญาเช่า ROU-อาคาร โรงงานและสิ่งปลูกสร้าง' },
+  currLeaseLiability: { code: '2122102', name: 'หนี้สินตามสัญญาเช่า ROU-อาคาร โรงงานและสิ่งปลูกสร้าง - Current portion' },
+  interestExpense: { code: '5513102', name: 'ดอกเบี้ยจ่าย ROU-อาคาร โรงงานและสิ่งปลูกสร้าง' },
+  depreciationExpense: { code: '5435302', name: 'ค่าเสื่อมราคา ROU-อาคาร โรงงานและสิ่งปลูกสร้าง' },
+  accumDepRou: { code: '1432102', name: 'ค่าเสื่อมราคาสะสม-สิทธิการใช้อาคาร โรงงานและสิ่งปลูกสร้าง' },
+};
+
+// Asset Transfer ปลายทางของ Leasing Other (อาคาร) — ตรงข้ามกับ HP_GL ที่เป็นยานพาหนะ
+//   ppe (ครบสัญญาซื้อต่อ) → อาคารที่บริษัทเป็นเจ้าของ · ip/ol (ให้เช่าต่อ) → อสังหาฯเพื่อการลงทุน-อาคาร
+//   อาคารที่ถือไว้ให้เช่า = Investment Property (ไม่มีบัญชี "อาคารเพื่อเช่า" แยกเหมือนยานพาหนะ 1391112)
+const LEASE_OTHER_TRANSFER_GL: Record<'ppe' | 'investmentProperty' | 'olAsset', { code: string; name: string }> = {
+  ppe: { code: '1391103', name: 'อาคาร โรงงานและสิ่งปลูกสร้าง' },
+  investmentProperty: { code: '1381103', name: 'อสังหาริมทรัพย์เพื่อการลงทุน-อาคารและสิ่งปลูกสร้าง' },
+  olAsset: { code: '1381103', name: 'อสังหาริมทรัพย์เพื่อการลงทุน-อาคารและสิ่งปลูกสร้าง' },
+};
+
 // หน้าที่ของบัญชีที่สัญญาเช่าใช้จริง — แสดงเป็นตัวเลือกในแท็บ Accounting
 // ชื่อต้องตรงกับรายการกลางใน AcctCards ไม่งั้นตัวลงบัญชีจะหาไม่เจอ
 const LEASE_ACCT_TYPES = [
@@ -159,7 +180,11 @@ function resolveLeaseGL(cards: AcctCard[], mode?: 'hp' | 'lease' | 'other'): Rec
   for (const key of Object.keys(LEASE_GL_MAP) as LeaseGLKey[]) {
     const [acctType, hpFallback] = LEASE_GL_MAP[key];
     // Finance Lease (ROU) ใช้บัญชีคนละชุดกับ HP — ไม่ตั้ง acct_cards ก็ต้อง default ให้ถูก mode
-    const fallback = useRou && LEASE_ROU_GL[key] ? LEASE_ROU_GL[key]! : hpFallback;
+    //   Leasing Other (other) = อาคาร (1431102...) ก่อน · Finance Lease (lease) = ยานพาหนะ (1431104...) · HP = 1431106
+    const fallback =
+      mode === 'other' && LEASE_OTHER_GL[key] ? LEASE_OTHER_GL[key]!
+      : useRou && LEASE_ROU_GL[key] ? LEASE_ROU_GL[key]!
+      : hpFallback;
     const hit = cards.find((c) => c.type === acctType && c.gl?.trim());
     out[key] = hit ? splitGL(hit.gl.trim()) : fallback;
   }
@@ -1838,10 +1863,11 @@ export function LeaseDetail({
       const sc = ASSET_TRANSFERS.find((s) => s.key === transferKey)!;
       const amt = r2(transferAmount);
       if (amt <= 0) throw new Error('กรอกมูลค่าโอน (NBV) มากกว่า 0');
-      // แหล่ง/ปลายทางการโอน — บัญชี ROU (asset) ใช้ชุดตาม mode (Lease=1431104 · HP=1431106)
-      // ส่วนปลายทาง (ppe/ip/held/ol) มีเฉพาะใน HP_GL จึง fallback ไป HP_GL
-      const drGl = (GL as any)[sc.drGl] ?? (HP_GL as any)[sc.drGl];
-      const crGl = (GL as any)[sc.crGl] ?? (HP_GL as any)[sc.crGl];
+      // แหล่ง/ปลายทางการโอน — บัญชี ROU (asset) ใช้ชุดตาม mode (Lease=1431104 · Other=1431102 · HP=1431106)
+      // ปลายทาง (ppe/ip/ol): Leasing Other = อาคาร (LEASE_OTHER_TRANSFER_GL) · อื่นๆ = ยานพาหนะ (HP_GL)
+      const targetGl = watched.mode === 'other' ? LEASE_OTHER_TRANSFER_GL : HP_GL;
+      const drGl = (GL as any)[sc.drGl] ?? (targetGl as any)[sc.drGl];
+      const crGl = (GL as any)[sc.crGl] ?? (targetGl as any)[sc.crGl];
       const je = await createJE({
         source_type: 'LEASE_TRANSFER',
         source_id: id,
@@ -3733,10 +3759,11 @@ export function LeaseDetail({
           </div>
           {(() => {
             const sc = ASSET_TRANSFERS.find((s) => s.key === transferKey)!;
-            // ต้องตรงกับ mutation assetTransfer — บัญชี ROU (asset) ใช้ชุดตาม mode (Lease=1431104 · HP=1431106)
-            // เดิม preview hardcode HP_GL → โชว์ 1431106 ผิดสำหรับ Leasing/Lease Other (แต่ JE จริงลงถูก)
-            const drGl = (GL as any)[sc.drGl] ?? (HP_GL as any)[sc.drGl];
-            const crGl = (GL as any)[sc.crGl] ?? (HP_GL as any)[sc.crGl];
+            // ต้องตรงกับ mutation assetTransfer — บัญชี ROU (asset) ใช้ชุดตาม mode (Lease=1431104 · Other=1431102 · HP=1431106)
+            // ปลายทาง (ppe/ip/ol): Leasing Other = อาคาร · อื่นๆ = ยานพาหนะ (HP_GL)
+            const targetGl = watched.mode === 'other' ? LEASE_OTHER_TRANSFER_GL : HP_GL;
+            const drGl = (GL as any)[sc.drGl] ?? (targetGl as any)[sc.drGl];
+            const crGl = (GL as any)[sc.crGl] ?? (targetGl as any)[sc.crGl];
             return (
               <div className="rounded border border-line bg-soft p-3">
                 <div className="text-xs font-semibold text-muted uppercase mb-1">JE Preview</div>
