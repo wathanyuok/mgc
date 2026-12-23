@@ -308,3 +308,35 @@ export async function pushVendorBillToNetSuite(id: string): Promise<{ netsuite_a
   }).eq('id', id);
   return { netsuite_ap_id: mockApId };
 }
+
+/**
+ * Void ใบตั้งหนี้ที่ NetSuite — F13 เคส Void
+ *   PUT script=979 · body { ns_ap_external_id: "AVB-{bill_no}", ns_ap_status: "Void" }
+ *   externalid คงที่ → NS หา record เดิมเจอแล้ว void (L&L สั่งทางเดียว)
+ *
+ * Error ที่ NS อาจคืน (ต้องจับตอน integrate ของจริง):
+ *   - 400 RECORD_NOT_ALLOW_VOID                     → จ่าย/apply Bill Payment แล้ว (เราเช็ก reallyPaid ก่อนเรียกอยู่แล้ว)
+ *   - 500 THIS_TRANSACTION_HAS_ALREADY_BEEN_VOIDED  → void ซ้ำ → ถือว่าสำเร็จ (idempotent)
+ *
+ * ตอนนี้ยัง STUB (ไม่ยิงจริง) แต่สร้าง payload ตามสเปก F13 ไว้พร้อม integrate
+ */
+export async function voidVendorBillInNetSuite(id: string): Promise<{ voided: boolean }> {
+  const { data: bill, error } = await supabase.from('ap_vendor_bills').select('*').eq('id', id).single();
+  if (error) throw error;
+  if (bill.status === 'cancelled') return { voided: true }; // ยกเลิกไปแล้ว — idempotent
+
+  // F13 Void payload (PUT) — ตรงตามสเปก: ns_ap_external_id + ns_ap_status
+  const payload = {
+    ns_ap_external_id: `AVB-${bill.bill_no ?? id.slice(0, 8)}`,
+    ns_ap_status: 'Void',
+  };
+
+  // STUB — ยังไม่ยิง NetSuite จริง (เมื่อ integrate: PUT + จับ error ตาม comment ด้านบน)
+  await supabase.from('ap_vendor_bills').update({
+    status: 'cancelled',
+    sync_status: 'synced',        // void ถูก push แล้ว (stub)
+    sync_error: null,
+    netsuite_payload: payload,
+  }).eq('id', id);
+  return { voided: true };
+}

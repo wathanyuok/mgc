@@ -7,7 +7,7 @@ import { Button, Card, CardContent, Input, Select, Badge, Modal } from '@/compon
 import { fmtMoney, fmtDate } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import {
-  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, syncVendorBillsFromSource, apBillJELines, type VendorBill,
+  sweepDueSchedules, generateVendorBills, pushVendorBillToNetSuite, voidVendorBillInNetSuite, syncVendorBillsFromSource, apBillJELines, type VendorBill,
 } from '@/lib/ap-vendor-bill';
 import { usePaymentMethods } from '@/lib/payment-methods';
 import { confirmDelete } from '@/lib/confirm';
@@ -227,10 +227,8 @@ export function ApVendorBillList() {
     mutationFn: async (b: VendorBill) => {
       const reallyPaid = b.status === 'paid' && !!(b as any).repayment_no;
       if (reallyPaid) throw new Error('ใบนี้ถูกตัดชำระแล้ว — กลับรายการที่ Repayment ก่อน จึงจะยกเลิกได้');
-      // TODO(NetSuite): void Vendor Bill ฝั่ง NS (F13) — stub
-      await supabase.from('ap_vendor_bills')
-        .update({ status: 'cancelled', sync_status: null, netsuite_ap_id: null })
-        .eq('id', b.id);
+      // Void ที่ NetSuite (F13 · PUT ns_ap_status:"Void") + ตั้ง cancelled — ยังเป็น stub (ดู voidVendorBillInNetSuite)
+      await voidVendorBillInNetSuite(b.id);
       // ปลดลิงก์งวด → กวาดตั้งหนี้ใหม่ได้
       if ((b as any).schedule_id) {
         await supabase.from('installment_schedules')
@@ -238,7 +236,7 @@ export function ApVendorBillList() {
           .eq('id', (b as any).schedule_id);
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['avb-list'] }); toast.success('ยกเลิกใบตั้งหนี้แล้ว (void NS · stub) · งวดนี้กวาดตั้งใหม่ได้'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['avb-list'] }); toast.success('Reverse สำเร็จ · void ที่ NetSuite (F13) + งวดนี้กวาดตั้งใหม่ได้'); },
     onError: (e: any) => toast.error(e?.message ?? 'ยกเลิกไม่สำเร็จ'),
   });
 
