@@ -894,7 +894,7 @@ export function CADetail({ mode }: { mode: 'new' | 'edit' }) {
                   de_actual: a.de, dscr_actual: a.dscr,
                   ratios_inputs: a.inputs, ratios_fetched_at: a.fetchedAt,
                   ratios_source: a.source, ratios_frequency: 'monthly',
-                });
+                }, { onConflict: 'ca_id' });
                 if (error) toast.error(`บันทึกค่าที่ดึงมาไม่สำเร็จ: ${error.message}`);
                 else toast.success('ดึง + บันทึกอัตราส่วนจาก NetSuite แล้ว');
               }
