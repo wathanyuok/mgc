@@ -32,6 +32,7 @@ import { buildPNSchedule, accruedInterest, totalInterest, totalDays } from '@/li
 import { checkRollover, isRolloverMaxedByTimes, maxRolloverMaturityISO } from '@/lib/rollover-guard';
 import { ReconcileTab, type ReconcileScheduleRow } from '@/components/tx/ReconcileTab';
 import { createJE, postJE } from '@/lib/je';
+import { postRolloverReclassJE } from '@/lib/rollover-je';
 import { fetchBankConfirmed, bankConfirmedQueryKey } from '@/lib/bank-statement-match';
 import { assertBankRefUnique } from '@/lib/bank-statement/match-by-bank-ref';
 import { useBaseRateLookup } from '@/lib/interest-rate-master';
@@ -229,7 +230,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryFn: async () => {
       const { data } = await supabase
         .from('journal_entries').select('id, je_number')
-        .eq('source_type', 'PN_DRAWDOWN').eq('source_id', id!).eq('status', 'Posted').eq('is_reversal', false)
+        .in('source_type', ['PN_DRAWDOWN', 'PN_ROLLOVER']).eq('source_id', id!).eq('status', 'Posted').eq('is_reversal', false)
         .limit(1).maybeSingle();
       return data as { id: string; je_number: string } | null;
     },
@@ -282,26 +283,44 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
       if (form.status !== 'Approved' && form.status !== 'Active')
         throw new Error(`ลงบัญชีวันเบิกเงินได้เฉพาะ P/N ที่อนุมัติแล้ว — สถานะปัจจุบัน: "${form.status}"`);
       if (!form.amount) throw new Error('ยังไม่มีเงินต้น (Amount)');
+      // ตั๋วที่มาจาก Roll Over (rollover_parent_id) = ไม่มีเงินสด → ลง reclass แทน cash drawdown
+      //   Dr หนี้ตั๋วเก่า (ล้าง) + Dr ดอกเบี้ยค้าง (ทบเข้าต้น) / Cr หนี้ตั๋วใหม่ — กันนับเงินสด+หนี้ซ้ำ
+      const isRollover = !!form.rollover_parent_id;
       // นับเฉพาะใบเบิกที่ยัง active (is_reversal=false) — ใบที่ถูกกลับรายการแล้วไม่บล็อก (เบิกใหม่ได้)
       const { data: ex } = await supabase
         .from('journal_entries').select('je_number')
-        .eq('source_type', 'PN_DRAWDOWN').eq('source_id', id)
+        .in('source_type', ['PN_DRAWDOWN', 'PN_ROLLOVER']).eq('source_id', id)
         .eq('status', 'Posted').eq('is_reversal', false);
-      if (ex && ex.length > 0) throw new Error(`Drawdown JE มีอยู่แล้ว: ${ex[0].je_number}`);
+      if (ex && ex.length > 0) throw new Error(`${isRollover ? 'Roll Over' : 'Drawdown'} JE มีอยู่แล้ว: ${ex[0].je_number}`);
 
       const cash = glFor('CASH / BANK ACCOUNT', '1001201 C/A - BBL#181-3-11063-0');
       const note = glFor('NOTE PAYABLE ACCOUNT', '2142101 เงินกู้ยืมระยะสั้น-สถาบันการเงิน');
-      const je = await createJE({
-        source_type: 'PN_DRAWDOWN',
-        source_id: id,
-        je_date: form.transaction_date,
-        description: `${form.name ?? form.pn_number} — P/N Drawdown (เบิกใช้วงเงิน)`,
-        lines: [
-          { account_code: cash.code, account_name: cash.name, dr: round2(form.amount), description: 'Cash received from P/N drawdown' },
-          { account_code: note.code, account_name: note.name, cr: round2(form.amount), description: 'Note Payable — P/N principal' },
-        ],
-      });
-      await postJE(je.id, 'user');
+      let je;
+      if (isRollover) {
+        // ต่ออายุ = reclass (ไม่มีเงินสด) — ใช้ helper กลาง (ใช้ร่วม TR/FP ได้)
+        je = await postRolloverReclassJE({
+          sourceType: 'PN_ROLLOVER',
+          sourceId: id,
+          jeDate: form.transaction_date,
+          label: form.name ?? form.pn_number ?? 'P/N',
+          note,
+          accrued: glFor('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน'),
+          newPrincipal: round2(form.amount),
+          accruedAmount: round2(form.accrued_interest ?? 0),
+        });
+      } else {
+        je = await createJE({
+          source_type: 'PN_DRAWDOWN',
+          source_id: id,
+          je_date: form.transaction_date,
+          description: `${form.name ?? form.pn_number} — P/N Drawdown (เบิกใช้วงเงิน)`,
+          lines: [
+            { account_code: cash.code, account_name: cash.name, dr: round2(form.amount), description: 'Cash received from P/N drawdown' },
+            { account_code: note.code, account_name: note.name, cr: round2(form.amount), description: 'Note Payable — P/N principal' },
+          ],
+        });
+        await postJE(je.id, 'user');
+      }
       // P/N is now drawn/outstanding → promote Approved → Active (mirror TR/FP)
       await supabase.from('promissory_notes').update({ status: 'Active' }).eq('id', id);
       return je.je_number;
@@ -650,14 +669,18 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
                   className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 hover:underline"
                   title={`เปิดหน้า ${pnDrawdownJE.je_number}`}
                 >
-                  ✓ ลงบัญชีวันเบิกเงินแล้ว
+                  ✓ {form.rollover_parent_id ? 'ลงบัญชี Roll Over แล้ว' : 'ลงบัญชีวันเบิกเงินแล้ว'}
                 </a>
               ) : (
                 <>
                   <Button type="button" variant="primary" size="sm" onClick={() => postPnDrawdownJE.mutate()} disabled={postPnDrawdownJE.isPending || !pnApproved || !can('pn', 'approve')}>
-                    📋 ลงบัญชีวันเบิกเงิน
+                    📋 {form.rollover_parent_id ? 'ลงบัญชี Roll Over (reclass)' : 'ลงบัญชีวันเบิกเงิน'}
                   </Button>
-                  <span className="text-xs text-muted">{!pnApproved ? 'ต้องอนุมัติสัญญาก่อน — Dr เงินฝากธนาคาร / Cr ตั๋วเงินจ่าย-P/N' : 'Dr เงินฝากธนาคาร / Cr ตั๋วเงินจ่าย-P/N (เบิกใช้วงเงิน)'}</span>
+                  <span className="text-xs text-muted">
+                    {form.rollover_parent_id
+                      ? (!pnApproved ? 'ต้องอนุมัติตั๋วใหม่ก่อน — reclass ตั๋วเดิม → ตั๋วใหม่ (ไม่มีเงินสด)' : 'Dr ตั๋วเดิม + ดอกค้าง / Cr ตั๋วใหม่ · reclass ไม่มีเงินสด (กันนับซ้ำ)')
+                      : (!pnApproved ? 'ต้องอนุมัติสัญญาก่อน — Dr เงินฝากธนาคาร / Cr ตั๋วเงินจ่าย-P/N' : 'Dr เงินฝากธนาคาร / Cr ตั๋วเงินจ่าย-P/N (เบิกใช้วงเงิน)')}
+                  </span>
                 </>
               )}
             </div>

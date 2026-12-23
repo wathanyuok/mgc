@@ -45,7 +45,7 @@ export interface NewJEInput {
  * รหัสด้านล่างเป็นค่าที่เก็บจริงในฐานข้อมูล ใช้แปลงกลับไปมาเท่านั้น
  */
 export const JE_SOURCE_MENUS: { menu: string; codes: string[] }[] = [
-  { menu: 'Promissory Note',  codes: ['PN_DRAWDOWN', 'PN_ACCRUED'] },
+  { menu: 'Promissory Note',  codes: ['PN_DRAWDOWN', 'PN_ACCRUED', 'PN_ROLLOVER'] },
   { menu: 'LG / BG',          codes: ['LG_ISSUE_OFFBALANCE', 'LG_FEE', 'LG_REFUND', 'LG_EXPIRE_REVERSE', 'LG_TERMINATE_REVERSE', 'LG_OFFBALANCE_REVERSE'] },
   { menu: 'Letter of Credit', codes: ['LC_FEE', 'LC_FEE_RECOG', 'LC_CONVERT', 'LC_SETTLE', 'LC_COMMITMENT', 'LC_COMMITMENT_REVERSE', 'LC_OFFBALANCE_REVERSE'] },
   { menu: 'Floor Plan',       codes: ['FP_DRAWDOWN', 'FP_ACCRUED', 'FP_CURTAIL', 'AR_AP_NETTING', 'FA_TRANSFER'] },
@@ -77,7 +77,7 @@ export function jeSourceLabel(code: string | null | undefined): string {
 
 /** รหัส source_type → ชื่อ "เหตุการณ์" (event) ภาษาคน · fallback = รหัสเดิม */
 const JE_EVENT_LABEL: Record<string, string> = {
-  PN_DRAWDOWN: 'เบิกเงิน', PN_ACCRUED: 'ดอกเบี้ยค้างจ่าย',
+  PN_DRAWDOWN: 'เบิกเงิน', PN_ACCRUED: 'ดอกเบี้ยค้างจ่าย', PN_ROLLOVER: 'ต่ออายุ (Roll Over · reclass)',
   LG_ISSUE_OFFBALANCE: 'บันทึกภาระนอกงบ', LG_FEE: 'ค่าธรรมเนียม', LG_REFUND: 'คืนเงิน',
   LG_EXPIRE_REVERSE: 'หมดอายุ (กลับภาระนอกงบ)', LG_TERMINATE_REVERSE: 'ยกเลิก (กลับภาระนอกงบ)', LG_OFFBALANCE_REVERSE: 'กลับภาระนอกงบ',
   LC_FEE: 'ค่าธรรมเนียมแรกเข้า', LC_FEE_RECOG: 'ตัดค่าธรรมเนียมรายงวด', LC_CONVERT: 'แปลงเป็น T/R',
