@@ -101,6 +101,7 @@ async function buildAndPostDrawdownJE(
       note: apGL,
       newPrincipal: parseFloat(ap.toFixed(2)),
       accruedAmount: 0,
+      oldRef: form.reference_contract ?? null,
     });
   }
 

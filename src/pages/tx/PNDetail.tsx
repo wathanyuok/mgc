@@ -307,6 +307,7 @@ export function PNDetail({ mode }: { mode: 'new' | 'edit' }) {
           accrued: glFor('ACCRUED INTEREST ACCOUNT', '2197109 ดอกเบี้ยค้างจ่าย-สถาบันการเงิน'),
           newPrincipal: round2(form.amount),
           accruedAmount: round2(form.accrued_interest ?? 0),
+          oldRef: (form as any).reference_contract ?? null,
         });
       } else {
         je = await createJE({

@@ -27,6 +27,8 @@ export interface RolloverReclassInput {
   newPrincipal: number;
   /** ดอกเบี้ยค้างที่ทบเข้าเงินต้น (0 = ไม่ทบ) */
   accruedAmount?: number;
+  /** เลข/ชื่อตั๋วเดิมที่ roll over มา — ใส่ใน description + memo เพื่อ traceback (ไม่มี = ไม่ใส่) */
+  oldRef?: string | null;
   postedBy?: string;
 }
 
@@ -36,8 +38,9 @@ export async function postRolloverReclassJE(input: RolloverReclassInput) {
   const accrued = round2(input.accruedAmount ?? 0);
   const oldPrincipal = round2(newPrincipal - accrued);
 
+  const fromTxt = input.oldRef ? ` ${input.oldRef}` : ''; // เลขตั๋วเดิม (ถ้ามี) สำหรับ traceback
   const lines: any[] = [
-    { account_code: input.note.code, account_name: input.note.name, dr: oldPrincipal, description: 'ล้างหนี้ตั๋วเดิม (Roll Over)' },
+    { account_code: input.note.code, account_name: input.note.name, dr: oldPrincipal, description: `ล้างหนี้ตั๋วเดิม${fromTxt} (Roll Over)` },
     ...(accrued > 0.005 && input.accrued
       ? [{ account_code: input.accrued.code, account_name: input.accrued.name, dr: accrued, description: 'ทบดอกเบี้ยค้างเข้าเงินต้นตั๋วใหม่' }]
       : []),
@@ -48,7 +51,10 @@ export async function postRolloverReclassJE(input: RolloverReclassInput) {
     source_type: input.sourceType,
     source_id: input.sourceId,
     je_date: input.jeDate,
-    description: `${input.label} — Roll Over (reclass ตั๋วเดิม → ตั๋วใหม่ · ไม่มีเงินสด)`,
+    description: input.oldRef
+      ? `${input.label} — Roll Over จาก ${input.oldRef} (reclass · ไม่มีเงินสด)`
+      : `${input.label} — Roll Over (reclass ตั๋วเดิม → ตั๋วใหม่ · ไม่มีเงินสด)`,
+    remark: input.oldRef ? `Roll Over from ${input.oldRef} → ${input.label}` : undefined,
     lines,
   });
   await postJE(je.id, input.postedBy ?? 'user');
