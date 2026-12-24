@@ -254,7 +254,7 @@ export function JEDetail() {
             <Badge variant="brand" title={je.source_type}>{jeSourceLabel(je.source_type)}</Badge>
             {/* งวดของใบตีราคาเก็บเป็นปีเดือน 6 หลัก ต้องแปลงให้อ่านเข้าใจ */}
             {je.source_period != null && (
-              <span className="ml-2 text-xs">งวด {formatJEPeriod(je.source_period)}</span>
+              <span className="ml-2 text-xs">{formatJEPeriod(je.source_period)}</span>
             )}
           </div>
         </CardContent></Card>
