@@ -344,15 +344,14 @@ export async function reverseJE(
 
   if (orig.status !== 'Posted') throw new Error('กลับรายการได้เฉพาะใบสำคัญที่ลงบัญชีแล้วเท่านั้น');
 
-  // ตรวจวันที่กลับรายการ — ห้ามอนาคต (ลงงบงวดที่ยังไม่เปิด) · ห้ามก่อนวันของใบเดิม
+  const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  const origDate = String(orig.je_date ?? '').slice(0, 10);
+  // ตรวจวันที่กลับรายการ — ต้องไม่ก่อนวันใบเดิม · ไม่เกิน max(วันนี้, วันใบเดิม)
+  //   ใบที่ลง je_date = Due Date อนาคต (เช่น ดอกเบี้ยรายงวด) เป็นเรื่องปกติ → กลับในงวดเดียวกับใบเดิมได้ (ไม่ย้อนแย้ง)
   if (reverseDate) {
-    const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
-    if (reverseDate > today) throw new Error('วันที่กลับรายการต้องไม่เป็นวันอนาคต (ลงบัญชีในงวดที่ยังไม่เปิดไม่ได้)');
-    const origDate = String(orig.je_date ?? '').slice(0, 10);
-    // บังคับ "ไม่ก่อนวันใบเดิม" เฉพาะเมื่อใบเดิมไม่ได้ลงวันอนาคต (กันช่วง min>max ตอนข้อมูลผิดปกติ)
-    if (origDate && origDate <= today && reverseDate < origDate) {
-      throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${origDate})`);
-    }
+    const effMax = origDate && origDate > today ? origDate : today;
+    if (origDate && reverseDate < origDate) throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${origDate})`);
+    if (reverseDate > effMax) throw new Error('วันที่กลับรายการต้องไม่เป็นวันอนาคต (เกินวันที่อนุญาต)');
   }
 
   // Guard ลำดับการกลับรายการ (unwind LIFO) — ห้าม reverse ใบ "วันเบิกเงิน" (drawdown)

@@ -236,30 +236,37 @@ export function JEDetail() {
         {canApprove && je.status === 'Posted' && !je.is_reversal && !je.reversed_by_je_id && (
           <Button
             disabled={reverse.isPending || !!isRolledOver}
-            title={isRolledOver ? 'ตั๋วนี้ถูก Roll Over แล้ว — ต้องกลับรายการ Roll Over ของตั๋วใหม่ก่อน แล้วคืนสถานะตั๋วนี้เป็น Active จึงจะกลับใบเบิกได้' : ''}
+            title={
+              isRolledOver
+                ? 'ตั๋วนี้ถูก Roll Over แล้ว — ต้องกลับรายการ Roll Over ของตั๋วใหม่ก่อน แล้วคืนสถานะตั๋วนี้เป็น Active จึงจะกลับใบเบิกได้'
+                : ''
+            }
             onClick={async () => {
             const synced = je.sync_status === 'synced';
             const Swal = (await import('sweetalert2')).default;
             const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+            // ใบที่ลง je_date = Due Date อนาคต (ดอกเบี้ยรายงวด) ปกติ → กลับในงวดเดียวกับใบเดิมได้
+            // ช่วงที่อนุญาต: [วันใบเดิม, max(วันนี้, วันใบเดิม)] · default = ขอบบนของช่วง
+            const origDate = (je.je_date ?? '').slice(0, 10);
+            const effMax = origDate && origDate > today ? origDate : today;
             const res = await Swal.fire({
               icon: 'warning',
               title: synced ? `กลับรายการใบสำคัญ ${je.je_number}?` : `ยกเลิกใบสำคัญ ${je.je_number}?`,
               html: synced
                 ? 'ระบบจะออกใบสำคัญใหม่ที่กลับด้านเดบิต-เครดิตมาหักล้างใบนี้<br><b>ใบเดิมยังคงอยู่</b>'
                 : 'ใบนี้ยังไม่ได้ส่งเข้า NetSuite<br>ระบบจะเปลี่ยนสถานะเป็น <b>ยกเลิก</b> โดยไม่ออกใบสำคัญใหม่',
-              // ใบที่ synced → ออกใบกลับรายการจริง · ให้เลือกวันที่ลง (default = วันนี้) → posting period ตามเดือนนั้น
               input: synced ? 'date' : undefined,
               inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันที่เลือก' : undefined,
-              inputValue: synced ? today : undefined,
-              // ห้ามเลือกวันอนาคต (ลงงบในงวดที่ยังไม่เปิด) · ห้ามก่อนวันของใบเดิม
-              inputAttributes: synced ? { max: today, ...((je.je_date ?? '').slice(0, 10) <= today ? { min: (je.je_date ?? '').slice(0, 10) } : {}) } : undefined,
+              inputValue: synced ? effMax : undefined,
+              // ไม่ก่อนวันใบเดิม · ไม่เกิน max(วันนี้, วันใบเดิม)
+              inputAttributes: synced ? { max: effMax, ...(origDate ? { min: origDate } : {}) } : undefined,
               showCancelButton: true,
               confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
               cancelButtonText: 'ปิด',
               confirmButtonColor: '#dc2626',
               cancelButtonColor: '#6b7280',
             });
-            if (res.isConfirmed) reverse.mutate(synced ? (res.value || today) : undefined);
+            if (res.isConfirmed) reverse.mutate(synced ? (res.value || effMax) : undefined);
           }}>
             <RotateCcw className="w-4 h-4" /> Reverse
           </Button>
