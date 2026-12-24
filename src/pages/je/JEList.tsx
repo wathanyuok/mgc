@@ -154,6 +154,34 @@ export function JEList() {
 
   const rows = data?.rows;
 
+  // ใบเบิก (_DRAWDOWN) ของตั๋วที่ "Roll Over แล้ว" → disable ปุ่ม Reverse (guard logic กันอยู่แล้ว · นี่คือ UX)
+  const { data: rolledOverJeIds } = useQuery({
+    queryKey: ['je-list-rolledover', (rows ?? []).map((r) => r.id).join(',')],
+    enabled: !!rows && rows.length > 0,
+    queryFn: async () => {
+      const TBL: Record<string, string> = {
+        PN_DRAWDOWN: 'promissory_notes', TR_DRAWDOWN: 'trust_receipts',
+        FP_DRAWDOWN: 'floor_plans', LOAN_DRAWDOWN: 'loans',
+      };
+      const byTable = new Map<string, { jeId: string; srcId: string }[]>();
+      for (const r of rows!) {
+        const t = TBL[r.source_type as string];
+        if (t && r.source_id && r.status === 'Posted' && !r.is_reversal && !(r as any).reversed_by_je_id) {
+          if (!byTable.has(t)) byTable.set(t, []);
+          byTable.get(t)!.push({ jeId: r.id, srcId: r.source_id });
+        }
+      }
+      const result = new Set<string>();
+      for (const [t, items] of byTable) {
+        const ids = [...new Set(items.map((i) => i.srcId))];
+        const { data: facs } = await supabase.from(t).select('id, status').in('id', ids);
+        const rolled = new Set((facs ?? []).filter((d: any) => d.status === 'Roll Over').map((d: any) => d.id));
+        items.forEach((i) => { if (rolled.has(i.srcId)) result.add(i.jeId); });
+      }
+      return result;
+    },
+  });
+
   const reverse = useMutation({
     mutationFn: async (id: string) => reverseJE(id, userLabel),
     onSuccess: (res) => {
@@ -364,13 +392,16 @@ export function JEList() {
                                 )}
                               </span>
                               <span className="w-[78px] inline-flex">
-                                {showReverse && (
+                                {showReverse && (() => { const blockedRollover = !!rolledOverJeIds?.has(j.id); return (
                                   <Button
                                     variant="default"
                                     size="sm"
                                     className="!w-full !py-0.5 !text-xs !normal-case !whitespace-nowrap"
+                                    disabled={blockedRollover}
                                     title={
-                                      j.sync_status === 'synced'
+                                      blockedRollover
+                                        ? 'ตั๋วนี้ถูก Roll Over แล้ว — ต้องกลับรายการ Roll Over ของตั๋วใหม่ก่อน แล้วคืนสถานะตั๋วนี้เป็น Active จึงจะกลับใบเบิกได้'
+                                        : j.sync_status === 'synced'
                                         ? 'กลับรายการ — ออกใบสำคัญใหม่มาหักล้างใบนี้ ใบเดิมยังอยู่ในระบบ'
                                         : 'ยังไม่ได้ส่งเข้า NetSuite — กดแล้วระบบจะยกเลิกใบนี้ โดยไม่ออกใบสำคัญใหม่'
                                     }
@@ -398,7 +429,7 @@ export function JEList() {
                                   >
                                     Reverse
                                   </Button>
-                                )}
+                                ); })()}
                               </span>
                             </div>
                           );
