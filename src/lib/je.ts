@@ -363,6 +363,24 @@ export async function reverseJE(
           `ต้องกลับรายการ (Reverse) ดอกเบี้ยรายงวดทุกงวดก่อน แล้วค่อยกลับรายการวันเบิกเงิน`,
       );
     }
+
+    // Guard Roll Over — ห้าม reverse ใบเบิกของตั๋วที่ "ถูก Roll Over ไปแล้ว"
+    //   reclass ตอน Roll Over ล้างหนี้ตั๋วเก่าไปแล้ว (Dr note) → ถ้า reverse ใบเบิกอีก = ล้างซ้ำ 2 รอบ
+    //   + ลบเงินสดที่รับจริง → งบเบิ้ล/พัง · ต้อง unwind reclass ของตั๋วใหม่ก่อน แล้วคืนตั๋วเก่าเป็น Active
+    const ROLLOVER_TABLE: Record<string, string> = {
+      PN_DRAWDOWN: 'promissory_notes', TR_DRAWDOWN: 'trust_receipts',
+      FP_DRAWDOWN: 'floor_plans', LOAN_DRAWDOWN: 'loans',
+    };
+    const facTable = ROLLOVER_TABLE[orig.source_type];
+    if (facTable) {
+      const { data: fac } = await supabase.from(facTable).select('status').eq('id', orig.source_id).maybeSingle();
+      if (fac && (fac as any).status === 'Roll Over') {
+        throw new Error(
+          'กลับรายการวันเบิกเงินไม่ได้ — ตั๋วนี้ถูก Roll Over (ต่ออายุ) ไปแล้ว · ' +
+            'ต้องกลับรายการ Roll Over ของตั๋วใหม่ก่อน แล้วคืนสถานะตั๋วนี้เป็น Active จึงจะกลับใบเบิกได้',
+        );
+      }
+    }
   }
 
   // เมื่อกลับรายการ JE ของ AR-AP Netting → ปลดล็อก record netting ต้นทางกลับเป็น Approved + ล้าง je_id
