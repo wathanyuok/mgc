@@ -346,12 +346,13 @@ export async function reverseJE(
 
   const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   const origDate = String(orig.je_date ?? '').slice(0, 10);
-  // ตรวจวันที่กลับรายการ — ต้องไม่ก่อนวันใบเดิม · ไม่เกิน max(วันนี้, วันใบเดิม)
-  //   ใบที่ลง je_date = Due Date อนาคต (เช่น ดอกเบี้ยรายงวด) เป็นเรื่องปกติ → กลับในงวดเดียวกับใบเดิมได้ (ไม่ย้อนแย้ง)
+  // ตรวจวันที่กลับรายการ — อยู่ในช่วงระหว่างวันนี้กับวันใบเดิม (ไม่ว่าใบเดิมจะอดีตหรืออนาคต)
+  //   ใบที่ลง je_date = Due Date อนาคต (เช่น ดอกเบี้ยรายงวด) เป็นเรื่องปกติ → เลือกกลับ ณ วันนี้ หรือ ตามงวดใบเดิมก็ได้
   if (reverseDate) {
-    const effMax = origDate && origDate > today ? origDate : today;
-    if (origDate && reverseDate < origDate) throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${origDate})`);
-    if (reverseDate > effMax) throw new Error('วันที่กลับรายการต้องไม่เป็นวันอนาคต (เกินวันที่อนุญาต)');
+    const lo = origDate && origDate < today ? origDate : today;
+    const hi = origDate && origDate > today ? origDate : today;
+    if (reverseDate < lo) throw new Error(`วันที่กลับรายการต้องไม่ก่อนช่วงที่อนุญาต (${lo})`);
+    if (reverseDate > hi) throw new Error(`วันที่กลับรายการต้องไม่เกินช่วงที่อนุญาต (${hi})`);
   }
 
   // Guard ลำดับการกลับรายการ (unwind LIFO) — ห้าม reverse ใบ "วันเบิกเงิน" (drawdown)

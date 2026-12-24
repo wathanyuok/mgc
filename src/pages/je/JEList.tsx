@@ -411,10 +411,11 @@ export function JEList() {
                                       const synced = j.sync_status === 'synced';
                                       const Swal = (await import('sweetalert2')).default;
                                       const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
-                                      // ใบที่ลง je_date = Due Date อนาคต (ดอกเบี้ยรายงวด) ปกติ → กลับในงวดเดียวกับใบเดิมได้
-                                      // ช่วงที่อนุญาต: [วันใบเดิม, max(วันนี้, วันใบเดิม)] · default = ขอบบนของช่วง
+                                      // ใบที่ลง je_date = Due Date อนาคต (ดอกเบี้ยรายงวด) ปกติ
+                                      // ช่วงที่อนุญาต = ระหว่างวันนี้กับวันใบเดิม (อดีตหรืออนาคตก็ได้) · default = วันนี้
                                       const origDate = ((j.je_date as string) ?? '').slice(0, 10);
-                                      const effMax = origDate && origDate > today ? origDate : today;
+                                      const lo = origDate && origDate < today ? origDate : today;
+                                      const hi = origDate && origDate > today ? origDate : today;
                                       const res = await Swal.fire({
                                         icon: 'warning',
                                         title: synced
@@ -425,16 +426,16 @@ export function JEList() {
                                           : 'ใบนี้ยังไม่ได้ส่งเข้า NetSuite<br>ระบบจะเปลี่ยนสถานะเป็น <b>ยกเลิก</b> โดยไม่ออกใบสำคัญใหม่',
                                         input: synced ? 'date' : undefined,
                                         inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันที่เลือก' : undefined,
-                                        inputValue: synced ? effMax : undefined,
-                                        // ไม่ก่อนวันใบเดิม · ไม่เกิน max(วันนี้, วันใบเดิม)
-                                        inputAttributes: synced ? { max: effMax, ...(origDate ? { min: origDate } : {}) } : undefined,
+                                        inputValue: synced ? today : undefined,
+                                        // อยู่ในช่วง [min(วันนี้, วันใบเดิม), max(วันนี้, วันใบเดิม)]
+                                        inputAttributes: synced ? { min: lo, max: hi } : undefined,
                                         showCancelButton: true,
                                         confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
                                         cancelButtonText: 'ปิด',
                                         confirmButtonColor: '#dc2626',
                                         cancelButtonColor: '#6b7280',
                                       });
-                                      if (res.isConfirmed) reverse.mutate({ id: j.id, reverseDate: synced ? (res.value || effMax) : undefined });
+                                      if (res.isConfirmed) reverse.mutate({ id: j.id, reverseDate: synced ? (res.value || today) : undefined });
                                     }}
                                   >
                                     Reverse
