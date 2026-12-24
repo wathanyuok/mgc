@@ -314,6 +314,8 @@ export function canCancelWithoutReversal(je: { sync_status?: string | null }): b
 export async function reverseJE(
   originalJeId: string,
   actor?: string,
+  /** วันที่ลงใบกลับรายการ (yyyy-mm-dd) — posting period จะตามเดือนของวันนี้ · ไม่ส่ง = วันนี้ */
+  reverseDate?: string,
 ): Promise<ReverseJEResult> {
   const postedBy = await resolveActor(actor);
   // Load original
@@ -476,8 +478,8 @@ export async function reverseJE(
     source_id: orig.source_id,
     source_period: orig.source_period,
     skipReversalGuard: true,   // ใบกลับรายการเอง — ไม่ต้องเช็ค
-    je_date: (() => {
-      // Local-timezone-safe today.
+    je_date: reverseDate || (() => {
+      // Local-timezone-safe today (default ถ้าไม่ได้เลือกวัน).
       const d = new Date();
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     })(),

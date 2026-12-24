@@ -183,7 +183,7 @@ export function JEList() {
   });
 
   const reverse = useMutation({
-    mutationFn: async (id: string) => reverseJE(id, userLabel),
+    mutationFn: async ({ id, reverseDate }: { id: string; reverseDate?: string }) => reverseJE(id, userLabel, reverseDate),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['je-list'] });
       // สองเส้นทางให้ผลต่างกัน — ยกเลิกไม่มีใบใหม่เกิดขึ้น
@@ -410,6 +410,7 @@ export function JEList() {
                                       // กล่องยืนยันจึงต้องบอกให้ตรงกับสิ่งที่จะเกิดขึ้นจริง
                                       const synced = j.sync_status === 'synced';
                                       const Swal = (await import('sweetalert2')).default;
+                                      const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
                                       const res = await Swal.fire({
                                         icon: 'warning',
                                         title: synced
@@ -418,13 +419,16 @@ export function JEList() {
                                         html: synced
                                           ? 'ระบบจะออกใบสำคัญใหม่ที่กลับด้านเดบิต-เครดิตมาหักล้างใบนี้<br><b>ใบเดิมยังคงอยู่</b>'
                                           : 'ใบนี้ยังไม่ได้ส่งเข้า NetSuite<br>ระบบจะเปลี่ยนสถานะเป็น <b>ยกเลิก</b> โดยไม่ออกใบสำคัญใหม่',
+                                        input: synced ? 'date' : undefined,
+                                        inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันนี้' : undefined,
+                                        inputValue: synced ? today : undefined,
                                         showCancelButton: true,
                                         confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
                                         cancelButtonText: 'ปิด',
                                         confirmButtonColor: '#dc2626',
                                         cancelButtonColor: '#6b7280',
                                       });
-                                      if (res.isConfirmed) reverse.mutate(j.id);
+                                      if (res.isConfirmed) reverse.mutate({ id: j.id, reverseDate: synced ? (res.value || today) : undefined });
                                     }}
                                   >
                                     Reverse
