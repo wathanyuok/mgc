@@ -25,6 +25,20 @@ const STATUS_OPTIONS = ['Posted', 'Reversed'];
 // ประกาศไว้ตรงนี้เพื่อให้รู้ตัวว่าถึงเพดานแล้ว และเตือนผู้ใช้ให้แคบช่วงวันที่ลง
 const ROW_LIMIT = 1000;
 
+// map prefix ของ source_type → ตารางสัญญา + คอลัมน์เลขสัญญา (ใช้โชว์เลขสัญญาในหน้า list)
+const SRC_NUM: Record<string, { t: string; c: string }> = {
+  PN: { t: 'promissory_notes', c: 'pn_number' },
+  TR: { t: 'trust_receipts', c: 'tr_no' },
+  FP: { t: 'floor_plans', c: 'fp_no' },
+  LOAN: { t: 'loans', c: 'loan_no' },
+  LEASE: { t: 'leases', c: 'lease_no' },
+  OD: { t: 'overdrafts', c: 'od_no' },
+  FXF: { t: 'fx_forwards', c: 'fxf_no' },
+  LG: { t: 'letter_guarantees', c: 'lg_no' },
+  LC: { t: 'letters_of_credit', c: 'lc_no' },
+  REPAYMENT: { t: 'repayments', c: 'repayment_no' },
+};
+
 const statusVariant: Record<string, any> = {
   Draft: 'warn',
   Posted: 'success',
@@ -178,6 +192,29 @@ export function JEList() {
         const { data: facs } = await supabase.from(t).select('id, status').in('id', ids);
         const rolled = new Set((facs ?? []).filter((d: any) => d.status === 'Roll Over').map((d: any) => d.id));
         items.forEach((i) => { if (rolled.has(i.srcId)) result.add(i.jeId); });
+      }
+      return result;
+    },
+  });
+
+  // เลขสัญญาต้นทางของแต่ละใบ (source_id → เลขสัญญา) เพื่อโชว์ในคอลัมน์ Event
+  const { data: contractNos } = useQuery({
+    queryKey: ['je-list-contractno', (rows ?? []).map((r) => r.id).join(',')],
+    enabled: !!rows && rows.length > 0,
+    queryFn: async () => {
+      const byTable = new Map<string, { col: string; ids: Set<string> }>();
+      for (const r of rows!) {
+        const key = String(r.source_type ?? '').split('_')[0];
+        const m = SRC_NUM[r.source_type === 'REPAYMENT' ? 'REPAYMENT' : key];
+        if (m && r.source_id) {
+          if (!byTable.has(m.t)) byTable.set(m.t, { col: m.c, ids: new Set() });
+          byTable.get(m.t)!.ids.add(r.source_id);
+        }
+      }
+      const result = new Map<string, string>();
+      for (const [t, { col, ids }] of byTable) {
+        const { data } = await supabase.from(t).select(`id, ${col}`).in('id', [...ids]);
+        (data ?? []).forEach((d: any) => { if (d[col]) result.set(d.id, d[col]); });
       }
       return result;
     },
@@ -339,7 +376,19 @@ export function JEList() {
                         <Badge variant="default" title={j.source_type}>{jeSourceLabel(j.source_type)}</Badge>
                       </td>
                       <td className="text-xs" title={j.source_type}>
-                        {jeEventLabel(j.source_type)}{j.is_reversal ? ' (กลับรายการ)' : ''}
+                        <div>{jeEventLabel(j.source_type)}{j.is_reversal ? ' (กลับรายการ)' : ''}</div>
+                        {(contractNos?.get(j.source_id ?? '') || (j as any).source_period != null) && (
+                          <div className="text-[11px] text-muted mt-0.5">
+                            {contractNos?.get(j.source_id ?? '') && (
+                              <span className="font-medium text-gray-600">{contractNos.get(j.source_id!)}</span>
+                            )}
+                            {(j as any).source_period != null && (
+                              <span className={contractNos?.get(j.source_id ?? '') ? 'ml-1' : ''}>
+                                {contractNos?.get(j.source_id ?? '') ? '· ' : ''}งวดที่ {(j as any).source_period}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td><Badge variant={statusVariant[j.status] ?? 'default'}>{j.status}</Badge></td>
                       <td className="text-xs">

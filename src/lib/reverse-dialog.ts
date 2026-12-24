@@ -63,7 +63,7 @@ export async function confirmReverseDate(opts: {
   const html = `
     <div style="text-align:left">
       <div style="font-size:13.5px;color:#4b5563;line-height:1.6;margin-bottom:16px">
-        ระบบจะออกใบสำคัญใหม่ที่กลับด้านเดบิต-เครดิตมาหักล้างใบนี้ · <b>ใบเดิมยังคงอยู่</b>
+        ระบบจะออกใบสำคัญใหม่ที่กลับด้านเดบิต-เครดิตมาหักล้างใบนี้
       </div>
       <div style="display:flex;gap:10px;margin-bottom:16px">
         <div style="flex:1;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px">
