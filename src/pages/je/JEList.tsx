@@ -420,8 +420,10 @@ export function JEList() {
                                           ? 'ระบบจะออกใบสำคัญใหม่ที่กลับด้านเดบิต-เครดิตมาหักล้างใบนี้<br><b>ใบเดิมยังคงอยู่</b>'
                                           : 'ใบนี้ยังไม่ได้ส่งเข้า NetSuite<br>ระบบจะเปลี่ยนสถานะเป็น <b>ยกเลิก</b> โดยไม่ออกใบสำคัญใหม่',
                                         input: synced ? 'date' : undefined,
-                                        inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันนี้' : undefined,
+                                        inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันที่เลือก' : undefined,
                                         inputValue: synced ? today : undefined,
+                                        // ห้ามเลือกวันอนาคต · ห้ามก่อนวันของใบเดิม
+                                        inputAttributes: synced ? { max: today, min: ((j.je_date as string) ?? '').slice(0, 10) } : undefined,
                                         showCancelButton: true,
                                         confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
                                         cancelButtonText: 'ปิด',

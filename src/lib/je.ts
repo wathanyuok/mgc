@@ -344,6 +344,15 @@ export async function reverseJE(
 
   if (orig.status !== 'Posted') throw new Error('กลับรายการได้เฉพาะใบสำคัญที่ลงบัญชีแล้วเท่านั้น');
 
+  // ตรวจวันที่กลับรายการ — ห้ามอนาคต (ลงงบงวดที่ยังไม่เปิด) · ห้ามก่อนวันของใบเดิม
+  if (reverseDate) {
+    const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    if (reverseDate > today) throw new Error('วันที่กลับรายการต้องไม่เป็นวันอนาคต (ลงบัญชีในงวดที่ยังไม่เปิดไม่ได้)');
+    if (orig.je_date && reverseDate < String(orig.je_date).slice(0, 10)) {
+      throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${String(orig.je_date).slice(0, 10)})`);
+    }
+  }
+
   // Guard ลำดับการกลับรายการ (unwind LIFO) — ห้าม reverse ใบ "วันเบิกเงิน" (drawdown)
   // ถ้ายังมีดอกเบี้ยรายงวด (accrued) ของสัญญาเดียวกันที่ Posted อยู่
   //   ดอกรายงวดคิดบนเงินต้นที่เบิก → ถอนฐาน (เงินต้น) ทิ้งทั้งที่ดอกต่อยอดยังอยู่ = ดอกลอยไม่มีฐาน

@@ -249,8 +249,10 @@ export function JEDetail() {
                 : 'ใบนี้ยังไม่ได้ส่งเข้า NetSuite<br>ระบบจะเปลี่ยนสถานะเป็น <b>ยกเลิก</b> โดยไม่ออกใบสำคัญใหม่',
               // ใบที่ synced → ออกใบกลับรายการจริง · ให้เลือกวันที่ลง (default = วันนี้) → posting period ตามเดือนนั้น
               input: synced ? 'date' : undefined,
-              inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันนี้' : undefined,
+              inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันที่เลือก' : undefined,
               inputValue: synced ? today : undefined,
+              // ห้ามเลือกวันอนาคต (ลงงบในงวดที่ยังไม่เปิด) · ห้ามก่อนวันของใบเดิม
+              inputAttributes: synced ? { max: today, min: (je.je_date ?? '').slice(0, 10) } : undefined,
               showCancelButton: true,
               confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
               cancelButtonText: 'ปิด',
