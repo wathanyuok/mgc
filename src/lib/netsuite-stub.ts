@@ -6,6 +6,7 @@
 
 import { supabase } from './supabase';
 import { logAudit } from './audit-trail';
+import { jeEventLabel } from './je';
 
 export interface NetSuiteSyncResult {
   netsuite_je_id: string;
@@ -268,16 +269,12 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     // Custom body fields — match GL template column names (NetSuite uses 'Chasis' — typo preserved
     // for direct mapping with template import logic per NetSuite admin)
     custbody_facility_no: entity.facility_no,
-    // NetSuite เพิ่ม 3 field (F4 spec: Transaction Source / Transaction Type / Period) — field id ยืนยันแล้ว
-    //   ⚠️ TODO(value): ยังรอ NetSuite เคลียร์ "ค่า" 2 จุดก่อน format สุดท้าย —
-    //   (a) trans_source: ตอนนี้ส่ง facilityKind = "LOAN"/"PN"/"HP"... (ชนิดสัญญา 11 แบบ)
-    //       แต่ NS ยกตัวอย่าง "Loan"/"Lease" (โมดูล 2 แบบ) → ถ้า NS ต้องการระดับโมดูล ต้อง map facility→module
-    //   (b) trans_type: ส่ง source_type เป็น code ("LOAN_DRAWDOWN") แต่ NS ยกตัวอย่างไทย ("P/N เบิกเงิน")
-    //       → รอยืนยันว่ารับ code ได้ หรือต้อง map เป็นคำไทยก่อนส่ง
-    // Transaction Source — facility type: อ่านจาก column facility_type_id (0173) ที่ trigger populate ให้
-    //   fallback เป็น facilityKind(source_type) เผื่อแถวเก่า/ยังไม่ backfill หรือ source ที่ map ไม่ได้ (REPAYMENT ฯลฯ)
+    // NetSuite 3 field (F4 spec: Transaction Source / Transaction Type / Period)
+    // Transaction Source — ชนิดสัญญา (code) เช่น "PN"/"FP" · อ่านจาก facility_type_id (0173) · NS ยืนยันระดับ facility
     custbody_gljv_ll_trans_source: (hdr.data as any).facility_types?.code ?? facilityKind(hdr.data.source_type ?? ''),
-    custbody_gljv_ll_trans_type:   hdr.data.source_type,                       // Transaction Type — source_type (code) เช่น "LOAN_DRAWDOWN" (ดู TODO b)
+    // Transaction Type — ชื่อ "เหตุการณ์" ภาษาไทย ตามที่ NS ยืนยัน (เช่น "เบิกเงิน", "ดอกเบี้ยค้างจ่าย", "ทยอยคืนเงินต้น")
+    //   map จาก source_type → jeEventLabel (ตัวเดียวกับคอลัมน์ EVENT ในหน้า JE list) · fallback = code เดิมถ้า map ไม่ได้
+    custbody_gljv_ll_trans_type:   hdr.data.source_type ? jeEventLabel(hdr.data.source_type) : null,
     custbody_gljv_ll_period_no:    hdr.data.source_period ?? null,             // Period — งวดผ่อน (null ถ้าไม่ใช่รายงวด เช่น LG off-balance)
     // F5 Reverse flag — แยกใบกลับรายการออกจาก JE ปกติ/Repayment (trans_type ของใบกลับ = เหมือนใบเดิม จึงต้องมี flag นี้)
     custbody_gljv_ll_is_reversal:  hdr.data.is_reversal ?? false,              // เป็นใบกลับรายการไหม (T/F)
