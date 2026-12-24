@@ -348,8 +348,10 @@ export async function reverseJE(
   if (reverseDate) {
     const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
     if (reverseDate > today) throw new Error('วันที่กลับรายการต้องไม่เป็นวันอนาคต (ลงบัญชีในงวดที่ยังไม่เปิดไม่ได้)');
-    if (orig.je_date && reverseDate < String(orig.je_date).slice(0, 10)) {
-      throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${String(orig.je_date).slice(0, 10)})`);
+    const origDate = String(orig.je_date ?? '').slice(0, 10);
+    // บังคับ "ไม่ก่อนวันใบเดิม" เฉพาะเมื่อใบเดิมไม่ได้ลงวันอนาคต (กันช่วง min>max ตอนข้อมูลผิดปกติ)
+    if (origDate && origDate <= today && reverseDate < origDate) {
+      throw new Error(`วันที่กลับรายการต้องไม่ก่อนวันของใบเดิม (${origDate})`);
     }
   }
 

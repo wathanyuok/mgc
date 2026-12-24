@@ -252,7 +252,7 @@ export function JEDetail() {
               inputLabel: synced ? 'วันที่กลับรายการ (Reverse Date) — งวดบัญชีจะตามเดือนของวันที่เลือก' : undefined,
               inputValue: synced ? today : undefined,
               // ห้ามเลือกวันอนาคต (ลงงบในงวดที่ยังไม่เปิด) · ห้ามก่อนวันของใบเดิม
-              inputAttributes: synced ? { max: today, min: (je.je_date ?? '').slice(0, 10) } : undefined,
+              inputAttributes: synced ? { max: today, ...((je.je_date ?? '').slice(0, 10) <= today ? { min: (je.je_date ?? '').slice(0, 10) } : {}) } : undefined,
               showCancelButton: true,
               confirmButtonText: synced ? 'กลับรายการ' : 'ยกเลิกใบสำคัญ',
               cancelButtonText: 'ปิด',
