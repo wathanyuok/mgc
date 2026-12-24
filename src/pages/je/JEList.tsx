@@ -99,7 +99,9 @@ export function JEList() {
   const { data, isLoading } = useQuery({
     queryKey: ['je-list', searchTerm, src, status, syncStatus, fromDate, toDate],
     queryFn: async () => {
-      let q = supabase.from('journal_entries').select('*').order('je_date', { ascending: false }).order('je_number', { ascending: false }).limit(ROW_LIMIT);
+      // เรียงตาม "วันที่สร้างจริง" — ใบที่เพิ่งลงบัญชีล่าสุด (จากสัญญาไหนก็ตาม) จะเด้งขึ้นบนสุด
+      // ไม่อิง je_date เพราะ je_date = วันครบกำหนด/วันธุรกรรม อาจเป็นอนาคต ทำให้ใบที่เพิ่งทำจมอยู่ล่าง
+      let q = supabase.from('journal_entries').select('*').order('created_at', { ascending: false }).order('je_number', { ascending: false }).limit(ROW_LIMIT);
       // ตัวกรองเก็บ "ชื่อเมนู" จึงต้องกรองด้วยรหัสทุกตัวที่อยู่ใต้เมนูนั้น
       if (src) q = q.in('source_type', jeSourceCodes(src));
       if (status) q = q.eq('status', status);
