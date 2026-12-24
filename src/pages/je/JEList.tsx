@@ -343,6 +343,8 @@ export function JEList() {
                     <th className="w-[120px]">JE Date</th>
                     <th className="w-[130px]">Source</th>
                     <th>Event</th>
+                    <th className="w-[150px]">สัญญาต้นทาง</th>
+                    <th className="w-[80px] text-center">งวด</th>
                     <th className="w-[100px]">Status</th>
                     <th className="w-[120px]">NetSuite</th>
                     <th className="text-center w-[230px]">Actions</th>
@@ -376,19 +378,17 @@ export function JEList() {
                         <Badge variant="default" title={j.source_type}>{jeSourceLabel(j.source_type)}</Badge>
                       </td>
                       <td className="text-xs" title={j.source_type}>
-                        <div>{jeEventLabel(j.source_type)}{j.is_reversal ? ' (กลับรายการ)' : ''}</div>
-                        {(contractNos?.get(j.source_id ?? '') || (j as any).source_period != null) && (
-                          <div className="text-[11px] text-muted mt-0.5">
-                            {contractNos?.get(j.source_id ?? '') && (
-                              <span className="font-medium text-gray-600">{contractNos.get(j.source_id!)}</span>
-                            )}
-                            {(j as any).source_period != null && (
-                              <span className={contractNos?.get(j.source_id ?? '') ? 'ml-1' : ''}>
-                                {contractNos?.get(j.source_id ?? '') ? '· ' : ''}งวดที่ {(j as any).source_period}
-                              </span>
-                            )}
-                          </div>
-                        )}
+                        {jeEventLabel(j.source_type)}{j.is_reversal ? ' (กลับรายการ)' : ''}
+                      </td>
+                      <td className="text-xs">
+                        {contractNos?.get(j.source_id ?? '')
+                          ? <span className="font-medium text-gray-700">{contractNos.get(j.source_id!)}</span>
+                          : <span className="text-muted">—</span>}
+                      </td>
+                      <td className="text-xs text-center">
+                        {(j as any).source_period != null
+                          ? `งวดที่ ${(j as any).source_period}`
+                          : <span className="text-muted">—</span>}
                       </td>
                       <td><Badge variant={statusVariant[j.status] ?? 'default'}>{j.status}</Badge></td>
                       <td className="text-xs">
