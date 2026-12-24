@@ -117,6 +117,23 @@ export function JEDetail() {
     queryFn: async () => resolveSourceLink(srcJE!.source_type, srcJE!.source_id!),
   });
 
+  // ตั๋วถูก Roll Over แล้วไหม — ใช้ disable ปุ่ม Reverse ของ "ใบเบิกเงิน" (กันกดไปเจอ guard error)
+  //   reclass ตอน Roll Over ล้างหนี้ตั๋วเก่าไปแล้ว → reverse ใบเบิกอีกจะเบิ้ล (ดู reverseJE guard)
+  const { data: isRolledOver } = useQuery({
+    queryKey: ['je-rollover-check', srcJE?.source_type, srcJE?.source_id],
+    enabled: !!srcJE?.source_id && typeof srcJE?.source_type === 'string' && srcJE.source_type.endsWith('_DRAWDOWN'),
+    queryFn: async () => {
+      const TBL: Record<string, string> = {
+        PN_DRAWDOWN: 'promissory_notes', TR_DRAWDOWN: 'trust_receipts',
+        FP_DRAWDOWN: 'floor_plans', LOAN_DRAWDOWN: 'loans',
+      };
+      const t = TBL[srcJE!.source_type];
+      if (!t) return false;
+      const { data } = await supabase.from(t).select('status').eq('id', srcJE!.source_id!).maybeSingle();
+      return (data as any)?.status === 'Roll Over';
+    },
+  });
+
   const post = useMutation({
     mutationFn: async () => postJE(id!, userLabel),
     onSuccess: () => {
@@ -217,7 +234,10 @@ export function JEDetail() {
         {/* ใบที่ผูกใบกลับรายการไว้แล้ว (เช่น ใบตีราคาเงินตราที่ออกใบกลับรายการล่วงหน้า)
             ต้องซ่อนปุ่ม ไม่งั้นกดแล้วได้ใบกลับรายการซ้ำ กำไรขาดทุนถูกกลับออก 2 รอบ */}
         {canApprove && je.status === 'Posted' && !je.is_reversal && !je.reversed_by_je_id && (
-          <Button onClick={async () => {
+          <Button
+            disabled={reverse.isPending || !!isRolledOver}
+            title={isRolledOver ? 'ตั๋วนี้ถูก Roll Over แล้ว — ต้องกลับรายการ Roll Over ของตั๋วใหม่ก่อน แล้วคืนสถานะตั๋วนี้เป็น Active จึงจะกลับใบเบิกได้' : ''}
+            onClick={async () => {
             const synced = je.sync_status === 'synced';
             const Swal = (await import('sweetalert2')).default;
             const res = await Swal.fire({
