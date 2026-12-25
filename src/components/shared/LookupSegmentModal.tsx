@@ -69,8 +69,8 @@ export function LookupSegmentModal({
       else if (segmentType === 'department') r = await departmentLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'location')   r = await locationLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'class')      r = await classLookup({ query: q });
-      else if (segmentType === 'rpt_accounting') r = (await rptAccountingLookup({ query: q })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
-      else if (segmentType === 'rpt_finance')    r = (await rptFinanceLookup({ query: q })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
+      else if (segmentType === 'rpt_accounting') r = (await rptAccountingLookup({ query: q, limit: 500 })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
+      else if (segmentType === 'rpt_finance')    r = (await rptFinanceLookup({ query: q, limit: 500 })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
       setResults(r);
     } finally {
       setLoading(false);
