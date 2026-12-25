@@ -225,6 +225,7 @@ export function ClassificationCard({
             value={klass ?? inherited?.klass}
             editable={!disabled}
             onPick={() => setPicker('class')}
+            onClear={() => onClassChange?.(null)}
           />
         )}
 
@@ -236,6 +237,7 @@ export function ClassificationCard({
             value={department}
             editable={!disabled}
             onPick={() => setPicker('department')}
+            onClear={() => onDepartmentChange?.(null)}
           />
         )}
 
@@ -247,6 +249,7 @@ export function ClassificationCard({
             value={location}
             editable={!disabled}
             onPick={() => setPicker('location')}
+            onClear={() => onLocationChange?.(null)}
           />
         )}
 
@@ -258,6 +261,7 @@ export function ClassificationCard({
             value={rptAccounting}
             editable={!disabled}
             onPick={() => setPicker('rpt_accounting')}
+            onClear={() => onRptAccountingChange?.(null)}
           />
         )}
 
@@ -269,6 +273,7 @@ export function ClassificationCard({
             value={rptFinance}
             editable={!disabled}
             onPick={() => setPicker('rpt_finance')}
+            onClear={() => onRptFinanceChange?.(null)}
           />
         )}
       </div>
@@ -302,6 +307,7 @@ function FieldRow({
   badge,
   editable,
   onPick,
+  onClear,
   inherited = false,
   readOnlyStyle = false,
 }: {
@@ -312,6 +318,7 @@ function FieldRow({
   badge?: string | null;
   editable: boolean;
   onPick?: () => void;
+  onClear?: () => void;
   inherited?: boolean;
   readOnlyStyle?: boolean;
 }) {
@@ -375,6 +382,11 @@ function FieldRow({
               <span className="text-muted italic">— ไม่ระบุ —</span>
             )}
           </span>
+          {editable && onClear && value?.name && (
+            <Button size="sm" variant="ghost" onClick={onClear} className="!px-2" title="ล้างค่า (ไม่ระบุ)">
+              <X size={14} />
+            </Button>
+          )}
           {editable && onPick && (
             <Button size="sm" variant="ghost" onClick={onPick} className="!px-2">
               <Search size={14} />
