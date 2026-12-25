@@ -166,6 +166,8 @@ Table leases {
     ca_id
     (lease_no) [unique]
     rollover_parent_id
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   }
   Note: 'สัญญาเช่า — HP (เช่าซื้อ) / Lease (ลีสซิ่ง) / Leasing Other · ยอดตั้งต้น = NPV จากภายนอก (ระบบไม่คำนวณ NPV/EIR เอง)'
 }
@@ -200,6 +202,8 @@ Table fx_forwards {
   currency            text
   status              text         [not null, default: 'Draft', note: "Cancelled/Rejected = ไม่นับว่าผูก LC อีกต่อไป"]
   created_at          timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'FX Forward — สัญญาซื้อขายเงินตราล่วงหน้า'
 }
 
@@ -214,6 +218,8 @@ Table letters_of_credit {
   status            text         [not null, default: 'Draft']
   payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
   created_at        timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'Letter of Credit (L/C) — คิดเป็น Fee · ผูก FX ได้หลายตัวผ่าน lc_fx_links'
 }
 
@@ -241,6 +247,8 @@ Table promissory_notes {
   status           text         [not null, default: 'Draft']
   payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
   created_at       timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'Promissory Note (P/N) — ตั๋วสัญญาใช้เงิน'
 }
 
@@ -252,6 +260,8 @@ Table floor_plans {
   status           text         [not null, default: 'Draft']
   payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
   created_at       timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'Floor Plan (FP)'
 }
 
@@ -262,6 +272,8 @@ Table trust_receipts {
   status           text         [not null, default: 'Draft']
   payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
   created_at       timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'Trust Receipt (T/R)'
 }
 
@@ -273,6 +285,8 @@ Table loans {
   status           text         [not null, default: 'Draft']
   payment_method   text         [default: 'bank_statement', note: 'ช่องทางชำระคืน bank_statement|cheque · migration 0157']
   created_at       timestamptz  [not null, default: `now()`]
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   Note: 'Loan — เงินกู้'
 }
 
@@ -989,6 +1003,8 @@ Table letter_guarantees {
   schedule_manual           boolean
   schedule_overrides        jsonb
   bank_ref                  text
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
 }
 Table lg_documents {
   id            uuid [pk]
@@ -1214,6 +1230,8 @@ Table overdrafts {
   schedule_overrides   jsonb
   reference_contract   text
   payment_method       text
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
 }
 Table pn_documents {
   id            uuid [pk]
@@ -1282,4 +1300,26 @@ Table vehicles {
   remark             text
   created_at         timestamptz
   updated_at         timestamptz
+}
+
+Table rpt_accounting {
+  id                     uuid         [pk, default: `gen_random_uuid()`]
+  code                   text         [note: 'NS internal id (จาก Excel)']
+  name                   text         [not null, note: 'ชื่อบริษัท']
+  subsidiary_apply       text         [not null, default: 'All']
+  netsuite_rptaccount_id text         [note: 'NS internal id (หลัง sync)']
+  active                 boolean      [not null, default: true]
+  created_at             timestamptz  [not null, default: `now()`]
+  Note: 'RPT Accounting — รายการระหว่างกันทางบัญชี (บริษัท) · Financial Segment · migration 0179'
+}
+
+Table rpt_finance {
+  id                     uuid         [pk, default: `gen_random_uuid()`]
+  code                   text         [note: 'NS internal id (จาก Excel)']
+  name                   text         [not null, note: 'ชื่อบุคคล']
+  subsidiary_apply       text         [not null, default: 'All']
+  netsuite_rptfinance_id text         [note: 'NS internal id (หลัง sync)']
+  active                 boolean      [not null, default: true]
+  created_at             timestamptz  [not null, default: `now()`]
+  Note: 'RPT Finance — รายการระหว่างกันทางการเงิน (บุคคล) · Financial Segment · migration 0179'
 }
