@@ -81,6 +81,8 @@ export function LookupSegmentModal({
 
   const label = LABELS[segmentType];
   const headerTitle = title ?? label.title;
+  // RPT (บริษัท/บุคคล) code เป็น internal id ที่ไม่สื่อความหมายกับผู้ใช้ → ซ่อนคอลัมน์ Code
+  const hideCode = segmentType === 'rpt_accounting' || segmentType === 'rpt_finance';
 
   return (
     <div
@@ -106,7 +108,7 @@ export function LookupSegmentModal({
             <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-muted" />
             <Input
               className="pl-8"
-              placeholder="ค้นหา Code / Name"
+              placeholder={hideCode ? 'ค้นหาชื่อ' : 'ค้นหา Code / Name'}
               value={query}
               onChange={(e) => { setQuery(e.target.value); runLookup(e.target.value); }}
               autoFocus
@@ -127,12 +129,12 @@ export function LookupSegmentModal({
           ) : (
             <table className="table-base text-sm m-0">
               <thead className="sticky top-0 bg-soft">
-                <tr><th>Code</th><th>Name</th><th /></tr>
+                <tr>{!hideCode && <th>Code</th>}<th>Name</th><th /></tr>
               </thead>
               <tbody>
                 {results.map((item) => (
                   <tr key={item.id} className="hover:bg-soft cursor-pointer" onClick={() => onSelect(item)}>
-                    <td className="font-mono text-xs">{item.code}</td>
+                    {!hideCode && <td className="font-mono text-xs">{item.code}</td>}
                     <td className="font-medium">{item.name}</td>
                     <td className="text-right">
                       <Button size="sm" variant="primary" onClick={(e) => { e.stopPropagation(); onSelect(item); }}>
