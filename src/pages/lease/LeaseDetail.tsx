@@ -12,7 +12,7 @@ import { LookupFAModal } from '@/components/shared/LookupFAModal';
 import { LookupChassisModal } from '@/components/shared/LookupChassisModal';
 import { LookupVendorModal } from '@/components/shared/LookupVendorModal';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
-import { fetchInheritedFromMA, type InheritedSegments } from '@/lib/segment-inherit';
+import { fetchInheritedFromCA, fetchInheritedFromMA, type InheritedSegments } from '@/lib/segment-inherit';
 import type { FixedAsset } from '@/lib/fa-lookup';
 import type { ChassisInventory } from '@/lib/chassis-lookup';
 import { checkChassisConflict, classifyConflicts, approveChassisGuard } from '@/lib/chassis-lookup';
@@ -438,10 +438,19 @@ export function LeaseDetail({
   // Fetch inherited segments (Subsidiary, Finance Institution) จาก parent MA (direct)
   const [inheritedSeg, setInheritedSeg] = useState<InheritedSegments>({});
   useEffect(() => {
+    // Subsidiary ต้องอ่านจาก CA (credit_agreements.subsidiary) เหมือนทุกหน้า trx อื่น
+    //   MA ใบเดียวจัดสรรได้หลายบริษัท → อ่านจาก MA จะได้บริษัทผิด (ดู comment ใน segment-inherit)
+    //   Lease Other (mode=other) ไม่มี CA → fallback ไป ma_id
+    const caId = (watched as any)?.ca_id ?? null;
     const maId = (watched as any)?.ma_id ?? null;
-    if (!maId) { setInheritedSeg({}); return; }
-    fetchInheritedFromMA(maId).then(setInheritedSeg).catch(() => setInheritedSeg({}));
-  }, [(watched as any)?.ma_id]);
+    if (caId) {
+      fetchInheritedFromCA(caId).then(setInheritedSeg).catch(() => setInheritedSeg({}));
+    } else if (maId) {
+      fetchInheritedFromMA(maId).then(setInheritedSeg).catch(() => setInheritedSeg({}));
+    } else {
+      setInheritedSeg({});
+    }
+  }, [(watched as any)?.ca_id, (watched as any)?.ma_id]);
 
   const { data: existing } = useQuery({
     queryKey: ['lease', id],
