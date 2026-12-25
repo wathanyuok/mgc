@@ -382,16 +382,18 @@ function FieldRow({
               <span className="text-muted italic">— ไม่ระบุ —</span>
             )}
           </span>
-          {editable && onClear && value?.name && (
-            <Button size="sm" variant="ghost" onClick={onClear} className="!px-2" title="ล้างค่า (ไม่ระบุ)">
-              <X size={14} />
-            </Button>
-          )}
-          {editable && onPick && (
-            <Button size="sm" variant="ghost" onClick={onPick} className="!px-2">
-              <Search size={14} />
-            </Button>
-          )}
+          <div className="flex items-center gap-0.5 shrink-0">
+            {editable && onClear && value?.name && (
+              <Button size="sm" variant="ghost" onClick={onClear} className="!px-1 text-muted hover:text-red-500" title="ล้างค่า (ไม่ระบุ)">
+                <X size={14} />
+              </Button>
+            )}
+            {editable && onPick && (
+              <Button size="sm" variant="ghost" onClick={onPick} className="!px-1">
+                <Search size={14} />
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
