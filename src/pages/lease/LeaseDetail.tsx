@@ -443,14 +443,18 @@ export function LeaseDetail({
     //   Lease Other (mode=other) ไม่มี CA → fallback ไป ma_id
     const caId = (watched as any)?.ca_id ?? null;
     const maId = (watched as any)?.ma_id ?? null;
+    const ownSub = (watched as any)?.subsidiary ?? null; // Lease Other เก็บ subsidiary บนสัญญาเอง (ไม่มี CA/MA)
     if (caId) {
       fetchInheritedFromCA(caId).then(setInheritedSeg).catch(() => setInheritedSeg({}));
     } else if (maId) {
       fetchInheritedFromMA(maId).then(setInheritedSeg).catch(() => setInheritedSeg({}));
+    } else if (ownSub) {
+      // Leasing Other (ไม่ใช้วงเงินธนาคาร) — ไม่มี CA/MA → ใช้ subsidiary ของสัญญาโดยตรง (code text)
+      setInheritedSeg({ subsidiary: { id: '', code: '', name: String(ownSub) } });
     } else {
       setInheritedSeg({});
     }
-  }, [(watched as any)?.ca_id, (watched as any)?.ma_id]);
+  }, [(watched as any)?.ca_id, (watched as any)?.ma_id, (watched as any)?.subsidiary]);
 
   const { data: existing } = useQuery({
     queryKey: ['lease', id],
