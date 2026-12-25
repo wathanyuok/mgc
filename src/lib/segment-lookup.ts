@@ -142,6 +142,52 @@ export async function classLookup({
   return (data ?? []) as Klass[];
 }
 
+// ── RPT Accounting (รายการระหว่างกันทางบัญชี · บริษัท) ──
+export interface RptAccounting {
+  id: string;
+  code: string | null;
+  name: string;
+  subsidiary_apply: string;
+  netsuite_rptaccount_id: string | null;
+  active: boolean;
+}
+export async function rptAccountingLookup({
+  query = '', includeInactive = false, limit = 50,
+}: LookupParams = {}): Promise<RptAccounting[]> {
+  let q = supabase.from('rpt_accounting').select('*').order('name').limit(limit);
+  if (!includeInactive) q = q.eq('active', true);
+  if (query.trim()) {
+    const like = `%${sanitizeSearch(query)}%`;
+    q = q.or(`code.ilike.${like},name.ilike.${like}`);
+  }
+  const { data, error } = await q;
+  if (error) { console.warn('[rptAccountingLookup] error:', error); return []; }
+  return (data ?? []) as RptAccounting[];
+}
+
+// ── RPT Finance (รายการระหว่างกันทางการเงิน · บุคคล) ──
+export interface RptFinance {
+  id: string;
+  code: string | null;
+  name: string;
+  subsidiary_apply: string;
+  netsuite_rptfinance_id: string | null;
+  active: boolean;
+}
+export async function rptFinanceLookup({
+  query = '', includeInactive = false, limit = 50,
+}: LookupParams = {}): Promise<RptFinance[]> {
+  let q = supabase.from('rpt_finance').select('*').order('name').limit(limit);
+  if (!includeInactive) q = q.eq('active', true);
+  if (query.trim()) {
+    const like = `%${sanitizeSearch(query)}%`;
+    q = q.or(`code.ilike.${like},name.ilike.${like}`);
+  }
+  const { data, error } = await q;
+  if (error) { console.warn('[rptFinanceLookup] error:', error); return []; }
+  return (data ?? []) as RptFinance[];
+}
+
 // ───────────────────────────────────────────────────────────────────
 // Auto-derive RPT (Related Parties) — based on vendor_type
 // Per MoM §6 + meeting transcript — Loan ในกลุ่ม vs นอกกลุ่ม

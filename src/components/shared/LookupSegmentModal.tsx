@@ -12,13 +12,15 @@ import {
   departmentLookup,
   locationLookup,
   classLookup,
+  rptAccountingLookup,
+  rptFinanceLookup,
   type Subsidiary,
   type Department,
   type SegmentLocation,
   type Klass,
 } from '@/lib/segment-lookup';
 
-export type SegmentType = 'subsidiary' | 'department' | 'location' | 'class';
+export type SegmentType = 'subsidiary' | 'department' | 'location' | 'class' | 'rpt_accounting' | 'rpt_finance';
 
 interface Props {
   open: boolean;
@@ -35,6 +37,8 @@ const LABELS: Record<SegmentType, { title: string; nsCol: string }> = {
   department: { title: 'Lookup Department',   nsCol: 'col 13 Department' },
   location:   { title: 'Lookup Location',     nsCol: 'col 12 Location' },
   class:      { title: 'Lookup Business Type', nsCol: 'col 17 Business Type' },
+  rpt_accounting: { title: 'Lookup RPT Accounting', nsCol: 'RPT Accounting (cseg_gl_rptaccount)' },
+  rpt_finance:    { title: 'Lookup RPT Finance',    nsCol: 'RPT Finance (cseg_gl_rptfinance)' },
 };
 
 export function LookupSegmentModal({
@@ -65,6 +69,8 @@ export function LookupSegmentModal({
       else if (segmentType === 'department') r = await departmentLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'location')   r = await locationLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'class')      r = await classLookup({ query: q });
+      else if (segmentType === 'rpt_accounting') r = (await rptAccountingLookup({ query: q })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
+      else if (segmentType === 'rpt_finance')    r = (await rptFinanceLookup({ query: q })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
       setResults(r);
     } finally {
       setLoading(false);

@@ -2250,6 +2250,10 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         <Section title="Classification">
           <ClassificationCard
             level="transaction"
+            rptAccounting={(form as any).rpt_accounting_id ? { id: (form as any).rpt_accounting_id, code: (form as any).rpt_accounting_code ?? '', name: (form as any).rpt_accounting_name ?? '' } : null}
+            rptFinance={(form as any).rpt_finance_id ? { id: (form as any).rpt_finance_id, code: (form as any).rpt_finance_code ?? '', name: (form as any).rpt_finance_name ?? '' } : null}
+            onRptAccountingChange={(v) => setForm((f) => ({ ...f, rpt_accounting_id: v?.id ?? null, rpt_accounting_code: v?.code ?? null, rpt_accounting_name: v?.name ?? null } as any))}
+            onRptFinanceChange={(v) => setForm((f) => ({ ...f, rpt_finance_id: v?.id ?? null, rpt_finance_code: v?.code ?? null, rpt_finance_name: v?.name ?? null } as any))}
             department={(form as any).department_id ? {
               id: (form as any).department_id, code: (form as any).department_code ?? '', name: (form as any).department_name ?? '',
             } : null}

@@ -29,6 +29,8 @@ interface Props {
   location?: FieldVal | null;
   klass?: FieldVal | null;
   rpt?: RPTType | null;
+  rptAccounting?: FieldVal | null;
+  rptFinance?: FieldVal | null;
   // inherited from parent (read-only display)
   inherited?: {
     subsidiary?: FieldVal;
@@ -41,6 +43,8 @@ interface Props {
   onLocationChange?: (v: FieldVal | null) => void;
   onClassChange?: (v: FieldVal | null) => void;
   onRPTChange?: (v: RPTType | null) => void;
+  onRptAccountingChange?: (v: FieldVal | null) => void;
+  onRptFinanceChange?: (v: FieldVal | null) => void;
   // for RPT auto-derive — pass vendor_id (from MA.finance_institution_id)
   lenderVendorId?: string | null;
   disabled?: boolean;
@@ -53,12 +57,16 @@ export function ClassificationCard({
   location,
   klass,
   rpt,
+  rptAccounting,
+  rptFinance,
   inherited,
   onSubsidiaryChange,
   onDepartmentChange,
   onLocationChange,
   onClassChange,
   onRPTChange,
+  onRptAccountingChange,
+  onRptFinanceChange,
   lenderVendorId,
   disabled = false,
 }: Props) {
@@ -77,6 +85,8 @@ export function ClassificationCard({
     add('departments', department);
     add('locations', location);
     add('classes', klass);
+    add('rpt_accounting', rptAccounting);
+    add('rpt_finance', rptFinance);
     if (want.length === 0) return;
     (async () => {
       const found: Record<string, { code: string; name: string }> = {};
@@ -87,7 +97,7 @@ export function ClassificationCard({
       }
       if (Object.keys(found).length > 0) setResolved((p) => ({ ...p, ...found }));
     })();
-  }, [subsidiary?.id, department?.id, location?.id, klass?.id]);
+  }, [subsidiary?.id, department?.id, location?.id, klass?.id, rptAccounting?.id, rptFinance?.id]);
 
   /** เติมชื่อที่หามาได้ ถ้าค่าที่ส่งเข้ามามีแต่ id */
   const withName = (v?: FieldVal | null): FieldVal | null | undefined => {
@@ -99,6 +109,8 @@ export function ClassificationCard({
   department = withName(department);
   location = withName(location);
   klass = withName(klass);
+  rptAccounting = withName(rptAccounting);
+  rptFinance = withName(rptFinance);
 
   // Auto-derive RPT from Lender vendor at MA level (if vendor_id available)
   useEffect(() => {
@@ -132,6 +144,8 @@ export function ClassificationCard({
     }
     else if (picker === 'location')   onLocationChange?.(v);
     else if (picker === 'class')      onClassChange?.(v);
+    else if (picker === 'rpt_accounting') onRptAccountingChange?.(v);
+    else if (picker === 'rpt_finance')    onRptFinanceChange?.(v);
     setPicker(null);
   };
 
@@ -233,6 +247,28 @@ export function ClassificationCard({
             value={location}
             editable={!disabled}
             onPick={() => setPicker('location')}
+          />
+        )}
+
+        {/* RPT ACCOUNTING — Transaction-level (รายการระหว่างกันทางบัญชี) */}
+        {level === 'transaction' && (
+          <FieldRow
+            label="RPT Accounting"
+            tooltip="รายการระหว่างกันทางบัญชี (บริษัท) — NS cseg_gl_rptaccount"
+            value={rptAccounting}
+            editable={!disabled}
+            onPick={() => setPicker('rpt_accounting')}
+          />
+        )}
+
+        {/* RPT FINANCE — Transaction-level (รายการระหว่างกันทางการเงิน) */}
+        {level === 'transaction' && (
+          <FieldRow
+            label="RPT Finance"
+            tooltip="รายการระหว่างกันทางการเงิน (บุคคล) — NS cseg_gl_rptfinance"
+            value={rptFinance}
+            editable={!disabled}
+            onPick={() => setPicker('rpt_finance')}
           />
         )}
       </div>

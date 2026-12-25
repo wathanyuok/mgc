@@ -2534,6 +2534,10 @@ export function LeaseDetail({
         <Section title="Classification">
           <ClassificationCard
             level="transaction"
+            rptAccounting={(watched as any).rpt_accounting_id ? { id: (watched as any).rpt_accounting_id, code: (watched as any).rpt_accounting_code ?? '', name: (watched as any).rpt_accounting_name ?? '' } : null}
+            rptFinance={(watched as any).rpt_finance_id ? { id: (watched as any).rpt_finance_id, code: (watched as any).rpt_finance_code ?? '', name: (watched as any).rpt_finance_name ?? '' } : null}
+            onRptAccountingChange={(v) => { setValue('rpt_accounting_id' as any, v?.id ?? null, { shouldDirty: true }); setValue('rpt_accounting_code' as any, v?.code ?? null); setValue('rpt_accounting_name' as any, v?.name ?? null); }}
+            onRptFinanceChange={(v) => { setValue('rpt_finance_id' as any, v?.id ?? null, { shouldDirty: true }); setValue('rpt_finance_code' as any, v?.code ?? null); setValue('rpt_finance_name' as any, v?.name ?? null); }}
             department={(watched as any).department_id ? { id: (watched as any).department_id, code: (watched as any).department_code ?? '', name: (watched as any).department_name ?? '' } : null}
             location={(watched as any).location_id ? { id: (watched as any).location_id, code: (watched as any).location_code ?? '', name: (watched as any).location_name ?? '' } : null}
             klass={(watched as any).class_id_override ? { id: (watched as any).class_id_override, code: (watched as any).class_code ?? '', name: (watched as any).class_name ?? '' } : null}

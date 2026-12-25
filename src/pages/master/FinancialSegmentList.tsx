@@ -205,6 +205,42 @@ export function FinancialSegmentList() {
         />
       ),
     },
+    {
+      key: 'rpt_accounting', label: 'RPT Accounting',
+      render: () => (
+        <SegmentTable
+          table="rpt_accounting"
+          subFilter={subFilter}
+          select="id, code, name, subsidiary_apply, netsuite_rptaccount_id, active, updated_at"
+          columns={[
+            { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
+            { header: 'ชื่อเต็ม', render: (r) => r.name },
+            { header: 'Subsidiary', render: (r) => r.subsidiary_apply },
+            { header: 'NetSuite ID', render: (r) => nsId(r.netsuite_rptaccount_id) },
+            { header: 'สถานะ', render: activeBadge, align: 'center' },
+            { header: 'แก้ล่าสุด', render: (r) => fmtDate(r.updated_at), align: 'right' },
+          ]}
+        />
+      ),
+    },
+    {
+      key: 'rpt_finance', label: 'RPT Finance',
+      render: () => (
+        <SegmentTable
+          table="rpt_finance"
+          subFilter={subFilter}
+          select="id, code, name, subsidiary_apply, netsuite_rptfinance_id, active, updated_at"
+          columns={[
+            { header: 'รหัส', render: (r) => <span className="font-medium">{r.code}</span> },
+            { header: 'ชื่อเต็ม', render: (r) => r.name },
+            { header: 'Subsidiary', render: (r) => r.subsidiary_apply },
+            { header: 'NetSuite ID', render: (r) => nsId(r.netsuite_rptfinance_id) },
+            { header: 'สถานะ', render: activeBadge, align: 'center' },
+            { header: 'แก้ล่าสุด', render: (r) => fmtDate(r.updated_at), align: 'right' },
+          ]}
+        />
+      ),
+    },
   ];
 
   return (
