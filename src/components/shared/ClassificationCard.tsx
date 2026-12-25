@@ -276,7 +276,6 @@ export function ClassificationCard({
       <div className="mt-2 text-[11px] text-muted italic">
         {level === 'ma' && '⏬ Subsidiary + RPT จะ inherit ลงไปยัง CA + Transaction'}
         {level === 'ca' && '⏬ Class จะ default ลงไปยัง Transaction (override ได้)'}
-        {level === 'transaction' && '✏ ระบุ Department + Location สำหรับการเบิกครั้งนี้'}
       </div>
 
       {picker && (
