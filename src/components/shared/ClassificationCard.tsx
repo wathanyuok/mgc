@@ -134,14 +134,8 @@ export function ClassificationCard({
   const handleSelect = async (item: { id: string; code: string; name: string }) => {
     const v = { id: item.id, code: item.code, name: item.name };
     if (picker === 'subsidiary')      onSubsidiaryChange?.(v);
-    else if (picker === 'department') {
-      onDepartmentChange?.(v);
-      // Class อิงตาม Department — เลือกแผนกแล้วดึง class ของแผนกนั้นมาใส่อัตโนมัติ
-      const { data } = await supabase
-        .from('departments').select('class_id, classes(id, code, name)').eq('id', item.id).maybeSingle();
-      const k: any = (data as any)?.classes;
-      if (k?.id) onClassChange?.({ id: k.id, code: k.code ?? '', name: k.name ?? '' });
-    }
+    // เลือกแต่ละ segment จาก Financial Segment master เองทั้งหมด · ไม่ auto-fill ข้ามกัน (Business Type ไม่อิง Department แล้ว)
+    else if (picker === 'department') onDepartmentChange?.(v);
     else if (picker === 'location')   onLocationChange?.(v);
     else if (picker === 'class')      onClassChange?.(v);
     else if (picker === 'rpt_accounting') onRptAccountingChange?.(v);
@@ -217,11 +211,11 @@ export function ClassificationCard({
           </div>
         )}
 
-        {/* DEPARTMENT — Transaction-level · เลือกก่อน Business Type (เลือกแผนกแล้ว Business Type จะ auto ตามแผนก) */}
+        {/* DEPARTMENT — Transaction-level · เลือกจาก Financial Segment master เอง */}
         {level === 'transaction' && (
           <FieldRow
             label="Department"
-            tooltip="หน่วยงานที่รับผิดชอบ — เลือกแผนกก่อน แล้ว Business Type จะดึงตามแผนกให้อัตโนมัติ"
+            tooltip="หน่วยงานที่รับผิดชอบ — เลือกจาก Financial Segment master"
             value={department}
             editable={!disabled}
             onPick={() => setPicker('department')}
@@ -233,7 +227,7 @@ export function ClassificationCard({
         {(level === 'ca' || level === 'transaction') && (
           <FieldRow
             label="Business Type"
-            tooltip="ประเภทธุรกิจสำหรับลงบัญชี — ดึงตามแผนกที่เลือกให้อัตโนมัติ (แก้เองได้)"
+            tooltip="ประเภทธุรกิจสำหรับลงบัญชี — เลือกจาก Financial Segment master"
             value={klass ?? inherited?.klass}
             editable={!disabled}
             onPick={() => setPicker('class')}
