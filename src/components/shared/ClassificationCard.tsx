@@ -134,8 +134,20 @@ export function ClassificationCard({
   const handleSelect = async (item: { id: string; code: string; name: string }) => {
     const v = { id: item.id, code: item.code, name: item.name };
     if (picker === 'subsidiary')      onSubsidiaryChange?.(v);
-    // เลือกแต่ละ segment จาก Financial Segment master เองทั้งหมด · ไม่ auto-fill ข้ามกัน (Business Type ไม่อิง Department แล้ว)
-    else if (picker === 'department') onDepartmentChange?.(v);
+    else if (picker === 'department') {
+      onDepartmentChange?.(v);
+      // Business Type แสดงตาม Financial Segment master = map จากแผนก (departments.class_id)
+      // ถ้าแผนกไม่ได้ผูก class (เช่น "None Department") → Business Type ว่าง
+      const { data: dep } = await supabase
+        .from('departments').select('class_id').eq('id', v.id).maybeSingle();
+      if (dep?.class_id) {
+        const { data: c } = await supabase
+          .from('classes').select('id, code, name').eq('id', dep.class_id).maybeSingle();
+        onClassChange?.(c ? { id: c.id, code: c.code ?? '', name: c.name ?? '' } : null);
+      } else {
+        onClassChange?.(null);
+      }
+    }
     else if (picker === 'location')   onLocationChange?.(v);
     else if (picker === 'class')      onClassChange?.(v);
     else if (picker === 'rpt_accounting') onRptAccountingChange?.(v);
@@ -219,19 +231,27 @@ export function ClassificationCard({
             value={department}
             editable={!disabled}
             onPick={() => setPicker('department')}
-            onClear={() => onDepartmentChange?.(null)}
+            onClear={() => { onDepartmentChange?.(null); onClassChange?.(null); }}
           />
         )}
 
-        {/* CLASS — default at CA · override at Transaction · auto ตาม Department */}
+        {/* BUSINESS TYPE (Class) —
+            · CA: เลือกเองได้ (CA เก็บ class โดยตรง ไม่มีแผนก)
+            · Transaction: อ่านอย่างเดียว · แสดงตาม Financial Segment master = map จากแผนก (Department)
+              ถ้าแผนก = "None Department" (ไม่ผูก class) → ว่าง · เลือกเองไม่ได้ */}
         {(level === 'ca' || level === 'transaction') && (
           <FieldRow
             label="Business Type"
-            tooltip="ประเภทธุรกิจสำหรับลงบัญชี — เลือกจาก Financial Segment master"
+            tooltip={
+              level === 'ca'
+                ? 'ประเภทธุรกิจสำหรับลงบัญชี — เลือกจาก Financial Segment master'
+                : 'ประเภทธุรกิจ — แสดงตามแผนก (Department) ที่ map ไว้ใน Financial Segment master'
+            }
             value={klass ?? inherited?.klass}
-            editable={!disabled}
-            onPick={() => setPicker('class')}
-            onClear={() => onClassChange?.(null)}
+            editable={level === 'ca' && !disabled}
+            inherited={level === 'transaction'}
+            onPick={level === 'ca' ? () => setPicker('class') : undefined}
+            onClear={level === 'ca' ? () => onClassChange?.(null) : undefined}
           />
         )}
 
