@@ -38,7 +38,7 @@ const LABELS: Record<SegmentType, { title: string; nsCol: string }> = {
   subsidiary: { title: 'Lookup Subsidiary',   nsCol: 'col 7 Subsidiary' },
   department: { title: 'Lookup Department',   nsCol: 'col 13 Department' },
   location:   { title: 'Lookup Location',     nsCol: 'col 12 Location' },
-  class:      { title: 'Lookup Business Type', nsCol: 'col 17 Business Type' },
+  class:      { title: 'Lookup Business Type', nsCol: '' },
   rpt_accounting: { title: 'Lookup RPT Accounting', nsCol: 'RPT Accounting (cseg_gl_rptaccount)' },
   rpt_finance:    { title: 'Lookup RPT Finance',    nsCol: 'RPT Finance (cseg_gl_rptfinance)' },
 };
@@ -99,7 +99,7 @@ export function LookupSegmentModal({
         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
           <div>
             <h3 className="text-base font-semibold">{headerTitle}</h3>
-            <p className="text-[11px] text-muted italic">NetSuite GL Segment — {label.nsCol}</p>
+            <p className="text-[11px] text-muted italic">NetSuite GL Segment{label.nsCol ? ` — ${label.nsCol}` : ''}</p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-ink p-1">
             <X size={18} />
