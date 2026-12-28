@@ -217,27 +217,27 @@ export function ClassificationCard({
           </div>
         )}
 
-        {/* CLASS — default at CA · override at Transaction */}
-        {(level === 'ca' || level === 'transaction') && (
-          <FieldRow
-            label="Business Type"
-            tooltip="ประเภทธุรกิจสำหรับลงบัญชี"
-            value={klass ?? inherited?.klass}
-            editable={!disabled}
-            onPick={() => setPicker('class')}
-            onClear={() => onClassChange?.(null)}
-          />
-        )}
-
-        {/* DEPARTMENT — Transaction-level */}
+        {/* DEPARTMENT — Transaction-level · เลือกก่อน Business Type (เลือกแผนกแล้ว Business Type จะ auto ตามแผนก) */}
         {level === 'transaction' && (
           <FieldRow
             label="Department"
-            tooltip="หน่วยงานที่รับผิดชอบ"
+            tooltip="หน่วยงานที่รับผิดชอบ — เลือกแผนกก่อน แล้ว Business Type จะดึงตามแผนกให้อัตโนมัติ"
             value={department}
             editable={!disabled}
             onPick={() => setPicker('department')}
             onClear={() => onDepartmentChange?.(null)}
+          />
+        )}
+
+        {/* CLASS — default at CA · override at Transaction · auto ตาม Department */}
+        {(level === 'ca' || level === 'transaction') && (
+          <FieldRow
+            label="Business Type"
+            tooltip="ประเภทธุรกิจสำหรับลงบัญชี — ดึงตามแผนกที่เลือกให้อัตโนมัติ (แก้เองได้)"
+            value={klass ?? inherited?.klass}
+            editable={!disabled}
+            onPick={() => setPicker('class')}
+            onClear={() => onClassChange?.(null)}
           />
         )}
 
