@@ -56,6 +56,9 @@ export interface LookupParams {
   limit?: number;
   /** กรอง department/location เฉพาะของบริษัทนี้ (code เช่น 'XMP') · ว่าง/ไม่พบ = ไม่กรอง */
   subsidiaryCode?: string | null;
+  /** Business Type: กรอง class ตามแผนก (departments.class_id)
+   *  · undefined = ไม่กรอง (เช่นระดับ CA) · null/ไม่มี class = คืนรายการว่าง */
+  departmentId?: string | null;
 }
 
 /** resolve subsidiary code → id (active) · คืน null ถ้าไม่พบ (จะไม่กรอง) */
@@ -130,7 +133,27 @@ export async function classLookup({
   query = '',
   includeInactive = false,
   limit = 50,
+  departmentId,
 }: LookupParams = {}): Promise<Klass[]> {
+  // Business Type แสดงตาม Financial Segment master = map จากแผนก (departments.class_id)
+  // · ถ้ามีการระบุ departmentId (ระดับ transaction): กรองเหลือเฉพาะ class ของแผนกนั้น
+  //   แผนกที่ไม่ผูก class (เช่น "None Department") → คืนรายการว่าง (lookup จะขึ้น "ไม่พบรายการ")
+  if (departmentId !== undefined) {
+    if (!departmentId) return [];
+    const { data: dep } = await supabase
+      .from('departments').select('class_id').eq('id', departmentId).maybeSingle();
+    const classId = (dep as any)?.class_id;
+    if (!classId) return [];
+    let q = supabase.from('classes').select('*').eq('id', classId).limit(limit);
+    if (!includeInactive) q = q.eq('active', true);
+    if (query.trim()) {
+      const like = `%${sanitizeSearch(query)}%`;
+      q = q.or(`code.ilike.${like},name.ilike.${like}`);
+    }
+    const { data, error } = await q;
+    if (error) { console.warn('[classLookup] error:', error); return []; }
+    return (data ?? []) as Klass[];
+  }
   let q = supabase.from('classes').select('*').order('code').limit(limit);
   if (!includeInactive) q = q.eq('active', true);
   if (query.trim()) {

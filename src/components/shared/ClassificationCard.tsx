@@ -136,17 +136,8 @@ export function ClassificationCard({
     if (picker === 'subsidiary')      onSubsidiaryChange?.(v);
     else if (picker === 'department') {
       onDepartmentChange?.(v);
-      // Business Type แสดงตาม Financial Segment master = map จากแผนก (departments.class_id)
-      // ถ้าแผนกไม่ได้ผูก class (เช่น "None Department") → Business Type ว่าง
-      const { data: dep } = await supabase
-        .from('departments').select('class_id').eq('id', v.id).maybeSingle();
-      if (dep?.class_id) {
-        const { data: c } = await supabase
-          .from('classes').select('id, code, name').eq('id', dep.class_id).maybeSingle();
-        onClassChange?.(c ? { id: c.id, code: c.code ?? '', name: c.name ?? '' } : null);
-      } else {
-        onClassChange?.(null);
-      }
+      // เปลี่ยนแผนก → ล้าง Business Type เดิม (เพราะ class ผูกกับแผนก · ให้เลือกใหม่จาก lookup ที่กรองแล้ว)
+      onClassChange?.(null);
     }
     else if (picker === 'location')   onLocationChange?.(v);
     else if (picker === 'class')      onClassChange?.(v);
@@ -235,23 +226,22 @@ export function ClassificationCard({
           />
         )}
 
-        {/* BUSINESS TYPE (Class) —
-            · CA: เลือกเองได้ (CA เก็บ class โดยตรง ไม่มีแผนก)
-            · Transaction: อ่านอย่างเดียว · แสดงตาม Financial Segment master = map จากแผนก (Department)
-              ถ้าแผนก = "None Department" (ไม่ผูก class) → ว่าง · เลือกเองไม่ได้ */}
+        {/* BUSINESS TYPE (Class) — lookup picker
+            · Transaction: รายการใน lookup กรองตามแผนก (Department) ที่ map ไว้ใน Financial Segment master
+              ถ้าแผนก = "None Department" (ไม่ผูก class) → เปิด lookup จะว่าง ("ไม่พบรายการ")
+            · CA: เลือกได้อิสระ (CA เก็บ class โดยตรง ไม่มีแผนก) */}
         {(level === 'ca' || level === 'transaction') && (
           <FieldRow
             label="Business Type"
             tooltip={
               level === 'ca'
                 ? 'ประเภทธุรกิจสำหรับลงบัญชี — เลือกจาก Financial Segment master'
-                : 'ประเภทธุรกิจ — แสดงตามแผนก (Department) ที่ map ไว้ใน Financial Segment master'
+                : 'ประเภทธุรกิจ — รายการกรองตามแผนก (Department) ที่ map ไว้ใน Financial Segment master'
             }
             value={klass ?? inherited?.klass}
-            editable={level === 'ca' && !disabled}
-            inherited={level === 'transaction'}
-            onPick={level === 'ca' ? () => setPicker('class') : undefined}
-            onClear={level === 'ca' ? () => onClassChange?.(null) : undefined}
+            editable={!disabled}
+            onPick={() => setPicker('class')}
+            onClear={() => onClassChange?.(null)}
           />
         )}
 
@@ -304,6 +294,7 @@ export function ClassificationCard({
           onClose={() => setPicker(null)}
           onSelect={handleSelect}
           subsidiaryCode={subCode}
+          departmentId={picker === 'class' && level === 'transaction' ? (department?.id ?? null) : undefined}
         />
       )}
     </div>

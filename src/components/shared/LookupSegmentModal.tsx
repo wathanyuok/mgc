@@ -30,6 +30,8 @@ interface Props {
   title?: string;
   /** กรอง department/location ตามบริษัทนี้ (code) */
   subsidiaryCode?: string | null;
+  /** Business Type: กรอง class ตามแผนกนี้ (undefined = ไม่กรอง) */
+  departmentId?: string | null;
 }
 
 const LABELS: Record<SegmentType, { title: string; nsCol: string }> = {
@@ -48,6 +50,7 @@ export function LookupSegmentModal({
   onSelect,
   title,
   subsidiaryCode = null,
+  departmentId,
 }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Array<{ id: string; code: string; name: string }>>([]);
@@ -68,7 +71,7 @@ export function LookupSegmentModal({
       if (segmentType === 'subsidiary')      r = await subsidiaryLookup({ query: q });
       else if (segmentType === 'department') r = await departmentLookup({ query: q, subsidiaryCode });
       else if (segmentType === 'location')   r = await locationLookup({ query: q, subsidiaryCode });
-      else if (segmentType === 'class')      r = await classLookup({ query: q });
+      else if (segmentType === 'class')      r = await classLookup({ query: q, departmentId });
       else if (segmentType === 'rpt_accounting') r = (await rptAccountingLookup({ query: q, limit: 500 })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
       else if (segmentType === 'rpt_finance')    r = (await rptFinanceLookup({ query: q, limit: 500 })).map((x) => ({ id: x.id, code: x.code ?? '', name: x.name }));
       setResults(r);
