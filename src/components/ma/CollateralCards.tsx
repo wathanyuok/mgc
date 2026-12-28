@@ -38,7 +38,7 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
     { key: 'location', label: 'LOCATION', type: 'text' },
     { key: 'value', label: 'VALUE', type: 'num' },
     { key: 'appraisal', label: 'APPRAISAL VALUE', type: 'num', req: true },
-    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date' },
+    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date', req: true },
     { key: 'mortgage_limit', label: 'MORTGAGE LIMIT', type: 'num' },
     // งาน 2 — ค้ำบางส่วนของที่ดิน (เช่น 10 ไร่ ใช้ค้ำ 5 ไร่ = 50% · มูลค่าค้ำ = VALUE × 50%)
     { key: 'usage_percent', label: '% ที่ใช้ค้ำ · USAGE PERCENT', type: 'num', suffix: '%' },
@@ -53,7 +53,7 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
     { key: 'vmodel', label: 'MODEL / YEAR', type: 'text' },
     { key: 'value', label: 'VALUE', type: 'num' },
     { key: 'appraisal', label: 'APPRAISAL VALUE', type: 'num', req: true },
-    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date' },
+    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date', req: true },
     { key: 'pledge', label: 'PLEDGE AMOUNT', type: 'num' },
   ],
   deposit: [
@@ -70,7 +70,7 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
     { key: 'reg_no', label: 'REGISTRATION NO', type: 'text' },
     { key: 'value', label: 'VALUE', type: 'num' },
     { key: 'appraisal', label: 'APPRAISAL VALUE', type: 'num', req: true },
-    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date' },
+    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date', req: true },
     { key: 'reg_limit', label: 'REGISTERED LIMIT', type: 'num' },
   ],
   other: [
@@ -78,7 +78,7 @@ export const COLLATERAL_FIELDS: Record<CollateralType, FieldDef[]> = {
     { key: 'desc', label: 'DESCRIPTION', type: 'text', req: true },
     { key: 'value', label: 'VALUE', type: 'num' },
     { key: 'appraisal', label: 'APPRAISAL VALUE', type: 'num', req: true },
-    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date' },
+    { key: 'appr_date', label: 'APPRAISAL DATE', type: 'date', req: true },
     { key: 'secured_limit', label: 'SECURED LIMIT', type: 'num' },
   ],
 };
