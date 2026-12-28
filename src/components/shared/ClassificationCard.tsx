@@ -159,8 +159,8 @@ export function ClassificationCard({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* SUBSIDIARY — editable at MA · read-only display at CA/Transaction (legal lock จาก MA) */}
-        {(level === 'ma' || inherited?.subsidiary || subsidiary) && (
+        {/* SUBSIDIARY — editable at MA · read-only display at CA/Transaction (legal lock จาก MA) · แสดงเสมอแม้ยังไม่มีค่า */}
+        {true && (
           <FieldRow
             label="Subsidiary *"
             required
