@@ -99,7 +99,7 @@ export function LookupSegmentModal({
         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
           <div>
             <h3 className="text-base font-semibold">{headerTitle}</h3>
-            <p className="text-[11px] text-muted italic">NetSuite GL Segment{label.nsCol ? ` — ${label.nsCol}` : ''}</p>
+            <p className="text-[11px] text-muted italic">NetSuite GL Segment</p>
           </div>
           <button onClick={onClose} className="text-muted hover:text-ink p-1">
             <X size={18} />
