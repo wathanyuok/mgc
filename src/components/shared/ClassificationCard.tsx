@@ -385,7 +385,7 @@ function FieldRow({
           <span className="text-[10px] text-muted">🔒</span>
         </div>
       ) : (
-        <div className={`flex items-center gap-2 rounded border ${editable ? 'border-line bg-white' : 'border-line bg-soft'} px-2 py-1.5`}>
+        <div className={`flex items-center gap-2 rounded border border-line bg-white px-2 py-1.5`}>
           <span className="flex-1 text-sm">
             {value?.name ? (
               <>
