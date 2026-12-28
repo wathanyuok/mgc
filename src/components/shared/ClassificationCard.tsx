@@ -365,7 +365,7 @@ function FieldRow({
             {value?.name ? (
               <span className="font-medium">{value.name}</span>
             ) : (
-              <span className="text-muted italic text-xs">— ดึงจาก MA ไม่สำเร็จ —</span>
+              <span className="text-muted italic text-xs">— ดึงจาก —</span>
             )}
           </span>
           <span className="text-[10px] text-muted">🔒</span>
