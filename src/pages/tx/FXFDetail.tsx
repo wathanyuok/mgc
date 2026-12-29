@@ -46,6 +46,7 @@ import { StatusLockBanner } from '@/components/tx/StatusLockBanner';
 import { ApprovalPanel } from '@/components/tx/ApprovalPanel';
 import { ClassificationCard } from '@/components/shared/ClassificationCard';
 import { fetchInheritedFromCA, type InheritedSegments } from '@/lib/segment-inherit';
+import { getFxUtilization } from '@/lib/fx-utilization';
 import { useBankCodes } from '@/lib/banks';
 import { ApprovalActions, ApprovalNote, filterStatusOptions, buildAutoSaveSubmit } from '@/components/shared/ApprovalActions';
 
@@ -327,6 +328,13 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
     queryKey: ['scope-owner', 'fxf', form.ca_id],
     enabled: !!form.ca_id,
     queryFn: () => subsidiaryOfCa(form.ca_id),
+  });
+
+  // MoM 30Sep2026 (ไฟล์ 52) — การใช้วงเงิน FX: ถูก L/C ใบไหนผูกไปใช้บ้าง · เหลือเท่าไหร่
+  const { data: fxUtil } = useQuery({
+    queryKey: ['fxf-utilization', id, form.notional_amount_foreign],
+    enabled: !!id,
+    queryFn: () => getFxUtilization(id!),
   });
 
   const save = useMutation({
@@ -1116,6 +1124,44 @@ export function FXFDetail({ mode }: { mode: 'new' | 'edit' }) {
           disabled={viewOnly || lock.isTerminal}
         />
       </Section>
+
+      {/* ========== การใช้วงเงิน FX (Utilization) — MoM 30Sep2026 (ไฟล์ 52) ========== */}
+      {id && fxUtil && (
+        <Section title="การใช้วงเงิน FX (ผูกกับ L/C)">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm mb-3">
+            <span>วงเงิน (Notional): <b className="tabular-nums">{fmtMoney(fxUtil.notional)}</b> {fxUtil.currency}</span>
+            <span className="text-muted">ใช้ไปแล้ว: <b className="tabular-nums text-ink">{fmtMoney(fxUtil.used)}</b>
+              {fxUtil.usedDraft > 0 && <span className="text-[11px] text-amber-600"> (Active {fmtMoney(fxUtil.usedCommitted)} · Draft {fmtMoney(fxUtil.usedDraft)})</span>}
+            </span>
+            <span className={fxUtil.remaining < -0.005 ? 'text-danger font-semibold' : 'text-emerald-700 font-semibold'}>
+              {fxUtil.remaining < -0.005 ? `เกินวงเงิน ${fmtMoney(-fxUtil.remaining)}` : `เหลือให้ผูกอีก ${fmtMoney(fxUtil.remaining)}`} {fxUtil.currency}
+            </span>
+          </div>
+          {fxUtil.links.length === 0 ? (
+            <p className="text-[12px] text-muted italic">ยังไม่มี L/C ผูกกับสัญญา FX นี้</p>
+          ) : (
+            <table className="table-base text-sm">
+              <thead>
+                <tr><th>L/C No</th><th>สถานะ</th><th className="text-right">จำนวนที่ใช้</th></tr>
+              </thead>
+              <tbody>
+                {fxUtil.links.map((u) => (
+                  <tr key={u.lc_id} className="hover:bg-soft cursor-pointer" onClick={() => navigate(`/tx/lc/${u.lc_id}`)}>
+                    <td className="font-medium text-brand">{u.lc_no}</td>
+                    <td>{u.status}{!u.committed && <span className="ml-1 text-[10px] text-amber-600">(Draft)</span>}</td>
+                    <td className="text-right tabular-nums">{fmtMoney(u.allocated)}</td>
+                  </tr>
+                ))}
+                <tr className="bg-soft font-bold">
+                  <td colSpan={2}>รวม ({fxUtil.links.length} ใบ)</td>
+                  <td className="text-right tabular-nums">{fmtMoney(fxUtil.used)}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+          <p className="text-[11px] text-muted italic mt-2">คิดจากยอดที่ L/C แต่ละใบผูกไว้ (lc_fx_links) ของใบที่ยังเปิดอยู่ · ใบที่ปิด/ยกเลิกจะปล่อยวงเงินคืน</p>
+        </Section>
+      )}
 
       {/* Section title (ตาม HTML) */}
       <div className="text-sm font-bold text-ink mt-5 mb-2 pl-1">บันทึก Credit Transaction</div>

@@ -51,6 +51,7 @@ import { confirmDelete } from '@/lib/confirm';
 import { checkRequiredFields } from '@/lib/required-check';
 import { logSave } from '@/lib/audit-trail';
 import { toDbPayload } from '@/lib/save-payload';
+import { getFxUsedByOtherLCs } from '@/lib/fx-utilization';
 // Note: 'Approved' removed — Approval Panel now owns that transition.
 const LC_STATUSES: LCStatus[] = ['Draft', 'Pending Approval', 'Active', 'Converted', 'Expired', 'Closed', 'Cancelled'];
 const CURRENCIES = ['USD', 'THB', 'EUR', 'JPY', 'GBP', 'CNY', 'SGD'];
@@ -291,6 +292,24 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (fxLinksData.length > 0) setFxLinks(fxLinksData);
     else if (form.reference_fxf_id) setFxLinks([{ fxf_id: form.reference_fxf_id, allocated_amount: null }]);
   }, [fxLinksData, form.reference_fxf_id]);
+
+  // MoM 30Sep2026 (ไฟล์ 52) — ยอดที่ "L/C อื่น" ผูก FX แต่ละตัวไว้แล้ว (ไม่รวมใบนี้)
+  //   ใช้คำนวณว่า FX เหลือให้ผูกอีกเท่าไหร่ · remaining = notional − ใช้โดยใบอื่น − ยอดในฟอร์มนี้
+  const selectedFxIds = useMemo(
+    () => [...new Set(fxLinks.map((l) => l.fxf_id).filter(Boolean))],
+    [fxLinks],
+  );
+  const { data: fxUsedByOthers = {} } = useQuery({
+    queryKey: ['lc-fx-used-by-others', id, selectedFxIds.join(',')],
+    enabled: selectedFxIds.length > 0,
+    queryFn: () => getFxUsedByOtherLCs(selectedFxIds, id ?? null),
+  });
+  // ยอดในฟอร์มนี้ที่ผูก FX ตัวเดียวกัน (หลายแถวเลือก FX เดิมได้ ต้องรวม)
+  const fxUsedInForm = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const l of fxLinks) if (l.fxf_id) m[l.fxf_id] = (m[l.fxf_id] ?? 0) + Number(l.allocated_amount ?? 0);
+    return m;
+  }, [fxLinks]);
 
   // MoM 30Sep2026 #8 — เพิ่มแท็บ Imported Goods ที่ L/C (ยกไป T/R ตอน Convert) · ฟีเจอร์ใหม่ รอ Reconfirm
   const [goods, setGoods] = useState<ImportedGoodsRow[]>([]);
@@ -630,6 +649,22 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'letters_of_credit', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
       await assertBankRefUnique(form.bank_ref, { table: 'letters_of_credit', id });
+      // MoM 30Sep2026 (ไฟล์ 52) — กันผูก FX เกินวงเงิน (notional) · นับรวมทุก L/C ที่ผูก FX ตัวนั้น
+      {
+        const ids = [...new Set(fxLinks.map((l) => l.fxf_id).filter(Boolean))];
+        if (ids.length > 0) {
+          const usedOther = await getFxUsedByOtherLCs(ids, id ?? null);
+          const inForm: Record<string, number> = {};
+          for (const l of fxLinks) if (l.fxf_id) inForm[l.fxf_id] = (inForm[l.fxf_id] ?? 0) + Number(l.allocated_amount ?? 0);
+          for (const fid of ids) {
+            const fxf = (fxfOptions as any[]).find((f) => f.id === fid);
+            const notional = Number(fxf?.notional_amount_foreign ?? 0);
+            const used = (usedOther[fid] ?? 0) + (inForm[fid] ?? 0);
+            if (used > notional + 0.005)
+              throw new Error(`ผูก FX ${fxf?.fxf_no ?? ''} เกินวงเงิน — วงเงิน ${fmtMoney(notional)} ${fxf?.currency ?? ''} · ผูกรวม ${fmtMoney(used)} (เกิน ${fmtMoney(used - notional)})`);
+          }
+        }
+      }
       const lcNo = (form.lc_no ?? '').trim() || `DRAFT-LC-${Date.now()}`;
       const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, updated_by: userLabel };
       // ยุบเป็นช่องเดียว (option 2): reference_fxf_id (ที่ logic ปิด L/C ใช้) = FX ตัวแรกในรายการที่ผูก
@@ -1573,8 +1608,15 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
             {fxLinks.length === 0 && <p className="text-[11px] text-muted mb-2">ยังไม่ผูก FX — กด “+ เพิ่ม FX” เพื่อเลือก</p>}
             {fxLinks.map((lk, i) => {
               const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
+              // MoM 30Sep2026 (ไฟล์ 52) — คำนวณยอดคงเหลือของ FX ตัวนี้
+              //   เหลือ = notional − ใช้โดย L/C อื่น − ยอดในฟอร์มนี้ (ทุกแถวที่เลือก FX ตัวเดียวกัน)
+              const notional = Number(fxf?.notional_amount_foreign ?? 0);
+              const usedOther = lk.fxf_id ? (fxUsedByOthers[lk.fxf_id] ?? 0) : 0;
+              const usedForm = lk.fxf_id ? (fxUsedInForm[lk.fxf_id] ?? 0) : 0;
+              const remaining = notional - usedOther - usedForm;
+              const over = fxf != null && remaining < -0.005;
               return (
-                <div key={i} className="flex items-center gap-2 mb-2">
+                <div key={i} className="flex items-start gap-2 mb-2">
                   <SearchableSelect
                     value={lk.fxf_id}
                     onChange={(e) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, fxf_id: e.target.value } : r)))}
@@ -1593,20 +1635,32 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                     <NumInput
                       value={lk.allocated_amount ?? 0}
                       onChange={(v) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, allocated_amount: v || null } : r)))}
-                      className="w-36 text-right tabular-nums"
+                      className={`w-36 text-right tabular-nums ${over ? 'border-danger' : ''}`}
                       placeholder="จำนวนที่จะใช้"
                     />
-                    {fxf && lk.allocated_amount != null && (lk.allocated_amount > Number(fxf.notional_amount_foreign ?? 0)) && (
-                      <span className="text-[10px] text-danger">เกินวงเงิน FX ({fmtMoney(fxf.notional_amount_foreign ?? 0)} {fxf.currency})</span>
+                    {/* MoM 30Sep2026 (ไฟล์ 52) — โชว์ notional / ใช้ไป / เหลือ เชิงรุก (ลูกค้าขอ) */}
+                    {fxf && (
+                      <span className={`text-[10px] ${over ? 'text-danger font-semibold' : 'text-muted'} whitespace-nowrap`}>
+                        วงเงิน {fmtMoney(notional)} · ใช้ไป {fmtMoney(usedOther + usedForm)} ·{' '}
+                        {over ? `เกิน ${fmtMoney(-remaining)}` : `เหลือ ${fmtMoney(remaining)}`} {fxf.currency}
+                      </span>
                     )}
                   </div>
-                  {fxf?.currency && <span className="text-[11px] text-muted font-medium">{fxf.currency}</span>}
-                  {fxf?.maturity_date && <span className="text-[10px] text-muted whitespace-nowrap">วันหมด {fxf.maturity_date}</span>}
-                  <button type="button" className="text-danger text-xs hover:underline"
+                  {fxf?.maturity_date && <span className="text-[10px] text-muted whitespace-nowrap mt-2">วันหมด {fxf.maturity_date}</span>}
+                  <button type="button" className="text-danger text-xs hover:underline mt-2"
                     onClick={() => setFxLinks((rows) => rows.filter((_, j) => j !== i))}>ลบ</button>
                 </div>
               );
             })}
+            {/* สรุปเตือนถ้ามี FX ที่ผูกเกินวงเงิน */}
+            {fxLinks.some((lk) => {
+              const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
+              if (!fxf) return false;
+              const rem = Number(fxf.notional_amount_foreign ?? 0) - (fxUsedByOthers[lk.fxf_id] ?? 0) - (fxUsedInForm[lk.fxf_id] ?? 0);
+              return rem < -0.005;
+            }) && (
+              <p className="text-[11px] text-danger font-semibold mb-2">⚠️ มี FX ที่ผูกเกินวงเงิน (notional) — ปรับจำนวนให้ไม่เกิน "เหลือ" ก่อนบันทึก</p>
+            )}
             <button type="button"
               className="text-danger text-xs font-semibold hover:underline"
               onClick={() => setFxLinks((rows) => [...rows, { fxf_id: '', allocated_amount: null }])}>
