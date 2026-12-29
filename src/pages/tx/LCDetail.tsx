@@ -5,7 +5,7 @@ import { subsidiaryOfCa } from '@/lib/scope-filter';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, FileText, Repeat2, Save, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, FileText, Repeat2, Save, CheckCircle2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { fetchCaCards, caInheritPatch, filterCaByBank, filterCaByDate, assertCaDateCoverage, caIdAfterBankChange, caMismatchWarnings } from '@/lib/ca-inherit';
 import { CaDateCoverageNote } from '@/components/shared/CaDateCoverageNote';
@@ -1592,80 +1592,108 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       label: 'References',
       render: () => (
         <div className="space-y-3 text-sm max-w-3xl">
-          {/* ── MoM 30Sep2026 #8 — 1 LC ผูก FX ได้หลายรายการ (ยุบเป็นช่องเดียว · ตัด dropdown เดี่ยวเดิมออก) ── */}
-          <div className="border border-danger/40 rounded p-3 bg-danger/5">
-            <FieldLabel className="text-danger">FX FORWARD (ผูก FX — รองรับหลายรายการ)</FieldLabel>
-            <p className="text-[11px] text-danger mt-0.5 mb-2 italic">
-              เลือกว่า L/C ใบนี้ผูกกับ FX สัญญาไหนบ้าง (ผูกได้หลายตัว) — อัตราดึงจากสัญญา FX เอง ไม่ต้องกรอก ·
-              กรอก “จำนวนที่จะใช้” ต่อ FX ได้เลย (ระบบจะดึงไปเป็นค่าตั้งต้นตอนปิด L/C) · ปรับได้อีกตอน Pay &amp; Close · เพิ่มตาม MoM · รอ Reconfirm
-            </p>
-            {parentLcId && (
-              <p className="text-[11px] text-danger mb-2 font-semibold">
-                🔴 สัญญาย่อย (sub-LC) — เลือก FX ได้เฉพาะชุดที่อยู่ในสัญญาแม่เท่านั้น · ตอนปิด/จ่ายทำที่ sub ตัวนี้
-                (MoM: ปิดจากตัวลูก ไม่ใช่ตัวแม่) · รอ Reconfirm
-              </p>
-            )}
-            {fxLinks.length === 0 && <p className="text-[11px] text-muted mb-2">ยังไม่ผูก FX — กด “+ เพิ่ม FX” เพื่อเลือก</p>}
-            {fxLinks.map((lk, i) => {
-              const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
-              // MoM 30Sep2026 (ไฟล์ 52) — คำนวณยอดคงเหลือของ FX ตัวนี้
-              //   เหลือ = notional − ใช้โดย L/C อื่น − ยอดในฟอร์มนี้ (ทุกแถวที่เลือก FX ตัวเดียวกัน)
-              const notional = Number(fxf?.notional_amount_foreign ?? 0);
-              const usedOther = lk.fxf_id ? (fxUsedByOthers[lk.fxf_id] ?? 0) : 0;
-              const usedForm = lk.fxf_id ? (fxUsedInForm[lk.fxf_id] ?? 0) : 0;
-              const remaining = notional - usedOther - usedForm;
-              const over = fxf != null && remaining < -0.005;
-              return (
-                <div key={i} className="flex items-start gap-2 mb-2">
-                  <SearchableSelect
-                    value={lk.fxf_id}
-                    onChange={(e) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, fxf_id: e.target.value } : r)))}
-                    className="flex-1"
-                  >
-                    <option value="">— เลือก FX Forward —</option>
-                    {(fxfChoices as any[]).map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.fxf_no} · {f.currency} {fmtMoney(f.notional_amount_foreign ?? 0)} @ {f.forward_rate}
-                        {f.maturity_date ? ` · หมด ${f.maturity_date}` : ''}
-                      </option>
-                    ))}
-                  </SearchableSelect>
-                  {/* MoM 30Sep2026 (ไฟล์ 13_44) บรรทัด 1367/1455 — ระบบประเมินเองไม่ได้ว่าใช้ FX เท่าไหร่ ต้องกรอกจำนวนที่จะใช้เอง */}
-                  <div className="flex flex-col">
-                    <NumInput
-                      value={lk.allocated_amount ?? 0}
-                      onChange={(v) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, allocated_amount: v || null } : r)))}
-                      className={`w-36 text-right tabular-nums ${over ? 'border-danger' : ''}`}
-                      placeholder="จำนวนที่จะใช้"
-                    />
-                    {/* MoM 30Sep2026 (ไฟล์ 52) — โชว์ notional / ใช้ไป / เหลือ เชิงรุก (ลูกค้าขอ) */}
+          {/* ── MoM 30Sep2026 #8 — 1 LC ผูก FX ได้หลายรายการ · MoM ไฟล์52 — โชว์ยอดคงเหลือ ── */}
+          <div className="border border-line rounded-lg bg-white overflow-hidden">
+            {/* header */}
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-line bg-soft/60">
+              <div>
+                <h4 className="text-[13px] font-semibold text-ink">FX Forward — ผูกสัญญาซื้อขายเงินล่วงหน้า</h4>
+                <p className="text-[11px] text-muted mt-0.5">ผูกได้หลายสัญญา · อัตราดึงจาก FX เอง · กรอก “จำนวนที่จะใช้” ต่อสัญญา</p>
+              </div>
+              <button type="button"
+                className="shrink-0 text-xs font-medium text-brand border border-brand/40 rounded px-2.5 py-1 hover:bg-brand/5"
+                onClick={() => setFxLinks((rows) => [...rows, { fxf_id: '', allocated_amount: null }])}>
+                + เพิ่ม FX
+              </button>
+            </div>
+
+            <div className="p-3 space-y-2">
+              {parentLcId && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                  สัญญาย่อย (sub-LC) — เลือก FX ได้เฉพาะชุดที่อยู่ในสัญญาแม่ · ปิด/จ่ายทำที่ตัวลูกนี้
+                </p>
+              )}
+              {fxLinks.length === 0 && (
+                <p className="text-[12px] text-muted italic py-2 text-center">ยังไม่ผูก FX — กด “+ เพิ่ม FX” เพื่อเลือกสัญญา</p>
+              )}
+              {fxLinks.map((lk, i) => {
+                const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
+                // MoM ไฟล์52 — เหลือ = notional − ใช้โดย L/C อื่น − ยอดในฟอร์มนี้
+                const notional = Number(fxf?.notional_amount_foreign ?? 0);
+                const usedOther = lk.fxf_id ? (fxUsedByOthers[lk.fxf_id] ?? 0) : 0;
+                const usedForm = lk.fxf_id ? (fxUsedInForm[lk.fxf_id] ?? 0) : 0;
+                const used = usedOther + usedForm;
+                const remaining = notional - used;
+                const over = fxf != null && remaining < -0.005;
+                const pct = notional > 0 ? Math.min(100, Math.max(0, (used / notional) * 100)) : 0;
+                return (
+                  <div key={i} className={`rounded-md border px-3 py-2.5 ${over ? 'border-danger/60 bg-danger/5' : 'border-line bg-soft/30'}`}>
+                    <div className="flex items-center gap-2">
+                      <SearchableSelect
+                        value={lk.fxf_id}
+                        onChange={(e) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, fxf_id: e.target.value } : r)))}
+                        className="flex-1"
+                      >
+                        <option value="">— เลือก FX Forward —</option>
+                        {(fxfChoices as any[]).map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.fxf_no} · {f.currency} {fmtMoney(f.notional_amount_foreign ?? 0)} @ {f.forward_rate}
+                            {f.maturity_date ? ` · หมด ${f.maturity_date}` : ''}
+                          </option>
+                        ))}
+                      </SearchableSelect>
+                      <div className="w-40 shrink-0">
+                        <div className="relative">
+                          <NumInput
+                            value={lk.allocated_amount ?? 0}
+                            onChange={(v) => setFxLinks((rows) => rows.map((r, j) => (j === i ? { ...r, allocated_amount: v || null } : r)))}
+                            className={`w-full text-right tabular-nums pr-10 ${over ? 'border-danger' : ''}`}
+                            placeholder="จำนวนที่จะใช้"
+                          />
+                          {fxf?.currency && (
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-muted">{fxf.currency}</span>
+                          )}
+                        </div>
+                      </div>
+                      <button type="button" title="ลบ"
+                        className="shrink-0 p-1 rounded text-muted hover:text-danger hover:bg-gray-100"
+                        onClick={() => setFxLinks((rows) => rows.filter((_, j) => j !== i))}>
+                        <X size={15} />
+                      </button>
+                    </div>
+
+                    {/* utilization bar + ยอดคงเหลือ (MoM ไฟล์52) */}
                     {fxf && (
-                      <span className={`text-[10px] ${over ? 'text-danger font-semibold' : 'text-muted'} whitespace-nowrap`}>
-                        วงเงิน {fmtMoney(notional)} · ใช้ไป {fmtMoney(usedOther + usedForm)} ·{' '}
-                        {over ? `เกิน ${fmtMoney(-remaining)}` : `เหลือ ${fmtMoney(remaining)}`} {fxf.currency}
-                      </span>
+                      <div className="mt-2">
+                        <div className="h-1.5 w-full rounded-full bg-gray-200 overflow-hidden">
+                          <div className={`h-full rounded-full ${over ? 'bg-danger' : 'bg-brand'}`} style={{ width: `${pct}%` }} />
+                        </div>
+                        <div className="flex items-center justify-between mt-1 text-[11px]">
+                          <span className="text-muted">
+                            วงเงิน <b className="text-ink tabular-nums">{fmtMoney(notional)}</b> · ใช้ไป <b className="text-ink tabular-nums">{fmtMoney(used)}</b>
+                          </span>
+                          <span className={over ? 'text-danger font-semibold' : 'text-emerald-700 font-medium'}>
+                            {over ? `เกินวงเงิน ${fmtMoney(-remaining)}` : `เหลือ ${fmtMoney(remaining)}`} {fxf.currency}
+                          </span>
+                        </div>
+                        {fxf.maturity_date && <p className="text-[10px] text-muted mt-0.5">ครบกำหนด {fxf.maturity_date}</p>}
+                      </div>
                     )}
                   </div>
-                  {fxf?.maturity_date && <span className="text-[10px] text-muted whitespace-nowrap mt-2">วันหมด {fxf.maturity_date}</span>}
-                  <button type="button" className="text-danger text-xs hover:underline mt-2"
-                    onClick={() => setFxLinks((rows) => rows.filter((_, j) => j !== i))}>ลบ</button>
-                </div>
-              );
-            })}
-            {/* สรุปเตือนถ้ามี FX ที่ผูกเกินวงเงิน */}
-            {fxLinks.some((lk) => {
-              const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
-              if (!fxf) return false;
-              const rem = Number(fxf.notional_amount_foreign ?? 0) - (fxUsedByOthers[lk.fxf_id] ?? 0) - (fxUsedInForm[lk.fxf_id] ?? 0);
-              return rem < -0.005;
-            }) && (
-              <p className="text-[11px] text-danger font-semibold mb-2">⚠️ มี FX ที่ผูกเกินวงเงิน (notional) — ปรับจำนวนให้ไม่เกิน "เหลือ" ก่อนบันทึก</p>
-            )}
-            <button type="button"
-              className="text-danger text-xs font-semibold hover:underline"
-              onClick={() => setFxLinks((rows) => [...rows, { fxf_id: '', allocated_amount: null }])}>
-              + เพิ่ม FX
-            </button>
+                );
+              })}
+              {/* สรุปเตือนถ้ามี FX ที่ผูกเกินวงเงิน */}
+              {fxLinks.some((lk) => {
+                const fxf = (fxfOptions as any[]).find((f) => f.id === lk.fxf_id);
+                if (!fxf) return false;
+                const rem = Number(fxf.notional_amount_foreign ?? 0) - (fxUsedByOthers[lk.fxf_id] ?? 0) - (fxUsedInForm[lk.fxf_id] ?? 0);
+                return rem < -0.005;
+              }) && (
+                <p className="text-[11px] text-danger font-semibold flex items-center gap-1 bg-danger/5 border border-danger/30 rounded px-2 py-1.5">
+                  ⚠️ มี FX ที่ผูกเกินวงเงิน — ปรับจำนวนให้ไม่เกิน “เหลือ” ก่อนบันทึก
+                </p>
+              )}
+            </div>
           </div>
 
           {/* Bank Confirm — MoM 30Sep2026 (ไฟล์ 53 บรรทัด 5697) · เฉพาะ sub-LC (ตัวลูก) */}
