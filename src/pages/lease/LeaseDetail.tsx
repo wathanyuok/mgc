@@ -475,6 +475,20 @@ export function LeaseDetail({
     },
   });
 
+  // FAM Asset Type master — sync จาก NetSuite (F15 ROU) · ใช้เป็นตัวเลือกช่อง ASSET TYPE
+  //   เก็บ netsuite_fam_asset_type_id ไว้ด้วย · ถ้าตารางยังว่าง → fallback เป็นค่า hardcode
+  const { data: assetTypeMaster = [] } = useQuery({
+    queryKey: ['fam-asset-types'],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('fam_asset_types')
+        .select('name, applies_to, sort_order')
+        .eq('active', true)
+        .order('sort_order');
+      return (data ?? []) as { name: string; applies_to: string; sort_order: number }[];
+    },
+  });
+
   // รายชื่อบริษัทในกลุ่ม — ใช้เฉพาะสัญญาเช่าที่ไม่ผูกวงเงิน ซึ่งต้องเลือกเอง
   const { codes: subCodes } = useSubsidiaryCodes();
   // สัญญาเช่าอื่นเลือกบริษัทเอง — ให้เลือกได้เฉพาะบริษัทที่ตัวเองดูแล
@@ -1963,9 +1977,17 @@ export function LeaseDetail({
   // ประเภททรัพย์สินที่เลือกได้ ขึ้นกับชนิดสัญญา
   //   Hire Purchase · Leasing = ทรัพย์สินที่เคลื่อนย้ายได้ (เช่าซื้อรถ เครื่องจักร)
   //   Leasing Other           = อสังหาริมทรัพย์และอุปกรณ์ที่เช่าใช้
-  const ASSET_TYPES = isOther
-    ? ['อาคาร', 'ที่ดิน', 'อุปกรณ์เช่าอื่นๆ'] as const
-    : ['รถยนต์', 'เครื่องจักร'] as const;
+  // ดึงจาก master fam_asset_types (sync จาก NetSuite) · ตารางว่าง → fallback hardcode
+  const ASSET_TYPES_FALLBACK = isOther
+    ? ['อาคาร', 'ที่ดิน', 'อุปกรณ์เช่าอื่นๆ']
+    : ['รถยนต์', 'เครื่องจักร'];
+  const wantApplies = isOther ? 'other' : 'vehicle';
+  const ASSET_TYPES = (() => {
+    const fromMaster = assetTypeMaster
+      .filter((a) => a.applies_to === wantApplies || a.applies_to === 'all')
+      .map((a) => a.name);
+    return fromMaster.length > 0 ? fromMaster : ASSET_TYPES_FALLBACK;
+  })();
   // ค้นรถจากคลัง NetSuite ได้เฉพาะสัญญาที่ใช้วงเงินธนาคาร — Leasing Other ไม่ผูกรถ
   const isVehicleAsset = usesCredit && (isHP || watched.asset_type === 'รถยนต์' || watched.asset_type === 'ยานพาหนะ');
 
