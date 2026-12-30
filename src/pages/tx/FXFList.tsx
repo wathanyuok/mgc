@@ -491,7 +491,7 @@ function MonthlyValuationDialog({
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
               helperText={spotFetchedAt
-                ? `ดึงจาก NetSuite เมื่อ ${spotFetchedAt.at} ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}`
+                ? `ข้อมูล ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}, ${spotFetchedAt.at.split(', ')[1] ?? ''}`
                 : 'ยังไม่ได้ดึง — กด "ดึง Spot Rate จาก NetSuite"'}
             />
           </Box>
