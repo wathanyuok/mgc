@@ -2090,7 +2090,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 </div>
                 {fxRateFetchedAt && (
                   <p className="text-[10px] text-muted mt-0.5">
-                    ดึงจาก NetSuite เมื่อ {fxRateFetchedAt.at} ณ วันที่ {fmtDate(fxRateFetchedAt.asOf)}
+                    ดึงจาก NetSuite ณ วันที่ {fxRateFetchedAt.at}
                   </p>
                 )}
               </div>
