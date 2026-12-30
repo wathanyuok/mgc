@@ -273,14 +273,7 @@ function MonthlyValuationDialog({
   onClose: () => void;
   onPosted: () => void;
 }) {
-  // จำวันที่ valuation ที่เลือกล่าสุด (ข้ามการ refresh) · default = สิ้นเดือนปัจจุบัน ถ้ายังไม่เคยเลือก
-  const [valuationDate, setValuationDate] = useState<string>(() => {
-    try { const s = localStorage.getItem('fx_mtm_valuation_date'); if (s) return s; } catch { /* ignore */ }
-    return fmtDateISO(lastDayOfMonth(new Date()));
-  });
-  useEffect(() => {
-    try { localStorage.setItem('fx_mtm_valuation_date', valuationDate); } catch { /* ignore */ }
-  }, [valuationDate]);
+  const [valuationDate, setValuationDate] = useState<string>(() => fmtDateISO(lastDayOfMonth(new Date())));
   // Per-currency spot rates the user pastes in (e.g. USD=35.60)
   const [ratesText, setRatesText] = useState<string>('USD=35.6000\nJPY=0.2400\nEUR=38.5000');
   const [previewing, setPreviewing] = useState(false);
@@ -293,11 +286,46 @@ function MonthlyValuationDialog({
   // เวลาที่ดึง rate จาก NetSuite ล่าสุด + วันที่ที่ขอ (as-of) — โชว้ให้รู้ว่าค่าในกล่องมาจากตอนไหน
   const [spotFetchedAt, setSpotFetchedAt] = useState<{ at: string; asOf: string; iso: string } | null>(null);
 
-  // เปิด dialog → ดึง Spot Rate จาก NetSuite อัตโนมัติ (กล่องจะโชว์เฉพาะสกุลที่มีสัญญา Active จริง · ตรงกับตอนกดดึง)
+  // เปิด dialog → โหลด valuation ล่าสุดจาก DB ก่อน (ให้เห็นข้อมูลเดียวกันทุก browser/เครื่อง)
+  //   ถ้ายังไม่เคยมี valuation → ค่อย default สิ้นเดือน + ดึง rate ใหม่จาก NetSuite
   useEffect(() => {
-    if (open) fetchRatesFromNS();
+    if (open) loadLastValuation();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // โหลด valuation ล่าสุดที่บันทึกไว้ (วันที่ + rate + เวลาที่ดึง) จาก DB — shared ทุกเครื่อง
+  async function loadLastValuation() {
+    setFetchingRates(true);
+    try {
+      const { data: latest } = await supabase
+        .from('fx_valuations').select('valuation_date')
+        .order('valuation_date', { ascending: false }).limit(1).maybeSingle();
+      if (!(latest as any)?.valuation_date) { await fetchRatesFromNS(); return; } // ยังไม่มี → ดึงใหม่
+      const vdate = (latest as any).valuation_date as string;
+      const { data: rows } = await supabase
+        .from('fx_valuations')
+        .select('month_end_rate, rate_fetched_at, fx_forwards(currency)')
+        .eq('valuation_date', vdate);
+      const m = new Map<string, number>();
+      let fetchedIso: string | null = null;
+      for (const r of (rows ?? []) as any[]) {
+        const ccy = (r.fx_forwards?.currency ?? '').toUpperCase();
+        if (ccy && !m.has(ccy)) m.set(ccy, Number(r.month_end_rate));
+        if (r.rate_fetched_at) fetchedIso = r.rate_fetched_at;
+      }
+      setValuationDate(vdate);
+      setNsRates(m);
+      if (m.size > 0) setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
+      setSpotFetchedAt(fetchedIso
+        ? { at: new Date(fetchedIso).toLocaleString('en-GB'), asOf: vdate, iso: fetchedIso }
+        : null);
+      await runPreview(m, vdate);
+    } catch (e: any) {
+      toast.error(e.message ?? 'load valuation failed');
+    } finally {
+      setFetchingRates(false);
+    }
+  }
 
   async function fetchRatesFromNS() {
     setFetchingRates(true);
@@ -341,11 +369,12 @@ function MonthlyValuationDialog({
     return m;
   }, [ratesText]);
 
-  async function runPreview(nsMapArg?: Map<string, number>) {
+  async function runPreview(nsMapArg?: Map<string, number>, dateArg?: string) {
     setPreviewing(true);
     try {
       const nsMap = nsMapArg ?? nsRates;
-      const active = await findActiveForValuation(valuationDate);
+      const vdate = dateArg ?? valuationDate;
+      const active = await findActiveForValuation(vdate);
       // Find already-posted to avoid double-posting
       const ids = active.map((a) => a.id);
       const postedSet = new Set<string>();
@@ -355,7 +384,7 @@ function MonthlyValuationDialog({
           .from('fx_valuations')
           .select('fxf_id, status, month_end_rate')
           .in('fxf_id', ids)
-          .eq('valuation_date', valuationDate);
+          .eq('valuation_date', vdate);
         (existing ?? []).forEach((r: any) => {
           if (r.status === 'Posted') postedSet.add(r.fxf_id);
           else if (r.status === 'Draft') draftRate.set(r.fxf_id, Number(r.month_end_rate));
