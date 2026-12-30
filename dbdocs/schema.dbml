@@ -162,12 +162,12 @@ Table leases {
   created_at                   timestamptz  [not null, default: `now()`]
   updated_at                   timestamptz  [not null, default: `now()`]
 
+  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
+  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   indexes {
     ca_id
     (lease_no) [unique]
     rollover_parent_id
-  rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
-  rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
   }
   Note: 'สัญญาเช่า — HP (เช่าซื้อ) / Lease (ลีสซิ่ง) / Leasing Other · ยอดตั้งต้น = NPV จากภายนอก (ระบบไม่คำนวณ NPV/EIR เอง)'
 }
