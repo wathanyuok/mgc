@@ -1323,3 +1323,16 @@ Table rpt_finance {
   created_at             timestamptz  [not null, default: `now()`]
   Note: 'RPT Finance — รายการระหว่างกันทางการเงิน (บุคคล) · Financial Segment · migration 0179'
 }
+
+Table fam_asset_types {
+  id                         uuid         [pk, default: `gen_random_uuid()`]
+  code                       text         [not null, unique, note: 'รหัสภายใน เช่น building']
+  name                       text         [not null, note: 'ชื่อที่โชว์/เก็บใน leases.asset_type (อาคาร ...)']
+  netsuite_fam_asset_type_id text         [note: 'NS internal id (null = รอ sync)']
+  applies_to                 text         [not null, default: 'all', note: "other (Lease Other) | vehicle (HP/Leasing) | all"]
+  sort_order                 int          [not null, default: 0]
+  active                     boolean      [not null, default: true]
+  created_at                 timestamptz  [not null, default: `now()`]
+  updated_at                 timestamptz  [not null, default: `now()`]
+  Note: 'FAM Asset Type master — sync จาก NetSuite (F15 ROU · ns_lnls_rou_asset_type) · migration 0180'
+}
