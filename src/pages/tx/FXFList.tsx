@@ -256,6 +256,22 @@ function lastDayOfMonth(d: Date) {
   return new Date(d.getFullYear(), d.getMonth() + 1, 0);
 }
 
+// เก็บ "การดึง rate ล่าสุด" ที่ยังไม่ได้ Replace ไว้ใน localStorage
+//   → refresh แล้วไม่หาย (เฉพาะ browser นี้) · พอ Replace แล้ว DB จะเป็นตัวจริงที่ shared ทุกเครื่อง
+const FX_PENDING_KEY = 'fx_mtm_pending_fetch';
+type PendingFetch = { asOf: string; ratesText: string };
+function readPendingFetch(): PendingFetch | null {
+  try {
+    const raw = localStorage.getItem(FX_PENDING_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    return p?.asOf ? { asOf: p.asOf, ratesText: p.ratesText ?? '' } : null;
+  } catch { return null; }
+}
+function writePendingFetch(p: PendingFetch) {
+  try { localStorage.setItem(FX_PENDING_KEY, JSON.stringify(p)); } catch { /* ignore */ }
+}
+
 interface PreviewRow {
   fxf: FXForward;
   currentRate: number;    // อัตราปัจจุบัน (จาก Draft ที่บันทึกไว้ หรือช่องวางเอง)
@@ -301,7 +317,24 @@ function MonthlyValuationDialog({
       const { data: latest } = await supabase
         .from('fx_valuations').select('valuation_date')
         .order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (!(latest as any)?.valuation_date) { await fetchRatesFromNS(); return; } // ยังไม่มี → ดึงใหม่
+      if (!(latest as any)?.valuation_date) {
+        // DB ยังไม่มี valuation — แต่ถ้ามีการ "ดึง" ค้างในเครื่องนี้ ให้ restore ก่อน (refresh แล้วไม่หาย)
+        const pending = readPendingFetch();
+        if (pending?.ratesText) {
+          const pm = new Map<string, number>();
+          pending.ratesText.split('\n').forEach((line) => {
+            const [c, r] = line.split('=').map((s) => s.trim());
+            const n = Number(r);
+            if (c && Number.isFinite(n) && n > 0) pm.set(c.toUpperCase(), n);
+          });
+          setRatesText(pending.ratesText);
+          setSpotFetchedAt({ asOf: pending.asOf });
+          if (pm.size > 0) setNsRates(pm);
+          await runPreview(pm);
+          return;
+        }
+        await fetchRatesFromNS(); return; // ยังไม่มีทั้งคู่ → ดึงใหม่
+      }
       const vdate = (latest as any).valuation_date as string;
       const { data: rows } = await supabase
         .from('fx_valuations')
@@ -317,6 +350,21 @@ function MonthlyValuationDialog({
       if (m.size > 0) {
         setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
         setSpotFetchedAt({ asOf: vdate });
+      }
+      // ถ้ามีการ "ดึง" ค้างไว้ในเครื่องนี้ที่ยังไม่ได้ Replace → ใช้ทับ (refresh แล้วไม่หาย)
+      const pending = readPendingFetch();
+      if (pending) {
+        setSpotFetchedAt({ asOf: pending.asOf });
+        if (pending.ratesText) {
+          setRatesText(pending.ratesText);
+          const pm = new Map<string, number>();
+          pending.ratesText.split('\n').forEach((line) => {
+            const [c, r] = line.split('=').map((s) => s.trim());
+            const n = Number(r);
+            if (c && Number.isFinite(n) && n > 0) pm.set(c.toUpperCase(), n);
+          });
+          if (pm.size > 0) { setNsRates(pm); await runPreview(pm); return; }
+        }
       }
       await runPreview(m);
     } catch (e: any) {
@@ -349,6 +397,11 @@ function MonthlyValuationDialog({
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
       setSpotFetchedAt({ asOf: valuationDate });
+      // เก็บไว้ใน localStorage → refresh ก่อน Replace แล้วไม่หาย (เฉพาะ browser นี้)
+      writePendingFetch({
+        asOf: valuationDate,
+        ratesText: list.length > 0 ? list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n') : ratesText,
+      });
       toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
@@ -446,6 +499,7 @@ function MonthlyValuationDialog({
         if (error) { skipped++; continue; }
         saved++;
       }
+      if (saved > 0) { try { localStorage.removeItem(FX_PENDING_KEY); } catch { /* ignore */ } } // Replace ลง DB แล้ว → DB เป็นตัวจริง ล้าง pending
       toast.success(`✓ บันทึกอัตรา (Draft) ${saved} · ข้าม ${skipped} — ยังไม่ลงบัญชี`);
       await runPreview();   // refresh → ขึ้น badge "saved"
     } catch (e: any) {
@@ -492,6 +546,7 @@ function MonthlyValuationDialog({
         await postFXValuationJE(val as any, row.fxf.fxf_no, row.fxf.acct_cards as any);
         postedCnt++;
       }
+      if (postedCnt > 0) { try { localStorage.removeItem(FX_PENDING_KEY); } catch { /* ignore */ } } // ลงบัญชีแล้ว → DB เป็นตัวจริง ล้าง pending
       toast.success(`✓ Posted ${postedCnt} · Skipped ${skipped}`);
       onPosted();
       onClose();
