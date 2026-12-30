@@ -315,10 +315,11 @@ function MonthlyValuationDialog({
       }
       setValuationDate(vdate);
       setNsRates(m);
-      if (m.size > 0) setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
-      setSpotFetchedAt(fetchedIso
-        ? { at: new Date(fetchedIso).toLocaleString('en-GB'), asOf: vdate, iso: fetchedIso }
-        : null);
+      if (m.size > 0) {
+        setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
+        // โหลดข้อมูลได้ → โชว้วันที่เสมอ · ใส่เวลาต่อเมื่อมี rate_fetched_at (แถวเก่าอาจไม่มี)
+        setSpotFetchedAt({ at: fetchedIso ? new Date(fetchedIso).toLocaleString('en-GB') : '', asOf: vdate, iso: fetchedIso ?? '' });
+      }
       await runPreview(m, vdate);
     } catch (e: any) {
       toast.error(e.message ?? 'load valuation failed');
@@ -529,7 +530,7 @@ function MonthlyValuationDialog({
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
               helperText={spotFetchedAt
-                ? `ข้อมูล ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}, ${spotFetchedAt.at.split(', ')[1] ?? ''}`
+                ? `ข้อมูล ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}${spotFetchedAt.at ? `, ${spotFetchedAt.at.split(', ')[1] ?? spotFetchedAt.at}` : ''}`
                 : 'ยังไม่ได้ดึง — กด "ดึง Spot Rate จาก NetSuite"'}
             />
           </Box>
