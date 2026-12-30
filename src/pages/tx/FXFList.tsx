@@ -297,9 +297,10 @@ function MonthlyValuationDialog({
   async function loadLastValuation() {
     setFetchingRates(true);
     try {
+      // valuation ที่ "ทำล่าสุด" = created_at ใหม่สุด (ไม่ใช่ valuation_date มากสุด)
       const { data: latest } = await supabase
         .from('fx_valuations').select('valuation_date')
-        .order('valuation_date', { ascending: false }).limit(1).maybeSingle();
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (!(latest as any)?.valuation_date) { await fetchRatesFromNS(); return; } // ยังไม่มี → ดึงใหม่
       const vdate = (latest as any).valuation_date as string;
       const { data: rows } = await supabase
