@@ -37,8 +37,9 @@ function facilityKind(sourceTypeUpper: string): string {
 // ── Accounting Book (NetSuite multi-book · F15 ROU) ──────────────────────
 // ROU (TFRS 16 สิทธิการใช้สินทรัพย์) เป็น treatment ที่ต่างจากบัญชีหลัก/ภาษี
 // → JE ของ ROU ต้องลง "สมุดส่วนต่าง GAAP" (2nd GAAP Diff) ไม่ใช่สมุดหลัก
-// ⚠ TODO(NetSuite): Internal ID ของสมุด "2nd GAAP Diff" รอ NS ยืนยัน (ตัวอย่าง = '2')
-const NS_ACCOUNTING_BOOK_GAAP_DIFF = '2';
+// ส่งตาม Example ในสเปค = ชื่อสมุด "2nd GAAP Diff" ผ่าน refName (แบบเดียวกับ currency: THB)
+// ⚠ ชื่อต้องตรงกับสมุดใน NetSuite เป๊ะ · ถ้า NS เปลี่ยนไปใช้ id ค่อยสลับเป็น { id: ... }
+const NS_ACCOUNTING_BOOK_GAAP_DIFF = '2nd GAAP Diff';
 // เหตุการณ์ Lease ที่เป็นการบันทึก ROU (TFRS16) → ลงสมุด GAAP diff
 //   ครอบ Lease Other + Finance Lease · HP (เช่าซื้อ) ลงสมุดหลักปกติ (ไม่อยู่ในนี้)
 const ROU_SOURCE_TYPES = new Set([
@@ -278,7 +279,7 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     exchangerate: 1.0,
     // Accounting Book (F15 ROU) — JE ของ ROU (LEASE_*) ลงสมุด 2nd GAAP Diff · อื่น ๆ = สมุดหลัก (ไม่ส่ง)
     ...(accountingBookFor(hdr.data.source_type)
-      ? { accountingbook: { id: accountingBookFor(hdr.data.source_type) } }
+      ? { accountingbook: { refName: accountingBookFor(hdr.data.source_type) } }
       : {}),
     memo: hdr.data.description,
     // Subsidiary — MGC company — netsuite_subsidiary_id (BR-SEG-05) · falls back to '1' (default sub)
