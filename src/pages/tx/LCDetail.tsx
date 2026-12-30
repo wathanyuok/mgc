@@ -645,6 +645,19 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       // THB → อัตรา = 1 เสมอ (ไม่ต้องกรอก) · สกุลต่างประเทศเท่านั้นที่ต้องมีอัตรา > 0
       if (form.currency !== 'THB' && (!form.conversion_rate || form.conversion_rate <= 0))
         throw new Error('อัตราแลกเปลี่ยนต้องมากกว่า 0');
+      // Imported Goods — ผลรวมสินค้านำเข้าไม่ควรเกินยอด L/C (มาตรฐาน UCP 600: invoice > credit = discrepancy)
+      // soft warning (ไม่ block) เพราะ L/C มี tolerance (±%) + partial shipment · ต่างจาก T/R ที่ block
+      {
+        const goodsSum = goods.reduce((s, g) => s + (g.amount_foreign || 0), 0);
+        const lcIsForeign = form.currency !== 'THB';
+        const lcCap = lcIsForeign ? (form.amount_foreign ?? 0) : (form.amount ?? 0);
+        if (goodsSum > 0 && lcCap > 0 && goodsSum > lcCap + 0.005) {
+          toast.warning(
+            `ผลรวมสินค้านำเข้า (${goodsSum.toLocaleString()} ${form.currency}) เกินยอด L/C (${lcCap.toLocaleString()} ${form.currency}) — ตรวจ tolerance / partial shipment ก่อนส่งอนุมัติ`,
+            { duration: 7000 },
+          );
+        }
+      }
       await assertCaDateCoverage(form.ca_id, form.transaction_date);
       await assertWithinCreditLine(form.ca_id, form.amount, { table: 'letters_of_credit', id });
       // ตรวจ BANK REFERENCE ซ้ำกับสัญญาอื่น → บล็อกถ้าซ้ำ
