@@ -220,7 +220,6 @@ Table letters_of_credit {
   created_at        timestamptz  [not null, default: `now()`]
   rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
   rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
-  fx_rate_fetched_at timestamptz [note: 'เวลาที่ดึง FX rate จาก NetSuite · audit · migration 0181']
   Note: 'Letter of Credit (L/C) — คิดเป็น Fee · ผูก FX ได้หลายตัวผ่าน lc_fx_links'
 }
 
@@ -807,7 +806,6 @@ Table fx_valuations {
   notional_thb     numeric(18,2)
   mtm_thb          numeric(18,2)
   je_id            uuid
-  rate_fetched_at  timestamptz [note: 'เวลาที่ดึง spot rate จาก NetSuite · audit · migration 0181']
   status           varchar(20)
   remark           text
   created_at       timestamptz

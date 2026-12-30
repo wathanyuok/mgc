@@ -403,7 +403,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (existing) {
       setForm({ ...blank, ...existing });
       setAcctCards((existing.acct_cards as AcctCard[]) ?? []);
-      setFxRateFetchedAt((existing as any).fx_rate_fetched_at ?? null); // โหลดเวลาที่ดึง rate จาก DB (ไม่หายตอนรีเฟรช)
       // โหลดพารามิเตอร์คำขอแปลง (ถ้ามีคำขอค้าง) เพื่อให้ผู้อนุมัติแปลงด้วยค่าที่ Maker ขอ
       const m = existing as any;
       if (m.conversion_req_date) setConvertDate(m.conversion_req_date);
@@ -682,7 +681,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         }
       }
       const lcNo = (form.lc_no ?? '').trim() || `DRAFT-LC-${Date.now()}`;
-      const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, fx_rate_fetched_at: fxRateFetchedAt, updated_by: userLabel };
+      const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, updated_by: userLabel };
       // ยุบเป็นช่องเดียว (option 2): reference_fxf_id (ที่ logic ปิด L/C ใช้) = FX ตัวแรกในรายการที่ผูก
       // จนกว่าจะทำการจัดสรรหลาย FX ตอนปิดจริง (ข้อ 5)
       payload.reference_fxf_id = fxLinks.find((l) => l.fxf_id)?.fxf_id ?? null;

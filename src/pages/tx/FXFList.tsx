@@ -284,7 +284,7 @@ function MonthlyValuationDialog({
   // อัตราที่ดึงจาก NetSuite — แยกจากช่องวางเอง (ratesText) เพื่อ "เทียบ" แล้วให้เลือก replace รายสัญญา
   const [nsRates, setNsRates] = useState<Map<string, number>>(new Map());
   // เวลาที่ดึง rate จาก NetSuite ล่าสุด + วันที่ที่ขอ (as-of) — โชว้ให้รู้ว่าค่าในกล่องมาจากตอนไหน
-  const [spotFetchedAt, setSpotFetchedAt] = useState<{ at: string; asOf: string; iso: string } | null>(null);
+  const [spotFetchedAt, setSpotFetchedAt] = useState<{ asOf: string } | null>(null); // asOf = วันของข้อมูล (โชว้แค่วันที่)
 
   // เปิด dialog → โหลด valuation ล่าสุดจาก DB ก่อน (ให้เห็นข้อมูลเดียวกันทุก browser/เครื่อง)
   //   ถ้ายังไม่เคยมี valuation → ค่อย default สิ้นเดือน + ดึง rate ใหม่จาก NetSuite
@@ -305,21 +305,18 @@ function MonthlyValuationDialog({
       const vdate = (latest as any).valuation_date as string;
       const { data: rows } = await supabase
         .from('fx_valuations')
-        .select('month_end_rate, rate_fetched_at, fx_forwards(currency)')
+        .select('month_end_rate, fx_forwards(currency)')
         .eq('valuation_date', vdate);
       const m = new Map<string, number>();
-      let fetchedIso: string | null = null;
       for (const r of (rows ?? []) as any[]) {
         const ccy = (r.fx_forwards?.currency ?? '').toUpperCase();
         if (ccy && !m.has(ccy)) m.set(ccy, Number(r.month_end_rate));
-        if (r.rate_fetched_at) fetchedIso = r.rate_fetched_at;
       }
-      // ไม่ทับ valuationDate (คงเป็น default สิ้นเดือน) · vdate ใช้แค่บอกว่า "ข้อมูลที่โหลดมาเป็นของวันไหน"
+      // ไม่ทับ valuationDate (คงเป็น default สิ้นเดือน) · vdate = วันของข้อมูลที่โหลดมา (โชว้แค่วันที่)
       setNsRates(m);
       if (m.size > 0) {
         setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
-        // โหลดข้อมูลได้ → label โชว้วันของข้อมูล (vdate) · ใส่เวลาต่อเมื่อมี rate_fetched_at (แถวเก่าอาจไม่มี)
-        setSpotFetchedAt({ at: fetchedIso ? new Date(fetchedIso).toLocaleString('en-GB') : '', asOf: vdate, iso: fetchedIso ?? '' });
+        setSpotFetchedAt({ asOf: vdate });
       }
       await runPreview(m);
     } catch (e: any) {
@@ -351,34 +348,8 @@ function MonthlyValuationDialog({
         // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
-      const nowIso = new Date().toISOString();
-      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate, iso: nowIso });
-      // Auto-save Draft ทันทีที่ดึง — ให้ข้อมูลค้าง (cross-browser) โดยไม่ต้องกด Replace
-      //   ข้ามสัญญาที่ Post แล้ว (กัน upsert ไปทับสถานะ Posted)
-      {
-        const ids = active.map((a: any) => a.id);
-        const postedSet = new Set<string>();
-        if (ids.length > 0) {
-          const { data: posted } = await supabase
-            .from('fx_valuations').select('fxf_id')
-            .in('fxf_id', ids).eq('valuation_date', valuationDate).eq('status', 'Posted');
-          (posted ?? []).forEach((p: any) => postedSet.add(p.fxf_id));
-        }
-        for (const fxf of active as any[]) {
-          if (postedSet.has(fxf.id)) continue;
-          const ccy = (fxf.currency || fxf.ccy_buy || '').toUpperCase();
-          const rate = m.get(ccy);
-          if (!rate || rate <= 0) continue;
-          const { mtm_thb, notional_thb } = computeMTM(fxf, rate, valuationDate);
-          await supabase.from('fx_valuations').upsert({
-            fxf_id: fxf.id, valuation_date: valuationDate, month_end_rate: rate,
-            contract_rate: fxf.forward_rate,
-            notional_amount: fxf.notional_amount_foreign ?? fxf.amount_buy ?? 0,
-            notional_thb, mtm_thb, rate_fetched_at: nowIso, status: 'Draft',
-          }, { onConflict: 'fxf_id,valuation_date' });
-        }
-      }
-      toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) · บันทึกอัตโนมัติแล้ว`);
+      setSpotFetchedAt({ asOf: valuationDate });
+      toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
       toast.error(e.message ?? 'fetch rates failed');
@@ -470,7 +441,6 @@ function MonthlyValuationDialog({
             notional_amount: row.fxf.notional_amount_foreign ?? row.fxf.amount_buy ?? 0,
             notional_thb,
             mtm_thb,
-            rate_fetched_at: spotFetchedAt?.iso ?? null,  // เวลาที่ดึง spot rate จาก NetSuite (audit)
             status: 'Draft',
           }, { onConflict: 'fxf_id,valuation_date' });
         if (error) { skipped++; continue; }
@@ -513,7 +483,6 @@ function MonthlyValuationDialog({
             notional_amount: row.fxf.notional_amount_foreign ?? row.fxf.amount_buy ?? 0,
             notional_thb,
             mtm_thb,
-            rate_fetched_at: spotFetchedAt?.iso ?? null,  // เวลาที่ดึง spot rate จาก NetSuite (audit)
             status: 'Draft',
           }, { onConflict: 'fxf_id,valuation_date' })
           .select()
@@ -557,7 +526,7 @@ function MonthlyValuationDialog({
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
               helperText={spotFetchedAt
-                ? `ข้อมูล ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}${spotFetchedAt.at ? `, ${spotFetchedAt.at.split(', ')[1] ?? spotFetchedAt.at}` : ''}`
+                ? `ข้อมูล ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}`
                 : 'ยังไม่ได้ดึง — กด "ดึง Spot Rate จาก NetSuite"'}
             />
           </Box>
