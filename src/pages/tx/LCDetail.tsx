@@ -653,7 +653,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         const lcCap = lcIsForeign ? (form.amount_foreign ?? 0) : (form.amount ?? 0);
         if (goodsSum > 0 && lcCap > 0 && goodsSum > lcCap + 0.005) {
           toast.warning(
-            `ผลรวมสินค้านำเข้า (${goodsSum.toLocaleString()} ${form.currency}) เกินยอด L/C (${lcCap.toLocaleString()} ${form.currency}) — ตรวจ tolerance / partial shipment ก่อนส่งอนุมัติ`,
+            `ผลรวมสินค้านำเข้า (${goodsSum.toLocaleString()} ${form.currency}) เกินยอด L/C (${lcCap.toLocaleString()} ${form.currency})`,
             { duration: 7000 },
           );
         }
