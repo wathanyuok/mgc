@@ -338,6 +338,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
   const [pullingFx, setPullingFx] = useState(false);
+  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<{ at: string; asOf: string } | null>(null);
   const pullFxRate = async () => {
     if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
     setPullingFx(true);
@@ -347,6 +348,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
       if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
       set('conversion_rate', hit.rate);
+      setFxRateFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf });
       toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
     } catch (e: any) {
       toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
@@ -2089,6 +2091,11 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 <p className="text-[10px] text-danger mt-0.5 italic">
                   🔴 ดึงเรทจาก NetSuite ตามสกุล {form.currency} · อิงแบงก์ {form.finance_institution || '—'} ของสัญญา (MoM) · รอ Reconfirm
                 </p>
+                {fxRateFetchedAt && (
+                  <p className="text-[10px] text-muted mt-0.5">
+                    ดึงจาก NetSuite เมื่อ {fxRateFetchedAt.at} ณ วันที่ {fmtDate(fxRateFetchedAt.asOf)}
+                  </p>
+                )}
               </div>
             )}
             {/* ช่องนี้ระบบคำนวณให้เอง — เดิมแก้ได้ แต่พอเปิดรายการขึ้นมาใหม่จะถูกคำนวณทับเงียบๆ */}
