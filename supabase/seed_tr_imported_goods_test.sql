@@ -12,8 +12,8 @@ delete from tr_imported_goods where tr_id in
 delete from trust_receipts where tr_no in ('IGTEST-TR-A','IGTEST-TR-B','IGTEST-TR-C');
 
 -- A) USD 200,000 · ของเกิน
-insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, due_date, transaction_date, status) values
-  ('17000000-0000-4000-8000-0000000000aa','IGTEST-TR-A','IGTEST-TR-A','TESTBANK','USD', 200000, 7000000, current_date + 90, current_date, 'Draft');
+insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, due_date, transaction_date, status) values
+  ('17000000-0000-4000-8000-0000000000aa','IGTEST-TR-A','IGTEST-TR-A','TESTBANK','USD', 200000, 7000000, 35, current_date + 90, current_date, 'Draft');
 insert into tr_imported_goods (tr_id, reference_no, description, vendor, amount_foreign, sort_order) values
   ('17000000-0000-4000-8000-0000000000aa','INV-IMP-0421','Auto parts (BMW)','BMW (Thailand)', 122727.27, 1),
   ('17000000-0000-4000-8000-0000000000aa','INV-IMP-0354','Body panels (X7)','BMW (Thailand)',  78900.00, 2),
@@ -21,16 +21,16 @@ insert into tr_imported_goods (tr_id, reference_no, description, vendor, amount_
   -- รวม = 230,328.02 > 200,000 → บล็อก
 
 -- B) THB 400,000 · ของเกิน
-insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, due_date, transaction_date, status) values
-  ('17000000-0000-4000-8000-0000000000bb','IGTEST-TR-B','IGTEST-TR-B','TESTBANK','THB', 0, 400000, current_date + 90, current_date, 'Draft');
+insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, due_date, transaction_date, status) values
+  ('17000000-0000-4000-8000-0000000000bb','IGTEST-TR-B','IGTEST-TR-B','TESTBANK','THB', 0, 400000, NULL, current_date + 90, current_date, 'Draft');
 insert into tr_imported_goods (tr_id, reference_no, description, vendor, amount_foreign, sort_order) values
   ('17000000-0000-4000-8000-0000000000bb','INV-IMP-TH1','อะไหล่ในประเทศ lot1','ซัพพลายเออร์ A', 250000, 1),
   ('17000000-0000-4000-8000-0000000000bb','INV-IMP-TH2','อะไหล่ในประเทศ lot2','ซัพพลายเออร์ B', 200000, 2);
   -- รวม = 450,000 > 400,000 → บล็อก (THB ใช้ cap = amount)
 
 -- C) USD 200,000 · ของไม่เกิน
-insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, due_date, transaction_date, status) values
-  ('17000000-0000-4000-8000-0000000000cc','IGTEST-TR-C','IGTEST-TR-C','TESTBANK','USD', 200000, 7000000, current_date + 90, current_date, 'Draft');
+insert into trust_receipts (id, tr_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, due_date, transaction_date, status) values
+  ('17000000-0000-4000-8000-0000000000cc','IGTEST-TR-C','IGTEST-TR-C','TESTBANK','USD', 200000, 7000000, 35, current_date + 90, current_date, 'Draft');
 insert into tr_imported_goods (tr_id, reference_no, description, vendor, amount_foreign, sort_order) values
   ('17000000-0000-4000-8000-0000000000cc','INV-IMP-0421','Auto parts (BMW)','BMW (Thailand)', 122727.27, 1),
   ('17000000-0000-4000-8000-0000000000cc','INV-IMP-0467','Tires (Pirelli)','Pirelli Tyres',  28700.75, 2);

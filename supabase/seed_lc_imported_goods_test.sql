@@ -11,8 +11,8 @@ delete from lc_imported_goods where lc_id in
 delete from letters_of_credit where lc_no in ('IGTEST-LC-A','IGTEST-LC-B','IGTEST-LC-C');
 
 -- A) USD 200,000 · ของเกิน
-insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, status) values
-  ('19000000-0000-4000-8000-0000000000aa','IGTEST-LC-A','IGTEST-LC-A','TESTBANK','USD', 200000, 7000000, 'Draft');
+insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, status) values
+  ('19000000-0000-4000-8000-0000000000aa','IGTEST-LC-A','IGTEST-LC-A','TESTBANK','USD', 200000, 7000000, 35, 'Draft');
 insert into lc_imported_goods (lc_id, reference_no, description, vendor, import_code, amount_foreign, sort_order) values
   ('19000000-0000-4000-8000-0000000000aa','INV-IMP-0421','Auto parts (BMW)','BMW (Thailand)','A012-6600421', 122727.27, 1),
   ('19000000-0000-4000-8000-0000000000aa','INV-IMP-0354','Body panels (X7)','BMW (Thailand)','A012-6600354',  78900.00, 2),
@@ -20,16 +20,16 @@ insert into lc_imported_goods (lc_id, reference_no, description, vendor, import_
   -- รวม = 230,328.02 > 200,000 → เตือน
 
 -- B) THB 400,000 · ของเกิน
-insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, status) values
-  ('19000000-0000-4000-8000-0000000000bb','IGTEST-LC-B','IGTEST-LC-B','TESTBANK','THB', 0, 400000, 'Draft');
+insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, status) values
+  ('19000000-0000-4000-8000-0000000000bb','IGTEST-LC-B','IGTEST-LC-B','TESTBANK','THB', 0, 400000, NULL, 'Draft');
 insert into lc_imported_goods (lc_id, reference_no, description, vendor, import_code, amount_foreign, sort_order) values
   ('19000000-0000-4000-8000-0000000000bb','INV-IMP-TH1','อะไหล่ในประเทศ lot1','ซัพพลายเออร์ A','TH-0001', 250000, 1),
   ('19000000-0000-4000-8000-0000000000bb','INV-IMP-TH2','อะไหล่ในประเทศ lot2','ซัพพลายเออร์ B','TH-0002', 200000, 2);
   -- รวม = 450,000 > 400,000 → เตือน (THB ใช้ cap = amount)
 
 -- C) USD 200,000 · ของไม่เกิน
-insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, status) values
-  ('19000000-0000-4000-8000-0000000000cc','IGTEST-LC-C','IGTEST-LC-C','TESTBANK','USD', 200000, 7000000, 'Draft');
+insert into letters_of_credit (id, lc_no, name, finance_institution, currency, amount_foreign, amount, conversion_rate, status) values
+  ('19000000-0000-4000-8000-0000000000cc','IGTEST-LC-C','IGTEST-LC-C','TESTBANK','USD', 200000, 7000000, 35, 'Draft');
 insert into lc_imported_goods (lc_id, reference_no, description, vendor, import_code, amount_foreign, sort_order) values
   ('19000000-0000-4000-8000-0000000000cc','INV-IMP-0421','Auto parts (BMW)','BMW (Thailand)','A012-6600421', 122727.27, 1),
   ('19000000-0000-4000-8000-0000000000cc','INV-IMP-0467','Tires (Pirelli)','Pirelli Tyres','A012-6600467',  28700.75, 2);
