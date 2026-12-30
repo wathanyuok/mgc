@@ -314,7 +314,7 @@ function MonthlyValuationDialog({
         // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
-      setSpotFetchedAt({ at: new Date().toLocaleString('th-TH'), asOf: valuationDate });
+      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate });
       toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
@@ -491,7 +491,7 @@ function MonthlyValuationDialog({
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
               helperText={spotFetchedAt
-                ? `ดึงจาก NetSuite เมื่อ ${spotFetchedAt.at} · ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}`
+                ? `ดึงจาก NetSuite เมื่อ ${spotFetchedAt.at} ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}`
                 : 'ยังไม่ได้ดึง — กด "ดึง Spot Rate จาก NetSuite"'}
             />
           </Box>
