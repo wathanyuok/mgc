@@ -469,7 +469,7 @@ function MonthlyValuationDialog({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
+    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth keepMounted>
       <DialogTitle>FX Forward — Monthly Valuation (MTM)</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
