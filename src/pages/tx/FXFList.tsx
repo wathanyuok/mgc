@@ -351,8 +351,34 @@ function MonthlyValuationDialog({
         // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
-      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate, iso: new Date().toISOString() });
-      toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
+      const nowIso = new Date().toISOString();
+      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate, iso: nowIso });
+      // Auto-save Draft ทันทีที่ดึง — ให้ข้อมูลค้าง (cross-browser) โดยไม่ต้องกด Replace
+      //   ข้ามสัญญาที่ Post แล้ว (กัน upsert ไปทับสถานะ Posted)
+      {
+        const ids = active.map((a: any) => a.id);
+        const postedSet = new Set<string>();
+        if (ids.length > 0) {
+          const { data: posted } = await supabase
+            .from('fx_valuations').select('fxf_id')
+            .in('fxf_id', ids).eq('valuation_date', valuationDate).eq('status', 'Posted');
+          (posted ?? []).forEach((p: any) => postedSet.add(p.fxf_id));
+        }
+        for (const fxf of active as any[]) {
+          if (postedSet.has(fxf.id)) continue;
+          const ccy = (fxf.currency || fxf.ccy_buy || '').toUpperCase();
+          const rate = m.get(ccy);
+          if (!rate || rate <= 0) continue;
+          const { mtm_thb, notional_thb } = computeMTM(fxf, rate, valuationDate);
+          await supabase.from('fx_valuations').upsert({
+            fxf_id: fxf.id, valuation_date: valuationDate, month_end_rate: rate,
+            contract_rate: fxf.forward_rate,
+            notional_amount: fxf.notional_amount_foreign ?? fxf.amount_buy ?? 0,
+            notional_thb, mtm_thb, rate_fetched_at: nowIso, status: 'Draft',
+          }, { onConflict: 'fxf_id,valuation_date' });
+        }
+      }
+      toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) · บันทึกอัตโนมัติแล้ว`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
       toast.error(e.message ?? 'fetch rates failed');
