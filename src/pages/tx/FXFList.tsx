@@ -283,6 +283,8 @@ function MonthlyValuationDialog({
   const [fetchingRates, setFetchingRates] = useState(false);
   // อัตราที่ดึงจาก NetSuite — แยกจากช่องวางเอง (ratesText) เพื่อ "เทียบ" แล้วให้เลือก replace รายสัญญา
   const [nsRates, setNsRates] = useState<Map<string, number>>(new Map());
+  // เวลาที่ดึง rate จาก NetSuite ล่าสุด + วันที่ที่ขอ (as-of) — โชว้ให้รู้ว่าค่าในกล่องมาจากตอนไหน
+  const [spotFetchedAt, setSpotFetchedAt] = useState<{ at: string; asOf: string } | null>(null);
 
   // เปิด dialog → ดึง Spot Rate จาก NetSuite อัตโนมัติ (กล่องจะโชว์เฉพาะสกุลที่มีสัญญา Active จริง · ตรงกับตอนกดดึง)
   useEffect(() => {
@@ -312,6 +314,7 @@ function MonthlyValuationDialog({
         // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
+      setSpotFetchedAt({ at: new Date().toLocaleString('th-TH'), asOf: valuationDate });
       toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
@@ -487,6 +490,9 @@ function MonthlyValuationDialog({
               minRows={3}
               value={ratesText}
               onChange={(e) => setRatesText(e.target.value)}
+              helperText={spotFetchedAt
+                ? `ดึงจาก NetSuite เมื่อ ${spotFetchedAt.at} · ณ วันที่ ${fmtDate(spotFetchedAt.asOf)}`
+                : 'ยังไม่ได้ดึง — กด "ดึง Spot Rate จาก NetSuite"'}
             />
           </Box>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
