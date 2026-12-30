@@ -249,6 +249,19 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
   // BR-SEG-05 — แปลง internal id → netsuite_*_id ก่อนส่ง (NetSuite รู้จักเฉพาะรหัสฝั่งตัวเอง)
   const nsSeg = await toNetSuiteSegmentIds(entity);
 
+  // ACCOUNT (line) — แปลง account_code → netsuite_account_id (migration 0155) ก่อนส่ง
+  //   NetSuite รู้จัก account ด้วย internal id ของมันเอง ไม่ใช่ code ของเรา
+  //   ถ้ายังไม่ได้ sync (netsuite_account_id = null) → fallback ส่ง code เดิม (พฤติกรรมเดิม · ปลอดภัย)
+  const acctCodes = [...new Set((lines.data ?? []).map((l: any) => l.account_code).filter(Boolean))];
+  const nsAccountId: Record<string, string> = {};
+  if (acctCodes.length > 0) {
+    const { data: accs } = await supabase
+      .from('gl_accounts').select('code, netsuite_account_id').in('code', acctCodes);
+    for (const a of (accs ?? []) as any[]) {
+      if (a.netsuite_account_id) nsAccountId[a.code] = a.netsuite_account_id;
+    }
+  }
+
   // ใบกลับรายการ (F5) — หาเลขใบเดิมที่ถูกกลับ เพื่อให้ NS แยกออกจาก JE ปกติ/Repayment
   //   (ใบเดิมชี้ใบกลับผ่าน reversed_by_je_id → query ย้อนกลับ) · ส่ง tranid ถ้ามี ไม่งั้น je_number
   let reversalOf: string | null = null;
@@ -310,7 +323,8 @@ export async function pushJournalEntryToNetSuite(jeId: string): Promise<NetSuite
     custbody_rpt: entity.vendor_type === 'lessor' ? 'In-group'
                 : entity.vendor_type ? 'External' : null,
     line: (lines.data ?? []).map((l: any) => ({
-      account: { id: l.account_code },
+      // ส่ง netsuite_account_id ถ้า map แล้ว · ไม่งั้น fallback account_code เดิม
+      account: { id: nsAccountId[l.account_code] ?? l.account_code },
       memo: l.description,
       debit: l.dr || 0,
       credit: l.cr || 0,
