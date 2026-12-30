@@ -338,7 +338,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
   const [pullingFx, setPullingFx] = useState(false);
-  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<string | null>(null); // ISO · เวลาที่ดึง rate จาก NetSuite
+  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<string | null>(null); // วันที่ของ rate (as-of) ที่ดึงจาก NetSuite — โชว้แค่วันที่
+  const fxRateAsOfKey = id ? `fx_lc_rate_asof_${id}` : null; // เก็บ per-L/C ใน localStorage → refresh แล้วไม่หาย (เฉพาะ browser นี้)
   const pullFxRate = async () => {
     if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
     setPullingFx(true);
@@ -348,7 +349,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
       if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
       set('conversion_rate', hit.rate);
-      setFxRateFetchedAt(new Date().toISOString());
+      setFxRateFetchedAt(asOf);
+      if (fxRateAsOfKey) { try { localStorage.setItem(fxRateAsOfKey, asOf); } catch { /* ignore */ } }
       toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
     } catch (e: any) {
       toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
@@ -403,6 +405,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (existing) {
       setForm({ ...blank, ...existing });
       setAcctCards((existing.acct_cards as AcctCard[]) ?? []);
+      // restore วันที่ที่ดึง rate ล่าสุดของ L/C นี้ (เก็บใน localStorage เครื่องนี้) → refresh แล้วไม่หาย
+      if (fxRateAsOfKey) { try { const a = localStorage.getItem(fxRateAsOfKey); if (a) setFxRateFetchedAt(a); } catch { /* ignore */ } }
       // โหลดพารามิเตอร์คำขอแปลง (ถ้ามีคำขอค้าง) เพื่อให้ผู้อนุมัติแปลงด้วยค่าที่ Maker ขอ
       const m = existing as any;
       if (m.conversion_req_date) setConvertDate(m.conversion_req_date);
@@ -2090,7 +2094,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 </div>
                 {fxRateFetchedAt && (
                   <p className="text-[10px] text-muted mt-0.5">
-                    ดึงจาก NetSuite ณ วันที่ {new Date(fxRateFetchedAt).toLocaleString('en-GB')}
+                    ดึงจาก NetSuite ณ วันที่ {new Date(fxRateFetchedAt).toLocaleDateString('en-GB')}
                   </p>
                 )}
               </div>
