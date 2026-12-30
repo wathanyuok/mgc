@@ -273,7 +273,14 @@ function MonthlyValuationDialog({
   onClose: () => void;
   onPosted: () => void;
 }) {
-  const [valuationDate, setValuationDate] = useState<string>(() => fmtDateISO(lastDayOfMonth(new Date())));
+  // จำวันที่ valuation ที่เลือกล่าสุด (ข้ามการ refresh) · default = สิ้นเดือนปัจจุบัน ถ้ายังไม่เคยเลือก
+  const [valuationDate, setValuationDate] = useState<string>(() => {
+    try { const s = localStorage.getItem('fx_mtm_valuation_date'); if (s) return s; } catch { /* ignore */ }
+    return fmtDateISO(lastDayOfMonth(new Date()));
+  });
+  useEffect(() => {
+    try { localStorage.setItem('fx_mtm_valuation_date', valuationDate); } catch { /* ignore */ }
+  }, [valuationDate]);
   // Per-currency spot rates the user pastes in (e.g. USD=35.60)
   const [ratesText, setRatesText] = useState<string>('USD=35.6000\nJPY=0.2400\nEUR=38.5000');
   const [previewing, setPreviewing] = useState(false);
