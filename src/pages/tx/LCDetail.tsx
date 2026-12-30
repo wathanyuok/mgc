@@ -338,7 +338,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
   const [pullingFx, setPullingFx] = useState(false);
-  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<{ at: string; asOf: string } | null>(null);
+  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<string | null>(null); // ISO · เวลาที่ดึง rate จาก NetSuite
   const pullFxRate = async () => {
     if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
     setPullingFx(true);
@@ -348,7 +348,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
       if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
       set('conversion_rate', hit.rate);
-      setFxRateFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf });
+      setFxRateFetchedAt(new Date().toISOString());
       toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
     } catch (e: any) {
       toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
@@ -403,6 +403,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (existing) {
       setForm({ ...blank, ...existing });
       setAcctCards((existing.acct_cards as AcctCard[]) ?? []);
+      setFxRateFetchedAt((existing as any).fx_rate_fetched_at ?? null); // โหลดเวลาที่ดึง rate จาก DB (ไม่หายตอนรีเฟรช)
       // โหลดพารามิเตอร์คำขอแปลง (ถ้ามีคำขอค้าง) เพื่อให้ผู้อนุมัติแปลงด้วยค่าที่ Maker ขอ
       const m = existing as any;
       if (m.conversion_req_date) setConvertDate(m.conversion_req_date);
@@ -681,7 +682,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
         }
       }
       const lcNo = (form.lc_no ?? '').trim() || `DRAFT-LC-${Date.now()}`;
-      const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, updated_by: userLabel };
+      const payload: any = { ...toDbPayload(form), lc_no: lcNo, fee_amount: feeCalc.fee, acct_cards: acctCards, fx_rate_fetched_at: fxRateFetchedAt, updated_by: userLabel };
       // ยุบเป็นช่องเดียว (option 2): reference_fxf_id (ที่ logic ปิด L/C ใช้) = FX ตัวแรกในรายการที่ผูก
       // จนกว่าจะทำการจัดสรรหลาย FX ตอนปิดจริง (ข้อ 5)
       payload.reference_fxf_id = fxLinks.find((l) => l.fxf_id)?.fxf_id ?? null;
@@ -2090,7 +2091,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                 </div>
                 {fxRateFetchedAt && (
                   <p className="text-[10px] text-muted mt-0.5">
-                    ดึงจาก NetSuite ณ วันที่ {fxRateFetchedAt.at}
+                    ดึงจาก NetSuite ณ วันที่ {new Date(fxRateFetchedAt).toLocaleString('en-GB')}
                   </p>
                 )}
               </div>

@@ -291,7 +291,7 @@ function MonthlyValuationDialog({
   // อัตราที่ดึงจาก NetSuite — แยกจากช่องวางเอง (ratesText) เพื่อ "เทียบ" แล้วให้เลือก replace รายสัญญา
   const [nsRates, setNsRates] = useState<Map<string, number>>(new Map());
   // เวลาที่ดึง rate จาก NetSuite ล่าสุด + วันที่ที่ขอ (as-of) — โชว้ให้รู้ว่าค่าในกล่องมาจากตอนไหน
-  const [spotFetchedAt, setSpotFetchedAt] = useState<{ at: string; asOf: string } | null>(null);
+  const [spotFetchedAt, setSpotFetchedAt] = useState<{ at: string; asOf: string; iso: string } | null>(null);
 
   // เปิด dialog → ดึง Spot Rate จาก NetSuite อัตโนมัติ (กล่องจะโชว์เฉพาะสกุลที่มีสัญญา Active จริง · ตรงกับตอนกดดึง)
   useEffect(() => {
@@ -321,7 +321,7 @@ function MonthlyValuationDialog({
         // format 4 ตำแหน่งให้ตรงกับคอลัมน์ในตาราง (SPOT RATE เดิม/ใหม่)
         setRatesText(list.map((r) => `${r.ccy.toUpperCase()}=${r.rate.toFixed(4)}`).join('\n'));
       }
-      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate });
+      setSpotFetchedAt({ at: new Date().toLocaleString('en-GB'), asOf: valuationDate, iso: new Date().toISOString() });
       toast.success(`✓ ดึง rate จาก NetSuite สำเร็จ (${list.length} สกุล) — เทียบด้านล่างแล้วติ๊ก Replace`);
       await runPreview(m);   // preview ทันทีหลังดึง
     } catch (e: any) {
@@ -413,6 +413,7 @@ function MonthlyValuationDialog({
             notional_amount: row.fxf.notional_amount_foreign ?? row.fxf.amount_buy ?? 0,
             notional_thb,
             mtm_thb,
+            rate_fetched_at: spotFetchedAt?.iso ?? null,  // เวลาที่ดึง spot rate จาก NetSuite (audit)
             status: 'Draft',
           }, { onConflict: 'fxf_id,valuation_date' });
         if (error) { skipped++; continue; }
@@ -455,6 +456,7 @@ function MonthlyValuationDialog({
             notional_amount: row.fxf.notional_amount_foreign ?? row.fxf.amount_buy ?? 0,
             notional_thb,
             mtm_thb,
+            rate_fetched_at: spotFetchedAt?.iso ?? null,  // เวลาที่ดึง spot rate จาก NetSuite (audit)
             status: 'Draft',
           }, { onConflict: 'fxf_id,valuation_date' })
           .select()
