@@ -2088,9 +2088,6 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
                     {pullingFx ? 'กำลังดึง...' : '⬇ NetSuite'}
                   </Button>
                 </div>
-                <p className="text-[10px] text-danger mt-0.5 italic">
-                  🔴 ดึงเรทจาก NetSuite ตามสกุล {form.currency} · อิงแบงก์ {form.finance_institution || '—'} ของสัญญา (MoM) · รอ Reconfirm
-                </p>
                 {fxRateFetchedAt && (
                   <p className="text-[10px] text-muted mt-0.5">
                     ดึงจาก NetSuite เมื่อ {fxRateFetchedAt.at} ณ วันที่ {fmtDate(fxRateFetchedAt.asOf)}
