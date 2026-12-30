@@ -314,14 +314,14 @@ function MonthlyValuationDialog({
         if (ccy && !m.has(ccy)) m.set(ccy, Number(r.month_end_rate));
         if (r.rate_fetched_at) fetchedIso = r.rate_fetched_at;
       }
-      setValuationDate(vdate);
+      // ไม่ทับ valuationDate (คงเป็น default สิ้นเดือน) · vdate ใช้แค่บอกว่า "ข้อมูลที่โหลดมาเป็นของวันไหน"
       setNsRates(m);
       if (m.size > 0) {
         setRatesText([...m].map(([c, r]) => `${c}=${r.toFixed(4)}`).join('\n'));
-        // โหลดข้อมูลได้ → โชว้วันที่เสมอ · ใส่เวลาต่อเมื่อมี rate_fetched_at (แถวเก่าอาจไม่มี)
+        // โหลดข้อมูลได้ → label โชว้วันของข้อมูล (vdate) · ใส่เวลาต่อเมื่อมี rate_fetched_at (แถวเก่าอาจไม่มี)
         setSpotFetchedAt({ at: fetchedIso ? new Date(fetchedIso).toLocaleString('en-GB') : '', asOf: vdate, iso: fetchedIso ?? '' });
       }
-      await runPreview(m, vdate);
+      await runPreview(m);
     } catch (e: any) {
       toast.error(e.message ?? 'load valuation failed');
     } finally {
