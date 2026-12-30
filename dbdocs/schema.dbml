@@ -220,6 +220,7 @@ Table letters_of_credit {
   created_at        timestamptz  [not null, default: `now()`]
   rpt_accounting_id uuid         [ref: > rpt_accounting.id, note: 'RPT Accounting · migration 0179']
   rpt_finance_id    uuid         [ref: > rpt_finance.id, note: 'RPT Finance · migration 0179']
+  fx_rate_fetched_at date        [note: 'วันที่ (as-of) ที่ดึง conversion_rate จาก NetSuite · null=ตั้งเอง · migration 0181']
   Note: 'Letter of Credit (L/C) — คิดเป็น Fee · ผูก FX ได้หลายตัวผ่าน lc_fx_links'
 }
 

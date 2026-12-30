@@ -338,8 +338,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
 
   // MoM 30Sep2026 — อัตราแลกเปลี่ยนอิงจาก NetSuite ตามสกุล/แบงก์ของสัญญา (รอ Reconfirm ว่าใช้เรทฝั่งไหน)
   const [pullingFx, setPullingFx] = useState(false);
-  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<string | null>(null); // วันที่ของ rate (as-of) ที่ดึงจาก NetSuite — โชว้แค่วันที่
-  const fxRateAsOfKey = id ? `fx_lc_rate_asof_${id}` : null; // เก็บ per-L/C ใน localStorage → refresh แล้วไม่หาย (เฉพาะ browser นี้)
+  const [fxRateFetchedAt, setFxRateFetchedAt] = useState<string | null>(null); // วันที่ของ rate (as-of) ที่ดึงจาก NetSuite — เก็บใน DB (migration 0181) · null=ตั้งเอง
   const pullFxRate = async () => {
     if (!form.currency || form.currency === 'THB') { toast.info('สกุลเงินเป็น THB — ไม่ต้องใช้อัตราแลกเปลี่ยน'); return; }
     setPullingFx(true);
@@ -349,8 +348,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       const hit = list.find((r) => r.ccy === form.currency.toUpperCase());
       if (!hit) { toast.error(`NetSuite ไม่มีอัตราแลกเปลี่ยนสกุล ${form.currency} ณ ${asOf}`); return; }
       set('conversion_rate', hit.rate);
-      setFxRateFetchedAt(asOf);
-      if (fxRateAsOfKey) { try { localStorage.setItem(fxRateAsOfKey, asOf); } catch { /* ignore */ } }
+      setFxRateFetchedAt(asOf); // บันทึกลง DB ตอน save (payload: fx_rate_fetched_at)
       toast.success(`ดึงเรท ${form.currency} = ${hit.rate} จาก NetSuite (${asOf})`);
     } catch (e: any) {
       toast.error(e.message ?? 'ดึงอัตราแลกเปลี่ยนไม่สำเร็จ');
@@ -405,8 +403,7 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
     if (existing) {
       setForm({ ...blank, ...existing });
       setAcctCards((existing.acct_cards as AcctCard[]) ?? []);
-      // restore วันที่ที่ดึง rate ล่าสุดของ L/C นี้ (เก็บใน localStorage เครื่องนี้) → refresh แล้วไม่หาย
-      if (fxRateAsOfKey) { try { const a = localStorage.getItem(fxRateAsOfKey); if (a) setFxRateFetchedAt(a); } catch { /* ignore */ } }
+      setFxRateFetchedAt((existing as any).fx_rate_fetched_at ?? null); // วันที่ดึง rate จาก NetSuite (จาก DB) — เห็นเหมือนกันทุกเครื่อง
       // โหลดพารามิเตอร์คำขอแปลง (ถ้ามีคำขอค้าง) เพื่อให้ผู้อนุมัติแปลงด้วยค่าที่ Maker ขอ
       const m = existing as any;
       if (m.conversion_req_date) setConvertDate(m.conversion_req_date);
@@ -689,6 +686,8 @@ export function LCDetail({ mode }: { mode: 'new' | 'edit' }) {
       // ยุบเป็นช่องเดียว (option 2): reference_fxf_id (ที่ logic ปิด L/C ใช้) = FX ตัวแรกในรายการที่ผูก
       // จนกว่าจะทำการจัดสรรหลาย FX ตอนปิดจริง (ข้อ 5)
       payload.reference_fxf_id = fxLinks.find((l) => l.fxf_id)?.fxf_id ?? null;
+      // วันที่ดึง rate จาก NetSuite — เก็บลง DB (null ถ้าเป็น THB / ตั้ง rate เอง)
+      payload.fx_rate_fetched_at = form.currency === 'THB' ? null : (fxRateFetchedAt ?? null);
       let lid = id;
       if (mode === 'new') {
         const nm = (form.name ?? '').trim() || await nextRunningNo(RUNNING_PREFIX.lc);
